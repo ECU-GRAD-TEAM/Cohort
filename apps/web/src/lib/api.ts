@@ -9,13 +9,22 @@ import {
   type ApiErrorCode,
 } from "@cohort/contracts";
 
-type StudentAiChatResponse = { answer: string; language: string; provider: string; model: string; latency_ms: number; sources: string[]; limitations: string[] };
-const StudentAiResponse: Schema<StudentAiChatResponse> = { safeParse(value) {
+type StudentAiChatResponse = { conversationId: string; answer: string; language: string; provider: string; model: string; latency_ms: number; sources: string[]; limitations: string[] };
+type AiConversationSummary = { id: string; title: string; language: string; created_at: string; updated_at: string };
+type AiConversationDetail = AiConversationSummary & { messages: { id: string; role: "user" | "assistant"; content: string; sources: string[]; limitations: string[]; created_at: string }[] };
+type AiMemory = { enabled: boolean; memory: Record<string, unknown>; updated_at: string | null };
+const objectSchema = <T,>(check: (v: Record<string, unknown>) => boolean): Schema<T> => ({ safeParse(value) {
   if (typeof value !== "object" || value === null) return { success: false };
-  const v = value as Record<string, unknown>;
-  if (typeof v.answer !== "string" || typeof v.language !== "string" || typeof v.provider !== "string" || typeof v.model !== "string" || typeof v.latency_ms !== "number" || !Array.isArray(v.sources) || !Array.isArray(v.limitations)) return { success: false };
-  return { success: true, data: value as StudentAiChatResponse };
+  return check(value as Record<string, unknown>) ? { success: true, data: value as T } : { success: false };
+} });
+const ConversationListSchema: Schema<AiConversationSummary[]> = { safeParse(value) {
+  if (!Array.isArray(value)) return { success: false };
+  return { success: true, data: value as AiConversationSummary[] };
 } };
+const ConversationDetailSchema = objectSchema<AiConversationDetail>((v) => typeof v.id === "string" && typeof v.title === "string" && Array.isArray(v.messages));
+const MemorySchema = objectSchema<AiMemory>((v) => typeof v.enabled === "boolean" && typeof v.memory === "object" && v.memory !== null);
+const DeletedSchema = objectSchema<{deleted:boolean}>((v) => v.deleted === true);
+
 
 const GENERIC_MESSAGE = "Something went wrong. Please try again.";
 const UNEXPECTED_MESSAGE = "Unexpected response from the server.";
@@ -38,7 +47,12 @@ export type ApiClient = {
   getMyEnrollments(): Promise<EnrollmentsResponse>;
   getMyGrades(): Promise<GradesResponse>;
   getMyGpa(): Promise<StudentGpaResponse>;
-  chatWithStudentAssistant(input: { message: string; history: { role: "user" | "assistant"; content: string }[]; language: "auto" | "en" | "ar" }): Promise<StudentAiChatResponse>;
+  listAiConversations(): Promise<AiConversationSummary[]>;
+  getAiConversation(id: string): Promise<AiConversationDetail>;
+  deleteAiConversation(id: string): Promise<{deleted:boolean}>;
+  getAiMemory(): Promise<AiMemory>;
+  saveAiMemory(input: AiMemory): Promise<AiMemory>;
+  chatWithStudentAssistant(input: { conversationId?: string; message: string; language: "auto" | "en" | "ar" }): Promise<StudentAiChatResponse>;
 };
 
 export type ApiClientOptions = {
@@ -103,6 +117,11 @@ export function createApiClient({ baseUrl, getAccessToken, onUnauthorized }: Api
     getMyEnrollments: () => request("GET", "/me/enrollments", EnrollmentsResponse),
     getMyGrades: () => request("GET", "/me/grades", GradesResponse),
     getMyGpa: () => request("GET", "/me/gpa", StudentGpaResponse),
+    listAiConversations: () => request("GET", "/student-ai/conversations", ConversationListSchema),
+    getAiConversation: (id) => request("GET", `/student-ai/conversations/${encodeURIComponent(id)}`, ConversationDetailSchema),
+    deleteAiConversation: (id) => request("DELETE", `/student-ai/conversations/${encodeURIComponent(id)}`, DeletedSchema),
+    getAiMemory: () => request("GET", "/student-ai/memory", MemorySchema),
+    saveAiMemory: (input) => request("PUT", "/student-ai/memory", MemorySchema, input),
     chatWithStudentAssistant: (input) => request("POST", "/student-ai/chat", StudentAiResponse, input),
   };
 }
