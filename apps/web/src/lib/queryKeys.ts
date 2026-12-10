@@ -5,4 +5,5 @@ export const queryKeys = {
   enrollments: ["enrollments"],
   grades: ["grades"],
   gpa: ["gpa"],
+  overview: ["student-overview"],
 } as const;

@@ -614,6 +614,7 @@ function StudentDashboard({ displayName }: { displayName: string }) {
   const { t } = useLanguage();
   const firstName = displayName.trim().split(/\s+/)[0] || "Student";
   const gpa = useQuery({ queryKey: queryKeys.gpa, queryFn: () => api.getMyGpa() });
+  const overview = useQuery({ queryKey: queryKeys.overview, queryFn: () => api.getMyOverview() });
   const gpaRecords = gpa.data?.records ?? [];
   const latestGpa = gpaRecords[gpaRecords.length - 1];
   const [selectedYear, setSelectedYear] = useState<AcademicYearId>("year-4");
@@ -627,21 +628,21 @@ function StudentDashboard({ displayName }: { displayName: string }) {
       icon: "chart",
     },
     {
-      value: "94%",
+      value: overview.data?.attendance.percentage == null ? "—" : String(overview.data.attendance.percentage) + "%",
       label: t("Attendance", "نسبة الحضور"),
-      sub: t("Across lectures & lab sections", "في المحاضرات والمعامل"),
+      sub: overview.data ? t(overview.data.attendance.attendedSessions + " of " + overview.data.attendance.totalSessions + " sessions attended", overview.data.attendance.attendedSessions + " من " + overview.data.attendance.totalSessions + " محاضرة تم حضورها") : t("Attendance data unavailable", "بيانات الحضور غير متاحة"),
       icon: "users",
     },
     {
-      value: "6",
+      value: overview.data ? String(overview.data.activeCourses) : "—",
       label: t("Active courses", "المقررات النشطة"),
-      sub: t("18 credit hours · Fall 2026", "18 ساعة معتمدة · خريف 2026"),
+      sub: overview.data ? t(overview.data.registeredCreditHours + " registered credit hours", overview.data.registeredCreditHours + " ساعة معتمدة مسجلة") : t("Enrollment data unavailable", "بيانات التسجيل غير متاحة"),
       icon: "book",
     },
     {
-      value: "3",
-      label: t("Upcoming tasks", "التكليفات القادمة"),
-      sub: t("Due this week", "مستحقة هذا الأسبوع"),
+      value: overview.data ? String(overview.data.upcomingExams.length) : "—",
+      label: t("Upcoming exams", "الامتحانات القادمة"),
+      sub: t("Published exam sessions", "جلسات الامتحانات المعلنة"),
       icon: "check",
     },
   ];
@@ -654,49 +655,7 @@ function StudentDashboard({ displayName }: { displayName: string }) {
     { to: "/student-assistant", label: t("AI Assistant", "المساعد الذكي"), icon: "spark" },
   ];
 
-  // UniFlow Today's Schedule Timeline
-  const todayTimeline = [
-    {
-      start: "09:00",
-      end: "10:15",
-      course: "Data Structures",
-      room: "Engineering Hall 101",
-      next: true,
-    },
-    {
-      start: "11:00",
-      end: "12:15",
-      course: "Computer Networks",
-      room: "Science Building 220",
-      next: false,
-    },
-    {
-      start: "13:30",
-      end: "14:45",
-      course: "Database Systems",
-      room: "Engineering Hall 315",
-      next: false,
-    },
-  ];
 
-  // UniFlow On Your Radar Deadlines
-  const radarDeadlines = [
-    {
-      title: "Binary search tree implementation",
-      course: "Data Structures",
-      due: "Due Oct 29 · 11:59 PM",
-    },
-    {
-      title: "Database normalization report",
-      course: "Database Systems",
-      due: "Due Oct 30 · 11:59 PM",
-    },
-    {
-      title: "Network protocol analysis",
-      course: "Computer Networks",
-      due: "Due Nov 02 · 11:59 PM",
-    },
-  ];
 
   return (
     <div className="uf-dashboard uf-student-dashboard">
@@ -831,27 +790,16 @@ function StudentDashboard({ displayName }: { displayName: string }) {
                 <Icon name="arrowUpRight" size={13} />
               </Link>
             </div>
-            <div className="uf-timeline">
-              {todayTimeline.map((slot) => (
-                <div key={slot.start + slot.course} className="uf-timeline-event">
-                  <div className="uf-timeline-time">
-                    <strong>{slot.start}</strong>
-                    <small>{slot.end}</small>
+            {overview.isPending ? <p>{t("Loading…", "جاري التحميل…")}</p> : overview.error ? <p role="alert">{overview.error.message}</p> : overview.data?.upcomingExams.length ? (
+              <div className="uf-timeline">
+                {overview.data.upcomingExams.map((exam) => (
+                  <div key={exam.id} className="uf-timeline-event">
+                    <div className="uf-timeline-time"><strong>{new Date(exam.startsAt).toLocaleDateString()}</strong><small>{new Date(exam.startsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></div>
+                    <div className="uf-timeline-body"><b>{exam.courseCode} · {exam.title ?? exam.courseTitle}</b><small><Icon name="map" size={12} /> {[exam.building, exam.room, exam.seat ? "Seat " + exam.seat : null].filter(Boolean).join(" · ") || t("Location not published", "لم يتم إعلان المكان")}</small></div>
                   </div>
-                  <div className="uf-timeline-body">
-                    <b>{slot.course}</b>
-                    <small>
-                      <Icon name="map" size={12} /> {slot.room}
-                    </small>
-                    {slot.next && (
-                      <span className="uf-next-class-badge">
-                        {t("Next class", "المحاضرة القادمة")}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : <div className="uf-empty uf-compact"><p>{t("No upcoming exam sessions have been published.", "لا توجد امتحانات قادمة معلنة حالياً.")}</p></div>}
           </section>
 
           {/* UniFlow AI Assistant Card */}
@@ -886,19 +834,16 @@ function StudentDashboard({ displayName }: { displayName: string }) {
                 <Icon name="arrowUpRight" size={13} />
               </Link>
             </div>
-            <div className="uf-radar-list">
-              {radarDeadlines.map((task) => (
-                <div key={task.title} className="uf-radar-row">
-                  <span className="uf-radar-ico" aria-hidden="true">
-                    <Icon name="file" size={15} />
-                  </span>
-                  <div>
-                    <b>{task.title}</b>
-                    <small>{`${task.course} · ${task.due}`}</small>
+            {overview.data?.academicDates.length ? (
+              <div className="uf-radar-list">
+                {overview.data.academicDates.map((event) => (
+                  <div key={event.id} className="uf-radar-row">
+                    <span className="uf-radar-ico" aria-hidden="true"><Icon name="calendar" size={15} /></span>
+                    <div><b>{event.title}</b><small>{event.kind} · {event.startsOn}{event.endsOn !== event.startsOn ? " – " + event.endsOn : ""}{event.location ? " · " + event.location : ""}</small></div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : <div className="uf-empty uf-compact"><p>{t("No upcoming academic dates have been published.", "لا توجد مواعيد أكاديمية قادمة معلنة.")}</p></div>}
           </section>
         </div>
       </div>

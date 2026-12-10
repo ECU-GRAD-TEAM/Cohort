@@ -5,6 +5,7 @@ import {
   MeResponse,
   SectionsResponse,
   StudentGpaResponse,
+  StudentOverviewResponse,
   TermsResponse,
   type ApiErrorCode,
 } from "@cohort/contracts";
@@ -60,6 +61,7 @@ export type ApiClient = {
   getMyEnrollments(): Promise<EnrollmentsResponse>;
   getMyGrades(): Promise<GradesResponse>;
   getMyGpa(): Promise<StudentGpaResponse>;
+  getMyOverview(): Promise<StudentOverviewResponse>;
   createAiConversation(): Promise<AiConversationSummary>;
   listAiConversations(): Promise<AiConversationSummary[]>;
   getAiConversation(id: string): Promise<AiConversationDetail>;
@@ -198,6 +200,7 @@ export function createApiClient({ baseUrl, getAccessToken, onUnauthorized }: Api
     getMyEnrollments: () => request("GET", "/me/enrollments", EnrollmentsResponse),
     getMyGrades: () => request("GET", "/me/grades", GradesResponse),
     getMyGpa: () => request("GET", "/me/gpa", StudentGpaResponse),
+    getMyOverview: () => request("GET", "/me/overview", StudentOverviewResponse),
     createAiConversation: () => request("POST", "/student-ai/conversations", objectSchema<AiConversationSummary>((v) => typeof v.id === "string" && typeof v.title === "string")),
     listAiConversations: () => request("GET", "/student-ai/conversations", ConversationListSchema),
     getAiConversation: (id) => request("GET", `/student-ai/conversations/${encodeURIComponent(id)}`, ConversationDetailSchema),

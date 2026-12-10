@@ -4,3 +4,5 @@ export * from "./catalogue.ts";
 export * from "./enrollments.ts";
 export * from "./grades.ts";
 export * from "./gpa.ts";
+
+export * from "./student-overview.ts";
