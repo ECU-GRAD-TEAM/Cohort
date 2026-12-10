@@ -82,7 +82,7 @@ export function StudentAiPage() {
     void Promise.all([api.listAiConversations(), api.getAiMemory()]).then(async ([items, memory]) => {
       const details = await Promise.all(items.map((item) => api.getAiConversation(item.id)));
       if (cancelled) return;
-      setConversations(details.map((item) => ({
+      setConversations(await Promise.all(details.map(async (item) => ({
         id: item.id, title: item.title, updatedAt: new Date(item.updated_at).toLocaleString(),
         messages: await Promise.all(item.messages.map(async (message) => ({
           id: message.id, role: message.role, content: message.content, sources: message.sources, limitations: message.limitations,
