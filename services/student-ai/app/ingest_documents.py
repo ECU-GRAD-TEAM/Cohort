@@ -80,8 +80,12 @@ def extract_pages(
                             f"OCR failed for PDF page {page_number}; document indexing was stopped "
                             "to avoid silently omitting scanned content."
                         ) from exc
-                    if transcription:
-                        extracted[index] = (page_number, transcription)
+                    if not transcription:
+                        raise RuntimeError(
+                            f"OCR returned no readable text for PDF page {page_number}; "
+                            "document indexing was stopped to avoid silently omitting scanned content."
+                        )
+                    extracted[index] = (page_number, transcription)
             finally:
                 rendered.close()
         return extracted
