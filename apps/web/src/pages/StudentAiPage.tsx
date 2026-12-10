@@ -130,7 +130,7 @@ export function StudentAiPage() {
   async function send(text = draft) {
     const message = text.trim() || attachments.map((item) => item.name).join(", ");
     if (!message || busy) return;
-    setDraft(""); setAttachments([]); setBusy(true); setError("");
+    setDraft(""); setBusy(true); setError("");
     try {
       let conversationId = activeConversation?.id;
       if (!conversationId) {
@@ -162,6 +162,7 @@ export function StudentAiPage() {
       };
       setConversations((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)]);
       setActiveConvId(conversation.id);
+      setAttachments([]);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The assistant is unavailable. Please try again."); }
     finally { setBusy(false); }
   }
