@@ -58,7 +58,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
-  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "DELETE"] });
+  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "PUT", "DELETE"] });
 
   app.setNotFoundHandler((_request, reply) => sendError(reply, new ApiError(404, "not_found", "Not found.")));
 
