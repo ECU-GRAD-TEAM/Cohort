@@ -1,4 +1,7 @@
 import unittest
+from unittest.mock import patch
+
+import fitz
 
 from app.ingest_documents import extract_pages, split_text
 
@@ -16,6 +19,25 @@ class DocumentChunkingTests(unittest.TestCase):
     def test_unsupported_file_is_rejected(self):
         with self.assertRaises(ValueError):
             extract_pages("notes.txt", b"plain text")
+
+    def test_scanned_pdf_page_is_ocr_transcribed(self):
+        pdf = fitz.open()
+        pdf.new_page(width=300, height=300)
+        payload = pdf.tobytes()
+        pdf.close()
+        with patch("app.ingest_documents._ocr_pdf_page", return_value="Scanned policy text") as ocr:
+            pages = extract_pages("scanned.pdf", payload, ocr_client=object())
+        self.assertEqual(pages, [(1, "Scanned policy text")])
+        ocr.assert_called_once()
+
+    def test_scanned_pdf_ocr_failure_stops_ingestion(self):
+        pdf = fitz.open()
+        pdf.new_page(width=300, height=300)
+        payload = pdf.tobytes()
+        pdf.close()
+        with patch("app.ingest_documents._ocr_pdf_page", side_effect=RuntimeError("provider unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "OCR failed for PDF page 1"):
+                extract_pages("scanned.pdf", payload, ocr_client=object())
 
 
 if __name__ == "__main__":
