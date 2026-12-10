@@ -132,6 +132,20 @@ export function StudentAiPage() {
     if (!message || busy) return;
     setDraft(""); setBusy(true); setError("");
     try {
+      if (attachments.length > 5) throw new Error("You can attach up to 5 files per message.");
+      const allowedMimeTypes = new Set([
+        "application/pdf", "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "text/plain", "text/csv", "image/jpeg", "image/png", "image/webp", "image/gif",
+        "audio/webm", "audio/ogg", "audio/mpeg", "audio/wav", "audio/mp4",
+      ]);
+      for (const item of attachments) {
+        if (item.file && (!allowedMimeTypes.has(item.file.type) || item.file.size <= 0 || item.file.size > 20 * 1024 * 1024)) {
+          throw new Error(item.file.name + " has an unsupported type or exceeds the 20 MB limit.");
+        }
+      }
       let conversationId = activeConversation?.id;
       if (!conversationId) {
         const created = await api.createAiConversation();
