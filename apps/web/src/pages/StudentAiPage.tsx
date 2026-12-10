@@ -91,7 +91,7 @@ export function StudentAiPage() {
             return { id: att.id, kind: att.kind, name: att.name, sizeLabel: Math.round(att.size / 1024) + " KB", url: data?.signedUrl ?? "", mimeType: att.mimeType, storagePath: att.storagePath };
           })),
         }))),
-      })));
+      }))));
       setActiveConvId(details[0]?.id ?? "");
       setMemoryEnabled(memory.enabled);
       setMemoryDraft(JSON.stringify(memory.memory, null, 2));
