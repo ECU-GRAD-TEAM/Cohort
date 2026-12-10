@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import fitz
+from pypdf import PdfWriter
 
 from app.ingest_documents import extract_pages, split_text
 
@@ -21,10 +21,11 @@ class DocumentChunkingTests(unittest.TestCase):
             extract_pages("notes.txt", b"plain text")
 
     def test_scanned_pdf_page_is_ocr_transcribed(self):
-        pdf = fitz.open()
-        pdf.new_page(width=300, height=300)
-        payload = pdf.tobytes()
-        pdf.close()
+        writer = PdfWriter()
+        writer.add_blank_page(width=300, height=300)
+        output = __import__("io").BytesIO()
+        writer.write(output)
+        payload = output.getvalue()
         with patch("app.ingest_documents._ocr_pdf_page", return_value="Scanned policy text") as ocr:
             pages = extract_pages("scanned.pdf", payload, ocr_client=object())
         self.assertEqual(pages, [(1, "Scanned policy text")])
