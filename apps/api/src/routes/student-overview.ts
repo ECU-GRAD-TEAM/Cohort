@@ -6,6 +6,7 @@ import type { Prisma } from "../generated/prisma/client.ts";
 type AttendanceRow = {
   total_sessions: number;
   attended_sessions: number;
+  excused_sessions: number;
   attendance_percentage: Prisma.Decimal | null;
 };
 type ExamRow = {
@@ -35,23 +36,24 @@ export const studentOverviewRoutes: FastifyPluginAsync = async (app) => {
     { schema: { response: { 200: StudentOverviewResponse } } },
     async (request) => {
       const data = await request.withDb(async (tx) => {
-        const attendance = await tx.$queryRaw<AttendanceRow[]>\`
+        const attendance = await tx.$queryRaw<AttendanceRow[]>`
           select coalesce(sum(total_sessions), 0)::int as total_sessions,
                  coalesce(sum(attended_sessions), 0)::int as attended_sessions,
-                 case when sum(total_sessions) > 0
-                   then round(100.0 * sum(attended_sessions) / sum(total_sessions), 1)
+                 coalesce(sum(excused_sessions), 0)::int as excused_sessions,
+                 case when sum(total_sessions - excused_sessions) > 0
+                   then round(100.0 * sum(attended_sessions) / sum(total_sessions - excused_sessions), 1)
                    else null end as attendance_percentage
           from public.student_attendance_summary
           where student_id = ${request.user.sub}::uuid
-        \`;
-        const courses = await tx.$queryRaw<{ active_courses: number; credit_hours: Prisma.Decimal | null }[]>\`
+        `;
+        const courses = await tx.$queryRaw<{ active_courses: number; credit_hours: Prisma.Decimal | null }[]>`
           select count(*)::int as active_courses,
                  coalesce(sum(credit_hours), 0) as credit_hours
           from public.student_courses
           where student_id = ${request.user.sub}::uuid
             and enrollment_status = 'enrolled'
-        \`;
-        const exams = await tx.$queryRaw<ExamRow[]>\`
+        `;
+        const exams = await tx.$queryRaw<ExamRow[]>`
           select exam_session_id, course_code, course_title, exam_title,
                  starts_at, ends_at, room_code, building_name, seat_number
           from public.student_exam_schedule
@@ -59,8 +61,8 @@ export const studentOverviewRoutes: FastifyPluginAsync = async (app) => {
             and starts_at >= now()
           order by starts_at asc
           limit 5
-        \`;
-        const calendar = await tx.$queryRaw<CalendarRow[]>\`
+        `;
+        const calendar = await tx.$queryRaw<CalendarRow[]>`
           select event_id, event_title, event_kind, starts_on, ends_on, location
           from public.student_academic_calendar
           where student_id = ${request.user.sub}::uuid
@@ -68,7 +70,7 @@ export const studentOverviewRoutes: FastifyPluginAsync = async (app) => {
             and event_state not in ('cancelled', 'archived')
           order by starts_on asc, event_title asc
           limit 5
-        \`;
+        `;
         return { attendance: attendance[0], courses: courses[0], exams, calendar };
       });
 
