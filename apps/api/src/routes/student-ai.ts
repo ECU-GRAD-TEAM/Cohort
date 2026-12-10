@@ -10,8 +10,8 @@ const ChatBody = z.object({
 }).strict();
 const MemoryBody = z.object({
   enabled: z.boolean(),
-  memory: z.record(z.string(), z.unknown()).default({}),
-}).strict();
+  memory: z.record(z.string().max(64), z.union([z.string().max(500), z.boolean(), z.number(), z.array(z.string().max(100)).max(20)])).default({}),
+}).strict().refine((value) => Object.keys(value.memory).length <= 20, "Memory may contain at most 20 items.");
 const ResponseSchema = z.object({
   conversationId: z.string().uuid(),
   answer: z.string(), language: z.string(), provider: z.string(), model: z.string(),
