@@ -19,6 +19,9 @@ export type PollOptionItem = {
 export type ChatAttachment = {
   id: string;
   file?: File;
+  mimeType?: string;
+  size?: number;
+  storagePath?: string;
   kind: "image" | "file" | "voice" | "poll";
   name: string;
   sizeLabel: string;
