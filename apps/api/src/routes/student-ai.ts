@@ -96,7 +96,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
     const serviceUrl = process.env.STUDENT_AI_SERVICE_URL;
     const internalKey = process.env.STUDENT_AI_INTERNAL_KEY;
     if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The student assistant is not configured.");
-    const accessToken = /^Bearer\\s+(\\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
     if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
     const normalizedMessage = request.body.message || ("Please review the attached file(s): " + request.body.attachments.map((a) => a.name).join(", "));
     const prepared = await request.withDb(async (tx) => {

@@ -293,16 +293,21 @@ async def chat_stream(
             messages = [{"role": "system", "content": system}]
             messages += [{"role": item.role, "content": item.content} for item in payload.history]
             messages.append({"role": "user", "content": payload.message})
-            config = {
-                "system_instruction": system,
-                "thinking_config": {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")},
-            }
+            generation_config = {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")}
             max_tokens = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192").strip()
             if max_tokens:
-                config["max_output_tokens"] = int(max_tokens)
-            client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": os.getenv("GEMINI_API_VERSION", "v1")})
-            stream = await client.aio.models.generate_content_stream(
-                model=model, contents=_conversation_transcript(messages), config=config,
+                generation_config["max_output_tokens"] = int(max_tokens)
+            client = genai.Client(
+                api_key=os.environ["GEMINI_API_KEY"],
+                http_options={"api_version": os.getenv("GEMINI_API_VERSION", "v1")},
+            )
+            stream = await client.aio.interactions.create(
+                model=model,
+                input=_conversation_transcript(messages),
+                system_instruction=system,
+                generation_config=generation_config,
+                store=False,
+                stream=True,
             )
             emitted = False
             async for chunk in stream:
