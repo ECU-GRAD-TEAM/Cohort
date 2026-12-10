@@ -24,8 +24,8 @@ type CalendarRow = {
   event_id: string;
   event_title: string;
   event_kind: string;
-  starts_on: Date;
-  ends_on: Date;
+  starts_on: string;
+  ends_on: string;
   location: string | null;
 };
 
@@ -98,8 +98,8 @@ export const studentOverviewRoutes: FastifyPluginAsync = async (app) => {
           id: event.event_id,
           title: event.event_title,
           kind: event.event_kind,
-          startsOn: event.starts_on.toISOString().slice(0, 10),
-          endsOn: event.ends_on.toISOString().slice(0, 10),
+          startsOn: String(event.starts_on).slice(0, 10),
+          endsOn: String(event.ends_on).slice(0, 10),
           location: event.location,
         })),
       };
