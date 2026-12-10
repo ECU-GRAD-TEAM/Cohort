@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChatAttachmentView,
   ModernChatInput,
@@ -63,34 +63,12 @@ function createWelcomeMessage(): Message {
 export function StudentAiPage() {
   const api = useApi();
   const { t } = useLanguage();
-  const [conversations, setConversations] = useState<AiConversation[]>([
-    {
-      id: "conv-1",
-      title: "Study Plan & Course Overview",
-      updatedAt: "Today",
-      messages: [createWelcomeMessage()],
-    },
-    {
-      id: "conv-2",
-      title: "Data Structures & Trees Review",
-      updatedAt: "Yesterday",
-      messages: [
-        createWelcomeMessage(),
-        {
-          id: "prev-u1",
-          role: "user",
-          content: "Explain binary search tree time complexity.",
-        },
-        {
-          id: "prev-a1",
-          role: "assistant",
-          content:
-            "In a balanced binary search tree, lookup, insertion, and deletion operate in O(log n) time because each comparison halves the search space.",
-        },
-      ],
-    },
-  ]);
-  const [activeConvId, setActiveConvId] = useState<string>("conv-1");
+  const [conversations, setConversations] = useState<AiConversation[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string>("");
+  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [memoryEnabled, setMemoryEnabled] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState("{}");
+  const [memoryBusy, setMemoryBusy] = useState(false);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [language, setLanguage] = useState<"auto" | "en" | "ar">("auto");
@@ -103,9 +81,25 @@ export function StudentAiPage() {
   const [longPressedMsgId, setLongPressedMsgId] = useState<string | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
 
-  const activeConversation =
-    conversations.find((c) => c.id === activeConvId) ?? conversations[0]!;
-  const messages = activeConversation.messages;
+  const activeConversation = conversations.find((c) => c.id === activeConvId);
+  const messages = activeConversation?.messages ?? [];
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([api.listAiConversations(), api.getAiMemory()]).then(async ([items, memory]) => {
+      const details = await Promise.all(items.map((item) => api.getAiConversation(item.id)));
+      if (cancelled) return;
+      setConversations(details.map((item) => ({
+        id: item.id, title: item.title, updatedAt: new Date(item.updated_at).toLocaleString(),
+        messages: item.messages.map((message) => ({ id: message.id, role: message.role, content: message.content, sources: message.sources, limitations: message.limitations })),
+      })));
+      setActiveConvId(details[0]?.id ?? "");
+      setMemoryEnabled(memory.enabled);
+      setMemoryDraft(JSON.stringify(memory.memory, null, 2));
+    }).catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not load saved conversations."); })
+      .finally(() => { if (!cancelled) setLoadingConversations(false); });
+    return () => { cancelled = true; };
+  }, [api]);
 
   function updateActiveMessages(updater: (current: Message[]) => Message[], nextTitle?: string) {
     setConversations((prev) =>
@@ -123,86 +117,34 @@ export function StudentAiPage() {
   }
 
   function handleNewConversation() {
-    const newId = `conv-${Date.now()}`;
-    const newConv: AiConversation = {
-      id: newId,
-      title: `${t("New conversation", "محادثة جديدة")} ${conversations.length + 1}`,
-      updatedAt: t("Just now", "الآن"),
-      messages: [createWelcomeMessage()],
-    };
-    setConversations((prev) => [newConv, ...prev]);
-    setActiveConvId(newId);
-    setDraft("");
-    setAttachments([]);
-    setError("");
+    setActiveConvId(""); setDraft(""); setAttachments([]); setError("");
   }
 
   function handleDeleteConversation(id: string) {
-    setConversations((prev) => {
-      const remaining = prev.filter((c) => c.id !== id);
-      if (remaining.length === 0) {
-        const fallback: AiConversation = {
-          id: `conv-${Date.now()}`,
-          title: t("New conversation", "محادثة جديدة"),
-          updatedAt: t("Just now", "الآن"),
-          messages: [createWelcomeMessage()],
-        };
-        setActiveConvId(fallback.id);
-        return [fallback];
-      }
-      if (id === activeConversation.id) {
-        setActiveConvId(remaining[0]!.id);
-      }
-      return remaining;
-    });
+    void api.deleteAiConversation(id).then(() => {
+      setConversations((prev) => prev.filter((item) => item.id !== id));
+      if (activeConvId === id) setActiveConvId("");
+    }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not delete conversation."));
   }
+
 
   async function send(text = draft) {
-    const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || busy) return;
-    const stagedAttachments = [...attachments];
-    const message =
-      trimmed ||
-      t(
-        `Attached: ${stagedAttachments.map((a) => a.name).join(", ")}`,
-        `مرفقات: ${stagedAttachments.map((a) => a.name).join("، ")}`,
-      );
-    const history = messages.map(({ role, content }) => ({ role, content })).slice(-20);
-    const autoTitle =
-      messages.length <= 1 && trimmed ? trimmed.slice(0, 34) : undefined;
-
-    const userMsg: Message = {
-      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: "user",
-      content: message,
-      attachments: stagedAttachments,
-    };
-
-    updateActiveMessages((current) => [...current, userMsg], autoTitle);
-    setDraft("");
-    setAttachments([]);
-    setBusy(true);
-    setError("");
+    const message = text.trim() || attachments.map((item) => item.name).join(", ");
+    if (!message || busy) return;
+    setDraft(""); setAttachments([]); setBusy(true); setError("");
     try {
-      const result = await api.chatWithStudentAssistant({ message, history, language });
-      updateActiveMessages((current) => [
-        ...current,
-        {
-          id: `ai-${Date.now()}`,
-          role: "assistant",
-          content: result.answer,
-          limitations: result.limitations,
-          sources: result.sources,
-        },
-      ]);
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "The assistant is unavailable. Please try again.",
-      );
-    } finally {
-      setBusy(false);
-    }
+      const result = await api.chatWithStudentAssistant({ ...(activeConversation ? { conversationId: activeConversation.id } : {}), message, language });
+      const saved = await api.getAiConversation(result.conversationId);
+      const conversation: AiConversation = {
+        id: saved.id, title: saved.title, updatedAt: new Date(saved.updated_at).toLocaleString(),
+        messages: saved.messages.map((item) => ({ id: item.id, role: item.role, content: item.content, sources: item.sources, limitations: item.limitations })),
+      };
+      setConversations((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)]);
+      setActiveConvId(conversation.id);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "The assistant is unavailable. Please try again."); }
+    finally { setBusy(false); }
   }
+
 
   function handleStartEdit(msg: Message) {
     setEditingMsgId(msg.id);
@@ -277,6 +219,18 @@ export function StudentAiPage() {
         </div>
       </div>
 
+      <div className="uf-ai-memory-controls">
+        <label><input type="checkbox" checked={memoryEnabled} onChange={(event) => setMemoryEnabled(event.target.checked)} /> {t("Enable assistant memory", "تفعيل ذاكرة المساعد")}</label>
+        <textarea rows={3} value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} aria-label={t("Assistant memory JSON", "ذاكرة المساعد")} />
+        <button type="button" disabled={memoryBusy} onClick={() => {
+          setMemoryBusy(true);
+          try { const memory = JSON.parse(memoryDraft || "{}") as Record<string, unknown>;
+            void api.saveAiMemory({ enabled: memoryEnabled, memory }).then(() => setError(""))
+              .catch((cause) => setError(cause instanceof Error ? cause.message : "Could not save memory."))
+              .finally(() => setMemoryBusy(false));
+          } catch { setError(t("Memory must be valid JSON.", "يجب أن تكون الذاكرة بصيغة JSON صحيحة.")); setMemoryBusy(false); }
+        }}>{memoryBusy ? t("Saving…", "جارٍ الحفظ…") : t("Save memory settings", "حفظ إعدادات الذاكرة")}</button>
+      </div>
       <div className="uf-ai-workspace-grid">
         {/* Conversations Management Sidebar */}
         <div
@@ -295,6 +249,7 @@ export function StudentAiPage() {
               <span>{t("New chat", "محادثة جديدة")}</span>
             </button>
           </div>
+          {loadingConversations && <p role="status">{t("Loading saved chats…", "جارٍ تحميل المحادثات…")}</p>}
           <ul className="uf-ai-conv-list" aria-label="Saved conversations">
             {conversations.map((conv) => {
               const isActive = conv.id === activeConversation.id;
