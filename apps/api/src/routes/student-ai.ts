@@ -93,13 +93,13 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
         if (!created[0]) throw new ApiError(403, "forbidden", "University account not found.");
         conversationId = created[0].id;
       }
-      await tx.$executeRaw`insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content)
-        select tenant_id,${conversationId}::uuid,'user',${request.body.message}
-        from public.ai_conversations where id = ${conversationId}::uuid`;
       const history = await tx.$queryRaw<{ role: "user" | "assistant"; content: string }[]>`
         select role,content from public.ai_conversation_messages
         where conversation_id = ${conversationId}::uuid
         order by created_at desc,id desc limit 20`;
+      await tx.$executeRaw`insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content)
+        select tenant_id,${conversationId}::uuid,'user',${request.body.message}
+        from public.ai_conversations where id = ${conversationId}::uuid`;
       const memory = await tx.$queryRaw<{ enabled: boolean; memory: Record<string, unknown> }[]>`
         select enabled,memory from public.ai_user_memory where user_id = ${request.user.sub}::uuid limit 1`;
       return { conversationId, history: history.reverse(), memory: memory[0]?.enabled ? memory[0].memory : {} };
@@ -111,7 +111,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
         method: "POST",
         headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
           "x-cohort-student-access-token": accessToken, "x-cohort-student-id": request.user.sub },
-        body: JSON.stringify({ message: request.body.message, history: prepared.history.slice(0,-1),
+        body: JSON.stringify({ message: request.body.message, history: prepared.history,
           language: request.body.language, context: [], memory: prepared.memory }),
         signal: AbortSignal.timeout(50_000),
       });
