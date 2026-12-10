@@ -873,3 +873,6 @@ label {
   font-size: 0.8125rem;
   font-weight: 600;
 }
+
+/* AI study tools */
+.uf-study-tools{display:grid;gap:1rem;padding:1.1rem;background:var(--surface);border:1px solid var(--border);border-radius:14px}.uf-study-tools-heading h2{margin:.2rem 0;font-size:1.2rem}.uf-study-tools-heading p{color:var(--text-muted);font-size:.9rem}.uf-study-topic{display:grid;gap:.35rem;max-width:34rem}.uf-study-tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.7rem}.uf-study-tool{display:grid;justify-items:start;align-content:start;gap:.35rem;min-height:130px;padding:.85rem;text-align:left;white-space:normal}.uf-study-tool>span{color:var(--text-muted);font-size:.82rem;font-weight:400}.uf-study-tool-config{border:1px solid var(--border);border-radius:10px;background:var(--surface-alt)}.uf-study-tool-config label{display:grid;gap:.25rem;width:100%;font-size:.85rem}.uf-study-tool-config select{max-width:7rem}.uf-study-tool-config button{margin-top:.25rem}

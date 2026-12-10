@@ -68,6 +68,8 @@ export function StudentAiPage() {
   const [busy, setBusy] = useState(false);
   const [streamingAnswer, setStreamingAnswer] = useState("");
   const [error, setError] = useState("");
+  const [studyTopic, setStudyTopic] = useState("");
+  const [quizCount, setQuizCount] = useState("10");
 
   // Edit & mobile long-press states for sent messages
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -428,6 +430,17 @@ export function StudentAiPage() {
             {error && <p role="alert">{error}</p>}
           </section>
 
+          <section className="uf-study-tools" aria-labelledby="study-tools-title">
+            <div className="uf-study-tools-heading"><div><span className="uf-kicker">{t("ACTIVE LEARNING", "التعلّم النشط")}</span><h2 id="study-tools-title">{t("Study tools", "أدوات المذاكرة")}</h2><p>{t("Turn your course materials into focused study sessions.", "حوّل موادك الدراسية إلى جلسات مذاكرة مركّزة.")}</p></div></div>
+            <label className="uf-study-topic">{t("Topic or course (optional)", "الموضوع أو المقرر (اختياري)")}<input value={studyTopic} onChange={(event) => setStudyTopic(event.target.value)} placeholder={t("e.g. Database normalization", "مثال: تطبيع قواعد البيانات")} /></label>
+            <div className="uf-study-tool-grid">
+              <button type="button" className="button-secondary uf-study-tool" disabled={busy} onClick={() => void send("Create a structured study summary for " + (studyTopic.trim() || "the course material I have shared") + ". Prioritize attached or retrieved official course materials. Include learning objectives, key concepts, definitions, supported examples, common misconceptions and a revision checklist. Cite retrieved source markers. If material is unavailable, ask me to upload it rather than inventing course-specific content.")}><Icon name="file" size={18} /><strong>{t("Smart summary", "ملخص ذكي")}</strong><span>{t("Key ideas, definitions and revision checklist", "الأفكار الأساسية والتعريفات وقائمة المراجعة")}</span></button>
+              <button type="button" className="button-secondary uf-study-tool" disabled={busy} onClick={() => void send("Create 12 active-recall flashcards for " + (studyTopic.trim() || "the course material I have shared") + ". Use concise question/answer pairs based on attached or retrieved official materials. Cite source markers when available. Do not fabricate facts; tell me if source material is missing.")}><Icon name="layers" size={18} /><strong>{t("Flashcards", "بطاقات تعليمية")}</strong><span>{t("Question-and-answer cards for active recall", "أسئلة وإجابات للاسترجاع النشط")}</span></button>
+              <div className="uf-study-tool uf-study-tool-config"><Icon name="check" size={18} /><strong>{t("Practice quiz", "اختبار تدريبي")}</strong><span>{t("Test understanding with explanations", "اختبر فهمك مع شرح الإجابات")}</span><label>{t("Questions", "عدد الأسئلة")}<select value={quizCount} onChange={(event) => setQuizCount(event.target.value)}><option value="5">5</option><option value="10">10</option><option value="15">15</option><option value="20">20</option></select></label><button type="button" disabled={busy} onClick={() => void send("Create a " + quizCount + "-question practice quiz about " + (studyTopic.trim() || "the course material I have shared") + ". Mix multiple-choice, short-answer and application questions. Put the answer key and brief explanations after all questions. Base questions on attached or retrieved official materials, cite sources where available, and do not invent course-specific facts.")}>{t("Generate quiz", "إنشاء الاختبار")}</button></div>
+              <button type="button" className="button-secondary uf-study-tool" disabled={busy} onClick={() => void send("Analyze my available assessment results to identify topics where I may need more practice" + (studyTopic.trim() ? " in " + studyTopic.trim() : "") + ". Use only retrieved official assessment records and course materials. Distinguish measured results from hypotheses, explain evidence for each focus area, and state clearly if records are insufficient. Finish with a prioritized practice plan.")}><Icon name="chart" size={18} /><strong>{t("Focus areas", "نقاط تحتاج تركيزًا")}</strong><span>{t("Evidence-based review priorities from your available results", "أولويات مراجعة بناءً على نتائجك المتاحة")}</span></button>
+              <button type="button" className="button-secondary uf-study-tool" disabled={busy} onClick={() => void send("Build a realistic 7-day study plan" + (studyTopic.trim() ? " for " + studyTopic.trim() : " using my current courses and upcoming exams") + ". Use available course and exam records when retrieved; otherwise ask for missing schedule details. Break work into manageable sessions, include active recall and spaced review, and do not invent exam dates.")}><Icon name="calendar" size={18} /><strong>{t("7-day study plan", "خطة مذاكرة لـ7 أيام")}</strong><span>{t("A practical schedule around your courses and exams", "جدول عملي وفق مقرراتك واختباراتك")}</span></button>
+            </div>
+          </section>
           <section aria-label="Suggested questions" className="student-ai-suggestions">
             <p>{t("Try asking", "جرّب أن تسأل")}</p>
             {starters.map((starter) => (
