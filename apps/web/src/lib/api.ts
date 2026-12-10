@@ -17,6 +17,18 @@ const objectSchema = <T,>(check: (v: Record<string, unknown>) => boolean): Schem
   if (typeof value !== "object" || value === null) return { success: false };
   return check(value as Record<string, unknown>) ? { success: true, data: value as T } : { success: false };
 } });
+const StudentAiResponse: Schema<StudentAiChatResponse> = { safeParse(value) {
+  if (typeof value !== "object" || value === null) return { success: false };
+  const v = value as Record<string, unknown>;
+  if (typeof v.conversationId !== "string" || typeof v.answer !== "string" ||
+      typeof v.language !== "string" || typeof v.provider !== "string" ||
+      typeof v.model !== "string" || typeof v.latency_ms !== "number" ||
+      !Array.isArray(v.sources) || !v.sources.every((item) => typeof item === "string") ||
+      !Array.isArray(v.limitations) || !v.limitations.every((item) => typeof item === "string")) {
+    return { success: false };
+  }
+  return { success: true, data: value as StudentAiChatResponse };
+} };
 const ConversationListSchema: Schema<AiConversationSummary[]> = { safeParse(value) {
   if (!Array.isArray(value)) return { success: false };
   return { success: true, data: value as AiConversationSummary[] };
