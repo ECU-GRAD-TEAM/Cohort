@@ -51,14 +51,6 @@ const starters = [
   "Show my surveys",
 ];
 
-function createWelcomeMessage(): Message {
-  return {
-    id: `welcome-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    role: "assistant",
-    content:
-      "Hello! I'm your Cohort student assistant. I can help you understand topics, practise, plan your studies and navigate university life. What would you like help with?",
-  };
-}
 
 export function StudentAiPage() {
   const api = useApi();
