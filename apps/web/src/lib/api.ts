@@ -11,7 +11,8 @@ import {
 
 type StudentAiChatResponse = { conversationId: string; answer: string; language: string; provider: string; model: string; latency_ms: number; sources: string[]; limitations: string[] };
 type AiConversationSummary = { id: string; title: string; language: string; created_at: string; updated_at: string };
-type AiConversationDetail = AiConversationSummary & { messages: { id: string; role: "user" | "assistant"; content: string; sources: string[]; limitations: string[]; created_at: string }[] };
+type AiAttachment = { id: string; kind: "image" | "file" | "voice"; name: string; mimeType: string; size: number; storagePath: string };
+type AiConversationDetail = AiConversationSummary & { messages: { id: string; role: "user" | "assistant"; content: string; sources: string[]; limitations: string[]; attachments: AiAttachment[]; created_at: string }[] };
 type AiMemory = { enabled: boolean; memory: Record<string, unknown>; updated_at: string | null };
 const objectSchema = <T,>(check: (v: Record<string, unknown>) => boolean): Schema<T> => ({ safeParse(value) {
   if (typeof value !== "object" || value === null) return { success: false };
@@ -59,12 +60,13 @@ export type ApiClient = {
   getMyEnrollments(): Promise<EnrollmentsResponse>;
   getMyGrades(): Promise<GradesResponse>;
   getMyGpa(): Promise<StudentGpaResponse>;
+  createAiConversation(): Promise<AiConversationSummary>;
   listAiConversations(): Promise<AiConversationSummary[]>;
   getAiConversation(id: string): Promise<AiConversationDetail>;
   deleteAiConversation(id: string): Promise<{deleted:boolean}>;
   getAiMemory(): Promise<AiMemory>;
   saveAiMemory(input: AiMemory): Promise<AiMemory>;
-  chatWithStudentAssistant(input: { conversationId?: string; message: string; language: "auto" | "en" | "ar" }): Promise<StudentAiChatResponse>;
+  chatWithStudentAssistant(input: { conversationId?: string; message: string; language: "auto" | "en" | "ar"; attachments?: AiAttachment[] }): Promise<StudentAiChatResponse>;
 };
 
 export type ApiClientOptions = {
@@ -129,6 +131,7 @@ export function createApiClient({ baseUrl, getAccessToken, onUnauthorized }: Api
     getMyEnrollments: () => request("GET", "/me/enrollments", EnrollmentsResponse),
     getMyGrades: () => request("GET", "/me/grades", GradesResponse),
     getMyGpa: () => request("GET", "/me/gpa", StudentGpaResponse),
+    createAiConversation: () => request("POST", "/student-ai/conversations", objectSchema<AiConversationSummary>((v) => typeof v.id === "string" && typeof v.title === "string")),
     listAiConversations: () => request("GET", "/student-ai/conversations", ConversationListSchema),
     getAiConversation: (id) => request("GET", `/student-ai/conversations/${encodeURIComponent(id)}`, ConversationDetailSchema),
     deleteAiConversation: (id) => request("DELETE", `/student-ai/conversations/${encodeURIComponent(id)}`, DeletedSchema),
