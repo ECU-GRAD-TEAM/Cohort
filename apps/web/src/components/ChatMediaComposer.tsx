@@ -45,36 +45,6 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs}`;
 }
 
-function createSynthesizedVoiceUrl(durationSec: number): string {
-  const sampleRate = 8000;
-  const numSamples = Math.min(Math.max(durationSec, 1), 5) * sampleRate;
-  const buffer = new ArrayBuffer(44 + numSamples);
-  const view = new DataView(buffer);
-  const writeStr = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + numSamples, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate, true);
-  view.setUint16(32, 1, true);
-  view.setUint16(34, 8, true);
-  writeStr(36, "data");
-  view.setUint32(40, numSamples, true);
-  for (let i = 0; i < numSamples; i++) {
-    const tone = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 18;
-    view.setUint8(44 + i, 128 + tone);
-  }
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i] ?? 128);
-  return `data:audio/wav;base64,${typeof btoa === "function" ? btoa(binary) : ""}`;
-}
 
 function PollCard({ attachment }: { attachment: ChatAttachment }) {
   const { t } = useLanguage();
@@ -234,7 +204,12 @@ export function ModernChatInput({
   const [pollOpt2, setPollOpt2] = useState("");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [recordingError, setRecordingError] = useState("");
   const timerRef = useRef<number | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const recordingStartedAtRef = useRef<number>(0);
 
   const canSend = (value.trim().length > 0 || attachments.length > 0) && !disabled;
 
@@ -308,30 +283,86 @@ export function ModernChatInput({
     setPlusOpen(false);
   }
 
-  function startRecording() {
-    if (disabled) return;
-    setSeconds(1);
-    setRecording(true);
+  function releaseRecordingStream() {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    recorderRef.current = null;
+  }
+
+  async function startRecording() {
+    if (disabled || recording) return;
+    setRecordingError("");
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setRecordingError(t("Voice recording is not supported by this browser.", "التسجيل الصوتي غير مدعوم في هذا المتصفح."));
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      streamRef.current = stream;
+      const preferred = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data); };
+      recorder.onerror = () => {
+        setRecordingError(t("Recording failed. Please try again.", "فشل التسجيل. حاول مرة أخرى."));
+        setRecording(false);
+        releaseRecordingStream();
+      };
+      recorder.onstop = releaseRecordingStream;
+      recorderRef.current = recorder;
+      recordingStartedAtRef.current = Date.now();
+      recorder.start(250);
+      setSeconds(0);
+      setRecording(true);
+    } catch (cause) {
+      releaseRecordingStream();
+      const name = cause instanceof DOMException ? cause.name : "";
+      setRecordingError(name === "NotAllowedError" || name === "PermissionDeniedError"
+        ? t("Allow microphone access to record a voice note.", "اسمح بالوصول إلى الميكروفون لتسجيل رسالة صوتية.")
+        : t("Could not start recording. Check your microphone and try again.", "تعذر بدء التسجيل. تحقق من الميكروفون وحاول مرة أخرى."));
+    }
   }
 
   function stopAndAttachRecording() {
-    const dur = Math.max(seconds, 1);
+    const recorder = recorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+    const dur = Math.max(1, Math.round((Date.now() - recordingStartedAtRef.current) / 1000));
+    recorder.onstop = () => {
+      const rawType = recorder.mimeType || chunksRef.current[0]?.type || "audio/webm";
+      const mimeType = rawType.split(";")[0] || "audio/webm";
+      const blob = new Blob(chunksRef.current, { type: mimeType });
+      chunksRef.current = [];
+      releaseRecordingStream();
+      if (blob.size === 0) {
+        setRecordingError(t("No audio was captured. Please record again.", "لم يتم التقاط صوت. أعد التسجيل."));
+        return;
+      }
+      const extension = mimeType === "audio/ogg" ? "ogg" : mimeType === "audio/mp4" ? "m4a" : "webm";
+      const name = "voice-message-" + Date.now() + "." + extension;
+      const file = new File([blob], name, { type: mimeType });
+      onAddAttachment({ id: crypto.randomUUID(), kind: "voice", name, sizeLabel: formatBytes(file.size),
+        url: URL.createObjectURL(file), durationSec: dur, file, mimeType, size: file.size });
+    };
     setRecording(false);
     setSeconds(0);
-    onAddAttachment({
-      id: `voice-${Date.now()}`,
-      kind: "voice",
-      name: t(`Voice message (${formatDuration(dur)})`, `رسالة صوتية (${formatDuration(dur)})`),
-      sizeLabel: `${dur * 12} KB`,
-      url: createSynthesizedVoiceUrl(dur),
-      durationSec: dur,
-    });
+    recorder.stop();
   }
 
   function cancelRecording() {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.onstop = () => { chunksRef.current = []; releaseRecordingStream(); };
+      recorder.stop();
+    } else { releaseRecordingStream(); }
     setRecording(false);
     setSeconds(0);
   }
+
+  useEffect(() => () => {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
@@ -468,6 +499,8 @@ export function ModernChatInput({
           </button>
         </div>
       )}
+
+      {recordingError && <p className="uf-recording-error" role="alert">{recordingError}</p>}
 
       <div className="uf-modern-chatbox">
         <button
