@@ -18,6 +18,7 @@ export type PollOptionItem = {
 
 export type ChatAttachment = {
   id: string;
+  file?: File;
   kind: "image" | "file" | "voice" | "poll";
   name: string;
   sizeLabel: string;
@@ -257,17 +258,10 @@ export function ModernChatInput({
     const files = event.target.files;
     if (!files || files.length === 0) return;
     Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        onAddAttachment({
-          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          kind: "image",
-          name: file.name,
-          sizeLabel: formatBytes(file.size),
-          url: typeof reader.result === "string" ? reader.result : "",
-        });
-      };
-      reader.readAsDataURL(file);
+      onAddAttachment({
+        id: crypto.randomUUID(), kind: "image", name: file.name,
+        sizeLabel: formatBytes(file.size), url: URL.createObjectURL(file), file,
+      });
     });
     event.target.value = "";
     setPlusOpen(false);
@@ -278,17 +272,10 @@ export function ModernChatInput({
     if (!files || files.length === 0) return;
     Array.from(files).forEach((file) => {
       const isImg = file.type.startsWith("image/");
-      const reader = new FileReader();
-      reader.onload = () => {
-        onAddAttachment({
-          id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          kind: isImg ? "image" : "file",
-          name: file.name,
-          sizeLabel: formatBytes(file.size),
-          url: typeof reader.result === "string" ? reader.result : "#",
-        });
-      };
-      reader.readAsDataURL(file);
+      onAddAttachment({
+        id: crypto.randomUUID(), kind: isImg ? "image" : "file", name: file.name,
+        sizeLabel: formatBytes(file.size), url: URL.createObjectURL(file), file,
+      });
     });
     event.target.value = "";
     setPlusOpen(false);
