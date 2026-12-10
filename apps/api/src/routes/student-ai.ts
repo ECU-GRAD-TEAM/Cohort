@@ -97,6 +97,9 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
     const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
     if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
 
+    const normalizedMessage = request.body.message || (
+      "Please review the attached file(s): " + request.body.attachments.map((attachment) => attachment.name).join(", ")
+    );
     const prepared = await request.withDb(async (tx) => {
       let conversationId = request.body.conversationId;
       if (conversationId) {
@@ -105,7 +108,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
         if (!found[0]) throw new ApiError(404, "not_found", "Conversation not found.");
       } else {
         const created = await tx.$queryRaw<{ id: string }[]>`insert into public.ai_conversations (tenant_id,user_id,title,language)
-          select tenant_id,id,left(${request.body.message},80),${request.body.language}
+          select tenant_id,id,left(${normalizedMessage},80),${request.body.language}
           from public.users where id = ${request.user.sub}::uuid returning id`;
         if (!created[0]) throw new ApiError(403, "forbidden", "University account not found.");
         conversationId = created[0].id;
@@ -121,5 +124,5 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
         where conversation_id = ${conversationId}::uuid
         order by created_at desc,id desc limit 20`;
       await tx.$executeRaw`insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,attachments)
-        select tenant_id,${conversationId}::uuid,'user',${request.body.message || " "},${JSON.stringify(request.body.attachments)}::jsonb
+        select tenant_id,${conversationId}::uuid,'user',${normalizedMessage},${JSON.stringify(request.body.attachments)}::jsonb
         from public.ai_conversations where id = ${conversationId}::uuid`;
