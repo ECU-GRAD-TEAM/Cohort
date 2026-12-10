@@ -66,6 +66,7 @@ export function StudentAiPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [language, setLanguage] = useState<"auto" | "en" | "ar">("auto");
   const [busy, setBusy] = useState(false);
+  const [streamingAnswer, setStreamingAnswer] = useState("");
   const [error, setError] = useState("");
 
   // Edit & mobile long-press states for sent messages
@@ -162,8 +163,12 @@ export function StudentAiPage() {
         if (uploadError) throw uploadError;
         return { id: item.id, kind: item.kind as "image" | "file" | "voice", name: file.name, mimeType: file.type || "application/octet-stream", size: file.size, storagePath };
       }));
-      const result = await api.chatWithStudentAssistant({ conversationId, message, language, attachments: uploaded });
-      const saved = await api.getAiConversation(result.conversationId);
+      setStreamingAnswer("");
+      const result = await api.streamStudentAssistant(
+        { conversationId, message, language, attachments: uploaded },
+        (delta) => setStreamingAnswer((current) => current + delta),
+      );
+      const saved = await api.getAiConversation(result.conversationId || conversationId);
       const conversation: AiConversation = {
         id: saved.id, title: saved.title, updatedAt: new Date(saved.updated_at).toLocaleString(),
         messages: await Promise.all(saved.messages.map(async (item) => ({
@@ -177,8 +182,9 @@ export function StudentAiPage() {
       setConversations((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)]);
       setActiveConvId(conversation.id);
       setAttachments([]);
+      setStreamingAnswer("");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The assistant is unavailable. Please try again."); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setStreamingAnswer(""); }
   }
 
 
@@ -418,7 +424,7 @@ export function StudentAiPage() {
                 </article>
               );
             })}
-            {busy && <p role="status">{t("Thinking…", "Thinking…")}</p>}
+            {busy && (streamingAnswer ? <article data-role="assistant" className="uf-ai-message-card" aria-live="polite"><div className="uf-ai-message-meta"><strong>{t("Cohort assistant", "المساعد الذكي")}</strong><small>{t("Streaming…", "جارٍ الرد…")}</small></div><p dir="auto">{streamingAnswer}</p></article> : <p role="status">{t("Thinking…", "Thinking…")}</p>)}
             {error && <p role="alert">{error}</p>}
           </section>
 

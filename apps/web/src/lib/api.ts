@@ -67,6 +67,7 @@ export type ApiClient = {
   getAiMemory(): Promise<AiMemory>;
   saveAiMemory(input: AiMemory): Promise<AiMemory>;
   chatWithStudentAssistant(input: { conversationId?: string; message: string; language: "auto" | "en" | "ar"; attachments?: AiAttachment[] }): Promise<StudentAiChatResponse>;
+  streamStudentAssistant(input: { conversationId?: string; message: string; language: "auto" | "en" | "ar"; attachments?: AiAttachment[] }, onDelta: (text: string) => void, signal?: AbortSignal): Promise<StudentAiChatResponse>;
 };
 
 export type ApiClientOptions = {
@@ -124,6 +125,72 @@ export function createApiClient({ baseUrl, getAccessToken, onUnauthorized }: Api
     return parsed.data;
   }
 
+  async function streamStudentAssistant(
+    input: { conversationId?: string; message: string; language: "auto" | "en" | "ar"; attachments?: AiAttachment[] },
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<StudentAiChatResponse> {
+    const headers: Record<string, string> = { accept: "text/event-stream", "content-type": "application/json" };
+    const token = await getAccessToken();
+    if (token) headers.authorization = `Bearer ${token}`;
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}/student-ai/chat/stream`, {
+        method: "POST", headers, body: JSON.stringify(input), signal,
+      });
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+      throw new ApiError(0, "internal", GENERIC_MESSAGE);
+    }
+    if (response.status === 401) onUnauthorized?.();
+    if (!response.ok || !response.body) {
+      const payload = await readJson(response);
+      const failure = ApiErrorBody.safeParse(payload);
+      if (failure.success) throw new ApiError(response.status, failure.data.error.code, failure.data.error.message);
+      throw new ApiError(response.status, "internal", GENERIC_MESSAGE);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    let answer = "";
+    let metadata: Omit<StudentAiChatResponse, "conversationId" | "answer"> | null = null;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        const events = pending.split("\n\n");
+        pending = events.pop() ?? "";
+        for (const event of events) {
+          const line = event.split("\n").find((item) => item.startsWith("data:"));
+          if (!line) continue;
+          let item: Record<string, unknown>;
+          try { item = JSON.parse(line.slice(5).trim()) as Record<string, unknown>; }
+          catch { continue; }
+          if (item.type === "delta" && typeof item.text === "string") {
+            answer += item.text;
+            onDelta(item.text);
+          } else if (item.type === "done") {
+            metadata = {
+              language: typeof item.language === "string" ? item.language : input.language,
+              provider: typeof item.provider === "string" ? item.provider : "gemini",
+              model: typeof item.model === "string" ? item.model : "unknown",
+              latency_ms: typeof item.latency_ms === "number" ? item.latency_ms : 0,
+              sources: Array.isArray(item.sources) ? item.sources.filter((v): v is string => typeof v === "string") : [],
+              limitations: Array.isArray(item.limitations) ? item.limitations.filter((v): v is string => typeof v === "string") : [],
+            };
+          } else if (item.type === "error") {
+            throw new ApiError(502, "internal", typeof item.message === "string" ? item.message : GENERIC_MESSAGE);
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (!metadata || !answer) throw new ApiError(502, "internal", "The assistant stream ended before completion.");
+    return { conversationId: input.conversationId ?? "", answer, ...metadata };
+  }
+
   return {
     getMe: () => request("GET", "/me", MeResponse),
     getTerms: () => request("GET", "/terms", TermsResponse),
@@ -138,5 +205,6 @@ export function createApiClient({ baseUrl, getAccessToken, onUnauthorized }: Api
     getAiMemory: () => request("GET", "/student-ai/memory", MemorySchema),
     saveAiMemory: (input) => request("PUT", "/student-ai/memory", MemorySchema, input),
     chatWithStudentAssistant: (input) => request("POST", "/student-ai/chat", StudentAiResponse, input),
+    streamStudentAssistant,
   };
 }

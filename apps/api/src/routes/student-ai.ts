@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiError } from "../errors.ts";
@@ -90,39 +90,122 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
     })
   );
 
-  api.post("/student-ai/chat", { schema: { body: ChatBody, response: { 200: ResponseSchema } } }, async (request) => {
+
+  type ChatInput = z.infer<typeof ChatBody>;
+  async function prepareChat(request: FastifyRequest<{ Body: ChatInput }>) {
     const serviceUrl = process.env.STUDENT_AI_SERVICE_URL;
     const internalKey = process.env.STUDENT_AI_INTERNAL_KEY;
     if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The student assistant is not configured.");
-    const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    const accessToken = /^Bearer\\s+(\\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
     if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
-
-    const normalizedMessage = request.body.message || (
-      "Please review the attached file(s): " + request.body.attachments.map((attachment) => attachment.name).join(", ")
-    );
+    const normalizedMessage = request.body.message || ("Please review the attached file(s): " + request.body.attachments.map((a) => a.name).join(", "));
     const prepared = await request.withDb(async (tx) => {
       let conversationId = request.body.conversationId;
       if (conversationId) {
-        const found = await tx.$queryRaw<{ id: string }[]>`select id from public.ai_conversations
-          where id = ${conversationId}::uuid and user_id = ${request.user.sub}::uuid limit 1`;
-        if (!found[0]) throw new ApiError(404, "not_found", "Conversation not found.");
+        const found = await tx.$queryRaw<{id:string}[]> `select id from public.ai_conversations where id=${conversationId}::uuid and user_id=${request.user.sub}::uuid limit 1`;
+        if (!found[0]) throw new ApiError(404,"not_found","Conversation not found.");
       } else {
-        const created = await tx.$queryRaw<{ id: string }[]>`insert into public.ai_conversations (tenant_id,user_id,title,language)
-          select tenant_id,id,left(${normalizedMessage},80),${request.body.language}
-          from public.users where id = ${request.user.sub}::uuid returning id`;
-        if (!created[0]) throw new ApiError(403, "forbidden", "University account not found.");
+        const created = await tx.$queryRaw<{id:string}[]> `insert into public.ai_conversations (tenant_id,user_id,title,language)
+          select tenant_id,id,left(${normalizedMessage},80),${request.body.language} from public.users where id=${request.user.sub}::uuid returning id`;
+        if (!created[0]) throw new ApiError(403,"forbidden","University account not found.");
         conversationId = created[0].id;
       }
-      const expectedPrefix = request.user.sub + "/" + conversationId + "/";
+      const prefix = request.user.sub + "/" + conversationId + "/";
       for (const attachment of request.body.attachments) {
-        if (!attachment.storagePath.startsWith(expectedPrefix) || attachment.storagePath.includes("..")) {
-          throw new ApiError(400, "invalid_request", "Attachment path is not valid for this conversation.");
+        if (!attachment.storagePath.startsWith(prefix) || attachment.storagePath.includes("..")) throw new ApiError(400,"invalid_request","Attachment path is not valid for this conversation.");
+      }
+      const history = await tx.$queryRaw<{role:"user"|"assistant";content:string}[]> `select role,content from public.ai_conversation_messages where conversation_id=${conversationId}::uuid order by created_at desc,id desc limit 20`;
+      await tx.$executeRaw `insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,attachments)
+        select tenant_id,${conversationId}::uuid,'user',${normalizedMessage},${JSON.stringify(request.body.attachments)}::jsonb from public.ai_conversations where id=${conversationId}::uuid`;
+      const memory = await tx.$queryRaw<{enabled:boolean;memory:Record<string,unknown>}[]> `select enabled,memory from public.ai_user_memory where user_id=${request.user.sub}::uuid limit 1`;
+      return { conversationId: conversationId!, history: history.reverse(), memory: memory[0]?.enabled ? memory[0].memory : {} };
+    });
+    return { ...prepared, normalizedMessage, serviceUrl, internalKey, accessToken };
+  }
+
+  api.post("/student-ai/chat", { schema: { body: ChatBody, response: { 200: ResponseSchema } } }, async (request) => {
+    const prepared = await prepareChat(request);
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/chat", prepared.serviceUrl), {
+        method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
+          "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[]}),
+        signal:AbortSignal.timeout(90_000),
+      });
+    } catch { throw new ApiError(502,"internal","The student assistant is temporarily unavailable."); }
+    if (!upstream.ok) throw new ApiError(502,"internal","The student assistant could not complete the request.");
+    const data: unknown = await upstream.json();
+    const parsed = ResponseSchema.safeParse(data);
+    if (!parsed.success) throw new ApiError(502,"internal","The student assistant returned an invalid response.");
+    const answer = parsed.data.answer;
+    await request.withDb(async (tx) => {
+      await tx.$executeRaw `insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,sources,limitations)
+        select tenant_id,${prepared.conversationId}::uuid,'assistant',${answer},${JSON.stringify(parsed.data.sources)}::jsonb,${JSON.stringify(parsed.data.limitations)}::jsonb
+        from public.ai_conversations where id=${prepared.conversationId}::uuid`;
+      await tx.$executeRaw `update public.ai_conversations set updated_at=now() where id=${prepared.conversationId}::uuid and user_id=${request.user.sub}::uuid`;
+    });
+    return { conversationId: prepared.conversationId, ...parsed.data };
+  });
+
+  api.post("/student-ai/chat/stream", { schema: { body: ChatBody } }, async (request, reply) => {
+    const prepared = await prepareChat(request);
+    const abort = new AbortController();
+    reply.raw.on("close", () => abort.abort());
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/chat/stream", prepared.serviceUrl), {
+        method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
+          "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[]}),
+        signal:abort.signal,
+      });
+    } catch {
+      if (!abort.signal.aborted) throw new ApiError(502,"internal","The student assistant is temporarily unavailable.");
+      return reply;
+    }
+    if (!upstream.ok || !upstream.body) throw new ApiError(502,"internal","The student assistant could not start streaming.");
+    reply.hijack();
+    reply.raw.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive","x-accel-buffering":"no"});
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "", answer = "", metadata: {language:string;provider:string;model:string;latency_ms:number;sources:string[];limitations:string[]} | null = null;
+    try {
+      while (!abort.signal.aborted) {
+        const {done,value} = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value,{stream:true});
+        const events = pending.split("\n\n");
+        pending = events.pop() ?? "";
+        for (const event of events) {
+          const line = event.split("\n").find((item) => item.startsWith("data:"));
+          if (!line) continue;
+          let payload: {type:string;text?:string;message?:string;language?:string;provider?:string;model?:string;latency_ms?:number;sources?:string[];limitations?:string[]};
+          try { payload = JSON.parse(line.slice(5).trim()); } catch { continue; }
+          if (payload.type === "delta" && payload.text) answer += payload.text;
+          if (payload.type === "done") metadata = {
+            language:payload.language ?? request.body.language, provider:payload.provider ?? "gemini",
+            model:payload.model ?? "unknown", latency_ms:payload.latency_ms ?? 0,
+            sources:payload.sources ?? [], limitations:payload.limitations ?? [],
+          };
+          if (payload.type === "error") throw new Error(payload.message ?? "The assistant could not complete the request.");
+          if (!reply.raw.write(event + "\n\n")) await new Promise<void>((resolve) => reply.raw.once("drain",resolve));
         }
       }
-      const history = await tx.$queryRaw<{ role: "user" | "assistant"; content: string }[]>`
-        select role,content from public.ai_conversation_messages
-        where conversation_id = ${conversationId}::uuid
-        order by created_at desc,id desc limit 20`;
-      await tx.$executeRaw`insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,attachments)
-        select tenant_id,${conversationId}::uuid,'user',${normalizedMessage},${JSON.stringify(request.body.attachments)}::jsonb
-        from public.ai_conversations where id = ${conversationId}::uuid`;
+      if (!abort.signal.aborted && metadata && answer) {
+        await request.withDb(async (tx) => {
+          await tx.$executeRaw `insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,sources,limitations)
+            select tenant_id,${prepared.conversationId}::uuid,'assistant',${answer},${JSON.stringify(metadata!.sources)}::jsonb,${JSON.stringify(metadata!.limitations)}::jsonb
+            from public.ai_conversations where id=${prepared.conversationId}::uuid`;
+          await tx.$executeRaw `update public.ai_conversations set updated_at=now() where id=${prepared.conversationId}::uuid and user_id=${request.user.sub}::uuid`;
+        });
+      }
+    } catch (error) {
+      if (!abort.signal.aborted) reply.raw.write("data: " + JSON.stringify({type:"error",message:error instanceof Error ? error.message : "Streaming failed."}) + "\n\n");
+    } finally {
+      reader.releaseLock();
+      if (!reply.raw.writableEnded) reply.raw.end();
+    }
+    return reply;
+  });
+};
