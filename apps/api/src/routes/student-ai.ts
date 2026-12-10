@@ -7,7 +7,7 @@ const AttachmentBody = z.object({
   id: z.string().uuid(),
   kind: z.enum(["image", "file", "voice"]),
   name: z.string().trim().min(1).max(255),
-  mimeType: z.string().min(1).max(127),
+  mimeType: z.enum(["application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/plain", "text/csv", "image/jpeg", "image/png", "image/webp", "image/gif", "audio/webm", "audio/ogg", "audio/mpeg", "audio/wav", "audio/mp4"]),
   size: z.number().int().positive().max(20 * 1024 * 1024),
   storagePath: z.string().min(1).max(512),
 }).strict();
