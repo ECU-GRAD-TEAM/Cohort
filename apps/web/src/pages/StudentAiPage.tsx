@@ -8,6 +8,7 @@ import { Icon } from "../components/Icons.tsx";
 import { SegmentedPillSelector } from "../components/InteractiveSelectors.tsx";
 import { useApi } from "../lib/ApiContext.tsx";
 import { useLanguage } from "../lib/i18n.tsx";
+import { supabase } from "../lib/supabase.ts";
 
 type Message = {
   id: string;
@@ -83,7 +84,13 @@ export function StudentAiPage() {
       if (cancelled) return;
       setConversations(details.map((item) => ({
         id: item.id, title: item.title, updatedAt: new Date(item.updated_at).toLocaleString(),
-        messages: item.messages.map((message) => ({ id: message.id, role: message.role, content: message.content, sources: message.sources, limitations: message.limitations })),
+        messages: await Promise.all(item.messages.map(async (message) => ({
+          id: message.id, role: message.role, content: message.content, sources: message.sources, limitations: message.limitations,
+          attachments: await Promise.all((message.attachments ?? []).map(async (att) => {
+            const { data } = await supabase.storage.from("student-ai-attachments").createSignedUrl(att.storagePath, 3600);
+            return { id: att.id, kind: att.kind, name: att.name, sizeLabel: Math.round(att.size / 1024) + " KB", url: data?.signedUrl ?? "", mimeType: att.mimeType, storagePath: att.storagePath };
+          })),
+        }))),
       })));
       setActiveConvId(details[0]?.id ?? "");
       setMemoryEnabled(memory.enabled);
@@ -125,11 +132,33 @@ export function StudentAiPage() {
     if (!message || busy) return;
     setDraft(""); setAttachments([]); setBusy(true); setError("");
     try {
-      const result = await api.chatWithStudentAssistant({ ...(activeConversation ? { conversationId: activeConversation.id } : {}), message, language });
+      let conversationId = activeConversation?.id;
+      if (!conversationId) {
+        const created = await api.createAiConversation();
+        conversationId = created.id;
+      }
+      const uploaded = await Promise.all(attachments.filter((item) => item.file || item.kind === "voice").map(async (item) => {
+        const file = item.file ?? new File([await (await fetch(item.url)).blob()], item.name, { type: "audio/wav" });
+        if (file.size > 20 * 1024 * 1024) throw new Error(file.name + " exceeds the 20 MB limit.");
+        const extension = file.name.includes(".") ? file.name.split(".").pop() : "bin";
+        const userId = (await supabase.auth.getUser()).data.user?.id;
+        if (!userId) throw new Error("Sign in to upload attachments.");
+        const storagePath = userId + "/" + conversationId + "/" + crypto.randomUUID() + "." + extension;
+        const { error: uploadError } = await supabase.storage.from("student-ai-attachments").upload(storagePath, file, { contentType: file.type || "application/octet-stream", upsert: false });
+        if (uploadError) throw uploadError;
+        return { id: item.id, kind: item.kind as "image" | "file" | "voice", name: file.name, mimeType: file.type || "application/octet-stream", size: file.size, storagePath };
+      }));
+      const result = await api.chatWithStudentAssistant({ conversationId, message, language, attachments: uploaded });
       const saved = await api.getAiConversation(result.conversationId);
       const conversation: AiConversation = {
         id: saved.id, title: saved.title, updatedAt: new Date(saved.updated_at).toLocaleString(),
-        messages: saved.messages.map((item) => ({ id: item.id, role: item.role, content: item.content, sources: item.sources, limitations: item.limitations })),
+        messages: await Promise.all(saved.messages.map(async (item) => ({
+          id: item.id, role: item.role, content: item.content, sources: item.sources, limitations: item.limitations,
+          attachments: await Promise.all((item.attachments ?? []).map(async (att) => {
+            const { data } = await supabase.storage.from("student-ai-attachments").createSignedUrl(att.storagePath, 3600);
+            return { id: att.id, kind: att.kind, name: att.name, sizeLabel: Math.round(att.size / 1024) + " KB", url: data?.signedUrl ?? "", mimeType: att.mimeType, storagePath: att.storagePath };
+          })),
+        }))),
       };
       setConversations((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)]);
       setActiveConvId(conversation.id);
