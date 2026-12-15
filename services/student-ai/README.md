@@ -1,7 +1,7 @@
 # Cohort Student AI service
 
 Python/FastAPI orchestration service using Google's official `google-genai` SDK and the
-Gemini Interactions API. The service and local playground use **Gemini 3.5 Flash-Lite only**.
+Gemini Interactions API. The service uses the configured Gemini model (Gemini 3.5 Flash-Lite by default).
 
 ## Setup
 
@@ -20,25 +20,6 @@ Set `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABASE_URL`, and
 
 Run the service with `python -m app.main`.
 
-## Local Gemini playground
-
-The optional Streamlit developer interface calls Gemini directly; it does not call the
-student-facing FastAPI endpoint and does not require Fastify or Supabase.
-
-```bash
-pip install -e ".[playground]"
-streamlit run playground/ui.py
-```
-
-Open `http://localhost:8501`. The playground binds to localhost only. Do not expose it
-publicly: it has no user authentication and can incur API charges.
-
-Features include Gemini chat, editable system prompt/model ID, thinking and output-token
-controls, conversation history/reset, and best-effort token/cost estimates. The playground
-uses synchronous SDK calls; production FastAPI uses asynchronous calls. The Interactions
-API is documented as preview for this model, so verify availability in your Google AI
-project. Temperature is not configurable for this model.
-
 ## Environment configuration
 
 See `.env.example` for the complete template.
@@ -52,9 +33,6 @@ See `.env.example` for the complete template.
 - `SUPABASE_PUBLISHABLE_KEY`: publishable key (legacy `SUPABASE_ANON_KEY` fallback accepted).
 - `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_VERSION`: Gemini configuration.
 - `GEMINI_THINKING_LEVEL`, `GEMINI_MAX_OUTPUT_TOKENS`: generation configuration.
-- `PLAYGROUND_SYSTEM_PROMPT`, `PLAYGROUND_GEMINI_MODEL`: playground configuration.
-- `PLAYGROUND_GEMINI_INPUT_USD_PER_MILLION`,
-  `PLAYGROUND_GEMINI_OUTPUT_USD_PER_MILLION`: optional local cost estimates.
 
 ## Student-record retrieval and authorization
 
