@@ -27,7 +27,7 @@ folder and GradProj disagree, GradProj is right.
 | `20261113142258_retire_student_self_registration` | Applied |
 | `20261113142259_grant_ecu_it_officer_every_permission` | Applied |
 | `20261114195033` to `20261210154911` (the student assistant's 44 migrations) | Applied |
-| `20261216120000_add_directory_names` | **Not yet applied** |
+| `20261216013119_add_directory_names` | Applied |
 
 `20261113131803` repairs what three of the team's 10–12 November migrations left behind:
 
@@ -53,7 +53,7 @@ The student assistant's migrations add read-only, student-scoped views (`student
 storage buckets. `student_courses` and `student_assessments` were then reshaped by hand in GradProj;
 `scripts/db/pre-migration/20261118192545_*.sql` recreates that shape for the test build.
 
-`20261216120000` adds `directory_names(user_ids)`, which returns the display name and title (the two
+`20261216013119` adds `directory_names(user_ids)`, which returns the display name and title (the two
 fields `directory_search` already shows everyone at the university) for given people, so a timetable
 can name its lecturers. `/me/schedule` and `/me/teaching` need it.
 
