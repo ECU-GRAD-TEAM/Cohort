@@ -1778,6 +1778,9 @@ model role_permissions {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+
+/// Dated, scoped organizational appointments. Role definitions are shared with
+/// the system authorization catalogue; user_roles remains a separate assignment.
 model roles {
   id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id        String             @db.Uuid
@@ -2365,8 +2368,6 @@ model user_roles {
   @@schema("public")
 }
 
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model users {
   id                                                                                        String                                  @id @db.Uuid
   tenant_id                                                                                 String                                  @db.Uuid

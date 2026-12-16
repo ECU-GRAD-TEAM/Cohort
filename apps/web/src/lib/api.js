@@ -1,0 +1,121 @@
+import {
+  EnrollmentsResponse,
+  GradesResponse,
+  MeResponse,
+  ScheduleResponse,
+  SectionsResponse,
+  StudentGpaResponse,
+  StudentOverviewResponse,
+  TeachingResponse,
+  TermsResponse,
+} from '@cohort/contracts';
+
+const BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+const GENERIC = 'Something went wrong. Please try again.';
+
+/** A failed API call, with the API's own code and message when it sent them. */
+export class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/**
+ * The Cohort API, called as the signed-in user. `getToken` returns the current access token;
+ * `onUnauthorized` runs on any 401, which means the session is no longer valid. Every answer is
+ * checked against the shared contract, so the pages never see a shape they don't expect.
+ */
+export function createApi(getToken, onUnauthorized) {
+  async function send(method, path, body) {
+    const token = await getToken();
+    try {
+      return await fetch(BASE + path, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiError(0, 'network', 'Cohort could not be reached. Check your connection and try again.');
+    }
+  }
+
+  async function failure(response) {
+    let json = null;
+    try {
+      json = await response.json();
+    } catch {
+      // A body that isn't JSON is handled as a generic failure.
+    }
+    if (response.status === 401) onUnauthorized?.();
+    return new ApiError(response.status, json?.error?.code ?? 'internal', json?.error?.message ?? GENERIC);
+  }
+
+  async function request(method, path, schema, body) {
+    const response = await send(method, path, body);
+    if (!response.ok) throw await failure(response);
+    let json = null;
+    try {
+      json = await response.json();
+    } catch {
+      // A body that isn't JSON fails the contract check below.
+    }
+    if (!schema) return json;
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) throw new ApiError(response.status, 'internal', 'Unexpected response from the server.');
+    return parsed.data;
+  }
+
+  return {
+    me: () => request('GET', '/me', MeResponse),
+    terms: () => request('GET', '/terms', TermsResponse),
+    sections: (termId) => request('GET', `/terms/${encodeURIComponent(termId)}/sections`, SectionsResponse),
+    enrollments: () => request('GET', '/me/enrollments', EnrollmentsResponse),
+    grades: () => request('GET', '/me/grades', GradesResponse),
+    schedule: () => request('GET', '/me/schedule', ScheduleResponse),
+    teaching: () => request('GET', '/me/teaching', TeachingResponse),
+    gpa: () => request('GET', '/me/gpa', StudentGpaResponse),
+    overview: () => request('GET', '/me/overview', StudentOverviewResponse),
+
+    // The assistant keeps each person's conversations on the server.
+    conversations: () => request('GET', '/student-ai/conversations'),
+    conversation: (id) => request('GET', `/student-ai/conversations/${encodeURIComponent(id)}`),
+    deleteConversation: (id) => request('DELETE', `/student-ai/conversations/${encodeURIComponent(id)}`),
+    /** One turn: { conversationId?, message, language }. Answers with the reply and its conversationId. */
+    chat: (input) => request('POST', '/student-ai/chat', null, input),
+    /**
+     * One turn, streamed. `onEvent` gets each event as it arrives: { type: 'conversation',
+     * conversationId } first, then { type: 'delta', text } pieces and finally { type: 'done', ... }
+     * or { type: 'error', message }.
+     */
+    async chatStream(input, onEvent) {
+      const response = await send('POST', '/student-ai/chat/stream', input);
+      if (!response.ok) throw await failure(response);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        const events = pending.split('\n\n');
+        pending = events.pop() ?? '';
+        for (const event of events) {
+          const line = event.split('\n').find((item) => item.startsWith('data:'));
+          if (!line) continue;
+          let payload;
+          try {
+            payload = JSON.parse(line.slice(5).trim());
+          } catch {
+            continue; // Skip an event that isn't JSON.
+          }
+          onEvent(payload);
+        }
+      }
+    },
+  };
+}
