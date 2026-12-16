@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   ClipboardList,
@@ -27,7 +27,15 @@ const COURSE_SCOPED_MODES = ['Course', 'Materials', 'Assignments', 'Exams'];
 
 // Modes answered by the real Cohort assistant. The others still answer from sample data.
 const LIVE_MODES = ['General', 'Course'];
-const HISTORY_LIMIT = 20; // the API accepts at most 20 earlier turns
+
+/** A saved message from the API as a turn on this page. */
+const toTurn = (message) => ({
+  id: message.id,
+  who: message.role === 'user' ? 'user' : 'assistant',
+  filter: 'General',
+  text: message.content,
+  limitations: message.role === 'assistant' ? message.limitations : undefined,
+});
 
 export function AssistantPage() {
   const { role, lang, t, data, api, navigate, showToast } = useCohort();
@@ -35,8 +43,8 @@ export function AssistantPage() {
   const [selectedCourse, setSelectedCourse] = useState(data.courses[0]?.id || '');
   const [selectedItemId, setSelectedItemId] = useState('ALL');
   const [input, setInput] = useState('');
-  // The conversation lives only in this page: it isn't saved on the device, so nobody else using
-  // this browser sees it.
+  // Questions to the real assistant are saved to the person's account, one conversation at a time;
+  // nothing is kept on the device. Sample-mode answers stay on this page only.
   const greeting = {
     id: 'ai-1',
     who: 'assistant',
@@ -48,7 +56,51 @@ export function AssistantPage() {
   };
   const [history, setHistory] = useState([]);
   const [busy, setBusy] = useState(false);
-  const messages = [greeting, ...history];
+  const [conversationId, setConversationId] = useState(null);
+  const [conversations, setConversations] = useState([]);
+  // A reply that hasn't started yet shows as "Thinking…" instead of an empty bubble.
+  const messages = [greeting, ...history.filter((m) => m.text || m.failed)];
+
+  const loadConversations = useCallback(async () => {
+    try {
+      setConversations(await api.conversations());
+    } catch {
+      setConversations([]); // The list is a convenience; asking still works without it.
+    }
+  }, [api]);
+
+  useEffect(() => {
+    loadConversations();
+  }, [loadConversations]);
+
+  const openConversation = async (id) => {
+    if (busy) return;
+    if (!id) {
+      setConversationId(null);
+      setHistory([]);
+      return;
+    }
+    try {
+      const saved = await api.conversation(id);
+      setConversationId(saved.id);
+      setHistory(saved.messages.map(toTurn));
+    } catch (error) {
+      showToast(error.message);
+    }
+  };
+
+  const deleteConversation = async () => {
+    if (!conversationId || busy) return;
+    try {
+      await api.deleteConversation(conversationId);
+      setConversationId(null);
+      setHistory([]);
+      showToast(t('Conversation deleted', 'تم حذف المحادثة'));
+      loadConversations();
+    } catch (error) {
+      showToast(error.message);
+    }
+  };
 
   const isStaff = role === 'Academic Staff';
   const courseObj = useMemo(
@@ -381,33 +433,43 @@ export function AssistantPage() {
   };
 
   const askAssistant = async (question, filterLabel) => {
-    // Earlier turns from the real assistant only; sample answers would mislead it.
-    const earlier = history
-      .filter((m) => !m.preview && !m.failed)
-      .map((m) => ({ role: m.who === 'user' ? 'user' : 'assistant', content: m.text }))
-      .slice(-HISTORY_LIMIT);
     const message =
       filterMode === 'Course' && courseObj
         ? `[${t('About my course', 'عن مقرري')} ${courseObj.id} · ${courseObj.name}] ${question}`
         : question;
+    const replyId = `a-${Date.now()}`;
+    const update = (changes) =>
+      setHistory((prev) => prev.map((m) => (m.id === replyId ? { ...m, ...changes } : m)));
+    // The answer appears as it is written.
+    setHistory((prev) => [...prev, { id: replyId, who: 'assistant', filter: filterLabel, text: '' }]);
     setBusy(true);
+    let text = '';
+    let finished = false;
     try {
-      const result = await api.chat({ message, history: earlier, language: 'auto' });
-      setHistory((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          who: 'assistant',
-          filter: filterLabel,
-          text: result.answer,
-          limitations: result.limitations,
-        },
-      ]);
+      await api.chatStream(
+        { ...(conversationId ? { conversationId } : {}), message, language: 'auto' },
+        (event) => {
+          if (event.type === 'conversation') setConversationId(event.conversationId);
+          if (event.type === 'delta' && event.text) {
+            text += event.text;
+            update({ text });
+          }
+          if (event.type === 'done') {
+            finished = true;
+            update({ limitations: event.limitations });
+          }
+          if (event.type === 'error') {
+            finished = true;
+            update({ text: event.message || t('The assistant could not answer.', 'تعذّر على المساعد الإجابة.'), failed: true });
+          }
+        }
+      );
+      if (!finished) {
+        update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
+      }
+      loadConversations();
     } catch (error) {
-      setHistory((prev) => [
-        ...prev,
-        { id: `a-${Date.now()}`, who: 'assistant', filter: filterLabel, text: error.message, failed: true },
-      ]);
+      update({ text: error.message, failed: true });
     } finally {
       setBusy(false);
     }
@@ -452,9 +514,12 @@ export function AssistantPage() {
     ]);
   };
 
+  // A new conversation; the earlier one stays saved and can be reopened from the list.
   const handleClear = () => {
+    if (busy) return;
+    setConversationId(null);
     setHistory([]);
-    showToast(t('Cleared assistant history', 'تم مسح سجل المساعد الذكي'));
+    showToast(t('Started a new conversation', 'بدأت محادثة جديدة'));
   };
 
   return (
@@ -477,14 +542,42 @@ export function AssistantPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleClear}
-          className="self-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E5DCCF] text-xs font-bold text-[#6E645D] hover:text-[#B81104]"
-        >
-          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{t('Reset Chat', 'إعادة ضبط')}</span>
-        </button>
+        <div className="self-start flex flex-wrap items-center gap-2">
+          <select
+            aria-label={t('Saved conversations', 'المحادثات المحفوظة')}
+            value={conversationId ?? ''}
+            onChange={(e) => openConversation(e.target.value)}
+            disabled={busy}
+            className="max-w-[220px] rounded-xl border border-[#E5DCCF] bg-white px-3 py-2 text-xs font-bold text-[#1A1715]"
+          >
+            <option value="">{t('New conversation', 'محادثة جديدة')}</option>
+            {conversations.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleClear}
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E5DCCF] text-xs font-bold text-[#6E645D] hover:text-[#B81104]"
+          >
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{t('New Chat', 'محادثة جديدة')}</span>
+          </button>
+          {conversationId ? (
+            <button
+              type="button"
+              onClick={deleteConversation}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E5DCCF] text-xs font-bold text-[#6E645D] hover:text-[#B81104]"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t('Delete', 'حذف')}</span>
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* General & Specific Filters (#7) */}
@@ -664,7 +757,7 @@ export function AssistantPage() {
               </div>
             </div>
           ))}
-          {busy ? (
+          {busy && !history[history.length - 1]?.text ? (
             <p role="status" className="flex items-center gap-2 text-xs font-semibold text-[#6E645D]">
               <Sparkles className="h-3.5 w-3.5 animate-pulse text-[#B81104]" aria-hidden="true" />
               {t('Thinking…', 'جارٍ التفكير…')}

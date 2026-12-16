@@ -7,8 +7,8 @@ import { useCohort } from '../../context/CohortContext';
 const PAGE_NOTES = {
   dashboard: {
     kind: 'mixed',
-    en: 'Your courses and timetable are live. Deadlines, appointments and announcements are sample data for now.',
-    ar: 'مقرراتك وجدولك بيانات حقيقية. المواعيد النهائية والحجوزات والإعلانات بيانات تجريبية حاليًا.',
+    en: 'Your courses, timetable, credit hours, GPA, exams, academic dates and attendance are live. Assignments, quizzes, appointments and announcements are sample data for now.',
+    ar: 'مقرراتك وجدولك وساعاتك المعتمدة ومعدلك وامتحاناتك وتواريخك الأكاديمية وحضورك بيانات حقيقية. التكليفات والاختبارات والحجوزات والإعلانات بيانات تجريبية حاليًا.',
   },
   courses: {
     kind: 'mixed',
@@ -22,8 +22,8 @@ const PAGE_NOTES = {
   },
   assistant: {
     kind: 'mixed',
-    en: 'General and course questions go to the Cohort assistant. Answers in the Materials, Assignments, Exams and People modes are sample data for now.',
-    ar: 'الأسئلة العامة وأسئلة المقررات تذهب إلى مساعد Cohort. إجابات أوضاع المواد والتكليفات والاختبارات والأشخاص بيانات تجريبية حاليًا.',
+    en: 'General and course questions go to the Cohort assistant, and those conversations are saved to your account. Answers in the Materials, Assignments, Exams and People modes are sample data for now.',
+    ar: 'الأسئلة العامة وأسئلة المقررات تذهب إلى مساعد Cohort، وتُحفظ هذه المحادثات في حسابك. إجابات أوضاع المواد والتكليفات والاختبارات والأشخاص بيانات تجريبية حاليًا.',
   },
   profile: {
     kind: 'mixed',

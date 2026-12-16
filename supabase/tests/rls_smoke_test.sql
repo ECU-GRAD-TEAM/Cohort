@@ -408,8 +408,9 @@ set local role authenticated;
 do $$
 begin
   assert (select count(*) from public.grade_entries) = 2, 'the student sees the full published history';
-  assert (select count(*) from public.published_grades) = 1, 'the current view shows one grade per item';
-  assert (select score from public.published_grades) = 75, 'the correction is the current grade';
+  -- The current grade is the published entry no later published entry supersedes (what /me/grades shows).
+  assert (select count(*) from (select g.id from public.grade_entries g where g.status = 'published' and not exists (select 1 from public.grade_entries n where n.supersedes_id = g.id and n.status = 'published')) c) = 1, 'one current grade per item';
+  assert (select score from (select g.score from public.grade_entries g where g.status = 'published' and not exists (select 1 from public.grade_entries n where n.supersedes_id = g.id and n.status = 'published')) c) = 75, 'the correction is the current grade';
 end;
 $$;
 reset role;
@@ -446,7 +447,9 @@ select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000
 set local role authenticated;
 do $$
 begin
-  assert (select count(*) from public.published_grades) = 1, 'advisors see their advisee''s published grades';
+  assert (select count(*) from public.grade_entries g where g.status = 'published'
+          and not exists (select 1 from public.grade_entries n where n.supersedes_id = g.id and n.status = 'published')) = 1,
+    'advisors see their advisee''s current published grades';
 end;
 $$;
 reset role;

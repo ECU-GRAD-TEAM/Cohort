@@ -180,3 +180,67 @@ export function groupSectionsByCourse(sections) {
   }
   return [...byCode.values()];
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** "Dec 16" for a YYYY-MM-DD date, read as a calendar date so no time zone moves it. */
+function shortDate(isoDate) {
+  const [, month, day] = isoDate.slice(0, 10).split('-').map(Number);
+  return `${MONTHS[month - 1]} ${day}`;
+}
+
+/** final_exam → "Final exam". */
+function kindLabel(kind) {
+  return capitalize(kind.replaceAll('_', ' '));
+}
+
+/**
+ * /me/overview's upcoming exams and academic dates as dashboard calendar events, in the shape the
+ * dashboard's sample events use. Exam times are shown in the viewer's time zone.
+ */
+export function toOverviewEvents(overview, today = new Date()) {
+  if (!overview) return [];
+  const todayIso = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
+  const exams = overview.upcomingExams.map((exam) => {
+    const starts = new Date(exam.startsAt);
+    const date = `${starts.getFullYear()}-${pad2(starts.getMonth() + 1)}-${pad2(starts.getDate())}`;
+    const where = [exam.room, exam.building].filter(Boolean).join(' · ');
+    return {
+      id: `exam-${exam.id}`,
+      date,
+      dateLabel: shortDate(date),
+      category: 'Exams & Quizzes',
+      status: 'Scheduled',
+      title: `${exam.courseCode} · ${exam.title || exam.courseTitle}`,
+      meta: [
+        `${pad2(starts.getHours())}:${pad2(starts.getMinutes())}`,
+        where,
+        exam.seat ? `Seat ${exam.seat}` : '',
+      ].filter(Boolean).join(' · '),
+      targetPage: 'schedule',
+      live: true,
+    };
+  });
+  const dates = overview.academicDates.map((event) => ({
+    id: `date-${event.id}`,
+    date: event.startsOn,
+    dateLabel:
+      event.endsOn !== event.startsOn
+        ? `${shortDate(event.startsOn)} – ${shortDate(event.endsOn)}`
+        : shortDate(event.startsOn),
+    category: 'Milestones',
+    status: event.startsOn <= todayIso ? 'Open' : 'Upcoming',
+    title: event.title,
+    meta: [kindLabel(event.kind), event.location].filter(Boolean).join(' · '),
+    targetPage: 'schedule',
+    live: true,
+  }));
+  return [...exams, ...dates];
+}
+
+/** The most recent cumulative GPA in /me/gpa's records (oldest first), or null if there is none. */
+export function latestCumulativeGpa(records) {
+  const withGpa = (records ?? []).filter((record) => record.cumulativeGpa !== null);
+  return withGpa.length > 0 ? withGpa[withGpa.length - 1].cumulativeGpa : null;
+}

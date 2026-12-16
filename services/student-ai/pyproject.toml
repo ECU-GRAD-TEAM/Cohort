@@ -9,16 +9,19 @@ dependencies = [
     "pydantic==2.11.4",
     "python-dotenv>=1.0.1,<2.0.0",
     "google-genai>=2.3.0,<3.0.0",
+    "httpx>=0.28.1,<1.0.0",
+    "pypdf==5.6.1",
+    "pypdfium2==4.30.0",
+    "Pillow==11.2.1",
+    "python-docx==1.1.2",
 ]
 
 [project.optional-dependencies]
-playground = [
-    "streamlit>=1.42.0,<2.0.0",
-]
+test = ["pytest>=8.3.5,<9.0.0"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["app*", "playground*"]
+include = ["app*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

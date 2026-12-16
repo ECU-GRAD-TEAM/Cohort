@@ -13,9 +13,11 @@ import type { PrismaClient } from "./generated/prisma/client.ts";
 import { catalogueRoutes } from "./routes/catalogue.ts";
 import { enrollmentRoutes } from "./routes/enrollments.ts";
 import { gradeRoutes } from "./routes/grades.ts";
+import { gpaRoutes } from "./routes/gpa.ts";
 import { meRoutes } from "./routes/me.ts";
 import { scheduleRoutes } from "./routes/schedule.ts";
 import { studentAiRoutes } from "./routes/student-ai.ts";
+import { studentOverviewRoutes } from "./routes/student-overview.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -58,7 +60,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
-  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "DELETE"] });
+  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "PUT", "DELETE"] });
 
   app.setNotFoundHandler((_request, reply) => sendError(reply, new ApiError(404, "not_found", "Not found.")));
 
@@ -94,6 +96,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     await scope.register(enrollmentRoutes);
     await scope.register(gradeRoutes);
     await scope.register(scheduleRoutes);
+    await scope.register(gpaRoutes);
+    await scope.register(studentOverviewRoutes);
     await scope.register(studentAiRoutes);
   });
 

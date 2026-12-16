@@ -156,11 +156,11 @@ is no role switch.
 
 | Page | Comes from the API | Still sample data |
 | --- | --- | --- |
-| Dashboard | Courses, credit hours, students taught, weekly sessions | Deadlines, appointments, announcements |
+| Dashboard | Courses, credit hours, students taught, weekly sessions; for students also cumulative GPA (`GET /me/gpa`), attendance, upcoming exams and academic dates (`GET /me/overview`) | Assignments, quizzes, appointments, announcements |
 | Courses | Course list, sections, teachers, a student's published grades | Materials, assignments, quizzes, attendance, discussion |
 | Schedule | Weekly classes (`GET /me/schedule`), Sunday first | The month calendar of deadlines and appointments |
 | Registration | Students: the term's sections and their own (`GET /terms`, `GET /terms/:id/sections`, `GET /me/enrollments`), read-only | Staff: advisee approvals |
-| AI Assistant | General and course questions (`POST /student-ai/chat`) | The Materials, Assignments, Exams and People modes |
+| AI Assistant | General and course questions, streamed (`POST /student-ai/chat/stream`) and saved as conversations on the account (`/student-ai/conversations`) | The Materials, Assignments, Exams and People modes |
 | Profile | Name, email and university | Everything else; edits are kept on the device |
 
 Grading, Messages, Campus Map, Notifications, Support and Academic Affairs are sample data only.

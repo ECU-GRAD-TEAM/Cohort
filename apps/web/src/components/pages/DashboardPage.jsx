@@ -19,6 +19,7 @@ import { useCohort } from '../../context/CohortContext';
 import { StatusBadge } from '../common/StatusBadge';
 import { NoCourses } from '../common/NoCourses';
 import { barWidth, pct, seats, utilisation } from '../../lib/format';
+import { latestCumulativeGpa, toOverviewEvents } from '../../lib/liveData';
 
 const STAFF_APPOINTMENT_TARGETS = [
   { name: 'Dr. Leila Hassan', roleLabel: 'Academic Advisor', location: 'Eng Bldg · Room B-201' },
@@ -52,9 +53,14 @@ export function DashboardPage() {
     [data.gradeReviews]
   );
 
+  const cumulativeGpa = latestCumulativeGpa(data.gpaRecords);
+  const attendance = data.overview?.attendance;
+
   const calendarEvents = useMemo(() => {
     const baseEvents = [
-      {
+      // A student's exams and academic dates come from the university's records.
+      ...(isStaff ? [] : toOverviewEvents(data.overview)),
+      ...(isStaff ? [{
         id: 'cal-reg',
         date: '2026-11-15',
         dateLabel: t('Nov 15', '١٥ نوفمبر'),
@@ -66,7 +72,7 @@ export function DashboardPage() {
         ),
         meta: t('Registrar Portal · 09:00–16:00', 'بوابة التسجيل · ٠٩:٠٠–١٦:٠٠'),
         targetPage: 'registration',
-      },
+      }] : []),
       ...data.quizzes.map((q) => ({
         id: `cal-${q.id}`,
         date: q.date.slice(0, 10),
@@ -105,7 +111,7 @@ export function DashboardPage() {
 
     if (calendarFilter === 'All') return baseEvents;
     return baseEvents.filter((ev) => ev.category === calendarFilter);
-  }, [calendarFilter, data.appointments, data.assignments, data.quizzes, isStaff, lang, t]);
+  }, [calendarFilter, data.appointments, data.assignments, data.overview, data.quizzes, isStaff, lang, t]);
 
   const avgClassScore = useMemo(() => {
     const graded = data.courses.filter((c) => c.grade != null);
@@ -337,7 +343,8 @@ export function DashboardPage() {
           <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">
             {isStaff
               ? data.courses.reduce((sum, c) => sum + (c.enrolled ?? 0), 0)
-              : data.courses.filter((c) => c.status === 'enrolled').reduce((sum, c) => sum + c.credits, 0)}
+              : data.overview?.registeredCreditHours ??
+                data.courses.filter((c) => c.status === 'enrolled').reduce((sum, c) => sum + c.credits, 0)}
           </p>
           <span className="mt-1 block text-xs font-semibold text-[#16845B]">
             {isStaff ? t('Across your sections →', 'في جميع شعبك ←') : t('Enrolled this term →', 'المسجلة هذا الفصل ←')}
@@ -360,21 +367,33 @@ export function DashboardPage() {
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => navigate(isStaff ? 'grading' : 'courses', { courseTab: 'Assignments' })}
-          className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
-        >
-          <span className="text-xs font-semibold text-[#6E645D]">
-            {isStaff ? t('Pending Grade Reviews', 'مراجعات الدرجات') : t('Upcoming Assignments', 'التكليفات القادمة')}
-          </span>
-          <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">
-            {isStaff ? pendingGrades.length : upcomingAssignments.length}
-          </p>
-          <span className="mt-1 block text-xs text-[#6E645D]">
-            {isStaff ? t('Drafts & appeals', 'مسودات والتماسات') : t('Due this week', 'مستحقة هذا الأسبوع')}
-          </span>
-        </button>
+        {isStaff ? (
+          <button
+            type="button"
+            onClick={() => navigate('grading', { courseTab: 'Assignments' })}
+            className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
+          >
+            <span className="text-xs font-semibold text-[#6E645D]">{t('Pending Grade Reviews', 'مراجعات الدرجات')}</span>
+            <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">{pendingGrades.length}</p>
+            <span className="mt-1 block text-xs text-[#6E645D]">{t('Drafts & appeals', 'مسودات والتماسات')}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => navigate('courses', { courseTab: 'Grades' })}
+            className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
+          >
+            <span className="text-xs font-semibold text-[#6E645D]">{t('Cumulative GPA', 'المعدل التراكمي')}</span>
+            <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">
+              {cumulativeGpa === null ? '—' : cumulativeGpa.toFixed(2)}
+            </p>
+            <span className="mt-1 block text-xs text-[#6E645D]">
+              {cumulativeGpa === null
+                ? t('No GPA recorded yet', 'لا يوجد معدل مسجل بعد')
+                : t('From your academic record', 'من سجلك الأكاديمي')}
+            </span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -482,6 +501,7 @@ export function DashboardPage() {
               <div className="flex flex-wrap gap-1.5">
                 {[
                   { id: 'All', label: t('All', 'الكل') },
+                  ...(isStaff ? [] : [{ id: 'Milestones', label: t('Academic Dates', 'التواريخ الأكاديمية') }]),
                   { id: 'Exams & Quizzes', label: t('Exams & Quizzes', 'اختبارات وامتحانات') },
                   { id: 'Assignments', label: t('Assignments', 'التكليفات') },
                   { id: 'Appointments', label: t('Appointments', 'المواعيد') },
@@ -556,6 +576,14 @@ export function DashboardPage() {
                           'مؤشر الدرجات ونسبة الحضور مقارنة بحد السياسة الأكاديمية ٨٥٪.'
                         )}
                   </p>
+                  {!isStaff && attendance && attendance.totalSessions > 0 ? (
+                    <p className="mt-1 text-xs font-semibold text-[#302521]">
+                      {t(
+                        `Overall attendance: ${pct(attendance.percentage)} (${attendance.attendedSessions} of ${attendance.totalSessions} sessions)`,
+                        `الحضور الإجمالي: ${pct(attendance.percentage)} (${attendance.attendedSessions} من ${attendance.totalSessions} جلسة)`
+                      )}
+                    </p>
+                  ) : null}
                 </div>
               </div>
               {isStaff ? (
