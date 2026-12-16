@@ -132,6 +132,9 @@ it("streams an answer through and saves it once the stream is done", async () =>
   expect(r.headers["content-type"]).toContain("text/event-stream");
   expect(r.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
   expect(r.body).toContain('"type":"delta"');
+  // The first event names the conversation, so the next turn can continue it.
+  const first = JSON.parse(r.body.split("\n\n")[0]!.replace(/^data: /, ""));
+  expect(first).toEqual({ type: "conversation", conversationId: expect.any(String) });
   expect(received?.path).toBe("/v1/chat/stream");
 
   const [saved] = await ownerQuery<{ content: string }>(

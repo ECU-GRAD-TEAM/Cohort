@@ -4,6 +4,8 @@ import {
   MeResponse,
   ScheduleResponse,
   SectionsResponse,
+  StudentGpaResponse,
+  StudentOverviewResponse,
   TeachingResponse,
   TermsResponse,
 } from '@cohort/contracts';
@@ -26,11 +28,10 @@ export class ApiError extends Error {
  * checked against the shared contract, so the pages never see a shape they don't expect.
  */
 export function createApi(getToken, onUnauthorized) {
-  async function request(method, path, schema, body) {
+  async function send(method, path, body) {
     const token = await getToken();
-    let response;
     try {
-      response = await fetch(BASE + path, {
+      return await fetch(BASE + path, {
         method,
         headers: {
           authorization: `Bearer ${token}`,
@@ -41,15 +42,27 @@ export function createApi(getToken, onUnauthorized) {
     } catch {
       throw new ApiError(0, 'network', 'Cohort could not be reached. Check your connection and try again.');
     }
+  }
+
+  async function failure(response) {
     let json = null;
     try {
       json = await response.json();
     } catch {
-      // A body that isn't JSON is handled as a generic failure below.
+      // A body that isn't JSON is handled as a generic failure.
     }
-    if (!response.ok) {
-      if (response.status === 401) onUnauthorized?.();
-      throw new ApiError(response.status, json?.error?.code ?? 'internal', json?.error?.message ?? GENERIC);
+    if (response.status === 401) onUnauthorized?.();
+    return new ApiError(response.status, json?.error?.code ?? 'internal', json?.error?.message ?? GENERIC);
+  }
+
+  async function request(method, path, schema, body) {
+    const response = await send(method, path, body);
+    if (!response.ok) throw await failure(response);
+    let json = null;
+    try {
+      json = await response.json();
+    } catch {
+      // A body that isn't JSON fails the contract check below.
     }
     if (!schema) return json;
     const parsed = schema.safeParse(json);
@@ -65,6 +78,44 @@ export function createApi(getToken, onUnauthorized) {
     grades: () => request('GET', '/me/grades', GradesResponse),
     schedule: () => request('GET', '/me/schedule', ScheduleResponse),
     teaching: () => request('GET', '/me/teaching', TeachingResponse),
+    gpa: () => request('GET', '/me/gpa', StudentGpaResponse),
+    overview: () => request('GET', '/me/overview', StudentOverviewResponse),
+
+    // The assistant keeps each person's conversations on the server.
+    conversations: () => request('GET', '/student-ai/conversations'),
+    conversation: (id) => request('GET', `/student-ai/conversations/${encodeURIComponent(id)}`),
+    deleteConversation: (id) => request('DELETE', `/student-ai/conversations/${encodeURIComponent(id)}`),
+    /** One turn: { conversationId?, message, language }. Answers with the reply and its conversationId. */
     chat: (input) => request('POST', '/student-ai/chat', null, input),
+    /**
+     * One turn, streamed. `onEvent` gets each event as it arrives: { type: 'conversation',
+     * conversationId } first, then { type: 'delta', text } pieces and finally { type: 'done', ... }
+     * or { type: 'error', message }.
+     */
+    async chatStream(input, onEvent) {
+      const response = await send('POST', '/student-ai/chat/stream', input);
+      if (!response.ok) throw await failure(response);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        const events = pending.split('\n\n');
+        pending = events.pop() ?? '';
+        for (const event of events) {
+          const line = event.split('\n').find((item) => item.startsWith('data:'));
+          if (!line) continue;
+          let payload;
+          try {
+            payload = JSON.parse(line.slice(5).trim());
+          } catch {
+            continue; // Skip an event that isn't JSON.
+          }
+          onEvent(payload);
+        }
+      }
+    },
   };
 }

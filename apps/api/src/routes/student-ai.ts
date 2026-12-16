@@ -172,6 +172,8 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
     );
     reply.hijack();
     reply.raw.writeHead(200,{...hookHeaders,"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive","x-accel-buffering":"no"});
+    // The browser needs the conversation's id to continue it, and only the API knows it.
+    reply.raw.write("data: " + JSON.stringify({ type: "conversation", conversationId: prepared.conversationId }) + "\n\n");
     const reader = upstream.body.getReader();
     const decoder = new TextDecoder();
     let pending = "", answer = "", metadata: {language:string;provider:string;model:string;latency_ms:number;sources:string[];limitations:string[]} | null = null;

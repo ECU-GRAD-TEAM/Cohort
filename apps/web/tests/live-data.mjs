@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   dateInWeek,
   groupSectionsByCourse,
+  latestCumulativeGpa,
   pickDefaultTerm,
+  toOverviewEvents,
   toProfile,
   toScheduleItems,
   toStaffCourses,
@@ -171,6 +173,35 @@ check('catalogue sections are grouped by course', () => {
     ['CS101', ['a', 'c']],
     ['MA101', ['b']],
   ]);
+});
+
+check('overview exams and academic dates become calendar events', () => {
+  const today = new Date(2026, 11, 16); // Wed 16 Dec 2026
+  const starts = new Date(2027, 0, 10, 9, 0); // local time, so the test runs in any time zone
+  const events = toOverviewEvents(
+    {
+      upcomingExams: [{ id: 'e1', courseCode: 'CS101', courseTitle: 'Programming I', title: null,
+        startsAt: starts.toISOString(), endsAt: starts.toISOString(), room: '101', building: 'Main', seat: 'A12' }],
+      academicDates: [
+        { id: 'd1', title: 'Final exams', kind: 'final_exam', startsOn: '2027-01-10', endsOn: '2027-01-20', location: null },
+        { id: 'd2', title: 'Add/drop', kind: 'add_drop', startsOn: '2026-12-14', endsOn: '2026-12-16', location: 'Registrar' },
+      ],
+    },
+    today,
+  );
+  assert.deepEqual(events.map((e) => [e.category, e.date, e.dateLabel, e.status, e.title, e.meta]), [
+    ['Exams & Quizzes', '2027-01-10', 'Jan 10', 'Scheduled', 'CS101 · Programming I', '09:00 · 101 · Main · Seat A12'],
+    ['Milestones', '2027-01-10', 'Jan 10 – Jan 20', 'Upcoming', 'Final exams', 'Final exam'],
+    ['Milestones', '2026-12-14', 'Dec 14 – Dec 16', 'Open', 'Add/drop', 'Add drop · Registrar'],
+  ]);
+  assert.deepEqual(toOverviewEvents(null), []);
+});
+
+check('the latest cumulative GPA is the last record that has one', () => {
+  const record = (cumulativeGpa) => ({ cumulativeGpa });
+  assert.equal(latestCumulativeGpa([record(3.1), record(3.4), record(null)]), 3.4);
+  assert.equal(latestCumulativeGpa([]), null);
+  assert.equal(latestCumulativeGpa(undefined), null);
 });
 
 console.log(`${passed} live-data checks passed.`);

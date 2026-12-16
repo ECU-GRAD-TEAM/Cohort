@@ -63,12 +63,21 @@ function useLiveData(api, me, role) {
           error: null,
         });
       } else {
-        const [enrollments, grades, schedule] = await Promise.all([api.enrollments(), api.grades(), api.schedule()]);
+        // The overview and GPA add to the dashboard; if either fails, the courses still show.
+        const [enrollments, grades, schedule, overview, gpa] = await Promise.all([
+          api.enrollments(),
+          api.grades(),
+          api.schedule(),
+          api.overview().catch(() => null),
+          api.gpa().catch(() => null),
+        ]);
         setLive({
           status: 'ready',
           courses: toStudentCourses(enrollments.enrollments, grades.grades, schedule.meetings),
           schedule: toScheduleItems(schedule.meetings),
           grades: grades.grades,
+          overview,
+          gpaRecords: gpa?.records ?? [],
           error: null,
         });
       }
@@ -117,9 +126,11 @@ export function CohortProvider({ children }) {
       // Live meetings, plus any session added on this device from the timetable page.
       schedule: [...live.schedule, ...data.schedule.filter((s) => s.local)],
       publishedGrades: live.grades ?? [],
+      overview: live.overview ?? null,
+      gpaRecords: live.gpaRecords ?? [],
       profiles: { ...data.profiles, [role]: profile },
     }),
-    [data, live.courses, live.grades, live.schedule, profile, role]
+    [data, live.courses, live.gpaRecords, live.grades, live.overview, live.schedule, profile, role]
   );
 
   // Keep the selected course pointing at one the person actually has.
