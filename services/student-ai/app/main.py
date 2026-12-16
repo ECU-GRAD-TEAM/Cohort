@@ -238,6 +238,20 @@ async def chat(
     )
 
 
+def _stream_text(event) -> str | None:
+    """The answer text in one Interactions stream event.
+
+    Text arrives as `step.delta` events whose delta has type "text"; other events (and
+    thought-summary deltas) carry no answer text.
+    """
+    if getattr(event, "event_type", None) != "step.delta":
+        return None
+    delta = getattr(event, "delta", None)
+    if getattr(delta, "type", None) != "text":
+        return None
+    return getattr(delta, "text", None) or None
+
+
 @app.post("/v1/chat/stream")
 async def chat_stream(
     payload: ChatRequest,
@@ -310,8 +324,10 @@ async def chat_stream(
                 stream=True,
             )
             emitted = False
-            async for chunk in stream:
-                delta = getattr(chunk, "text", None)
+            async for event in stream:
+                if getattr(event, "event_type", None) == "error":
+                    raise RuntimeError(f"Gemini stream error: {getattr(event, 'error', None)}")
+                delta = _stream_text(event)
                 if delta:
                     emitted = True
                     yield "data: " + json.dumps({"type": "delta", "text": delta}, ensure_ascii=False) + "\n\n"
