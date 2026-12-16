@@ -32,10 +32,11 @@ class DocumentChunkingTests(unittest.TestCase):
         ocr.assert_called_once()
 
     def test_scanned_pdf_ocr_failure_stops_ingestion(self):
-        pdf = fitz.open()
-        pdf.new_page(width=300, height=300)
-        payload = pdf.tobytes()
-        pdf.close()
+        writer = PdfWriter()
+        writer.add_blank_page(width=300, height=300)
+        output = __import__("io").BytesIO()
+        writer.write(output)
+        payload = output.getvalue()
         with patch("app.ingest_documents._ocr_pdf_page", side_effect=RuntimeError("provider unavailable")):
             with self.assertRaisesRegex(RuntimeError, "OCR failed for PDF page 1"):
                 extract_pages("scanned.pdf", payload, ocr_client=object())
