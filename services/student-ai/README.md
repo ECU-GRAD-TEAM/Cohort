@@ -34,6 +34,22 @@ See `.env.example` for the complete template.
 - `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_VERSION`: Gemini configuration.
 - `GEMINI_THINKING_LEVEL`, `GEMINI_MAX_OUTPUT_TOKENS`: generation configuration.
 
+## Production (Vercel)
+
+The service runs as its own Vercel project, `cohort-student-ai`, built from this folder
+(root directory `services/student-ai`, FastAPI preset, Python 3.12). `vercel.json` here
+stops Vercel from falling back to the repository root's `vercel.json`, which builds the web
+app. Pushes to `main` deploy it; previews are behind Vercel Authentication, and the
+production address only answers requests that carry the internal key.
+
+Its Vercel environment needs `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABASE_URL`
+and `SUPABASE_PUBLISHABLE_KEY`; the other settings fall back to the defaults in
+`.env.example`. Never add `SUPABASE_SERVICE_ROLE_KEY` to it: only the ingestion worker
+uses that key. The `cohort` project (the API) points at this service with
+`STUDENT_AI_SERVICE_URL` (the production address) and `STUDENT_AI_INTERNAL_KEY`, which
+must hold the same value as `COHORT_AI_INTERNAL_KEY` here. Generate that key at random
+(`openssl rand -hex 32`); after changing either side, redeploy both projects.
+
 ## Student-record retrieval and authorization
 
 The production FastAPI service **does connect to the Supabase Data API**. It holds the
