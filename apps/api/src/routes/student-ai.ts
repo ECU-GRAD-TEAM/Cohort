@@ -21,11 +21,12 @@ const MemoryBody = z.object({
   enabled: z.boolean(),
   memory: z.record(z.string().max(64), z.union([z.string().max(500), z.boolean(), z.number(), z.array(z.string().max(100)).max(20)])).default({}),
 }).strict().refine((value) => Object.keys(value.memory).length <= 20, "Memory may contain at most 20 items.");
-const ResponseSchema = z.object({
-  conversationId: z.string().uuid(),
+// What the assistant service answers with; the API adds the conversation it saved the turn in.
+const UpstreamResponse = z.object({
   answer: z.string(), language: z.string(), provider: z.string(), model: z.string(),
   latency_ms: z.number(), sources: z.array(z.string()), limitations: z.array(z.string()),
 });
+const ResponseSchema = UpstreamResponse.extend({ conversationId: z.string().uuid() });
 const IdParams = z.object({ id: z.string().uuid() });
 type ConversationRow = { id: string; title: string; language: string; created_at: Date; updated_at: Date };
 type MessageRow = { id: string; role: "user" | "assistant"; content: string; sources: string[]; limitations: string[]; attachments: unknown[]; created_at: Date };
@@ -136,7 +137,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
     } catch { throw new ApiError(502,"internal","The student assistant is temporarily unavailable."); }
     if (!upstream.ok) throw new ApiError(502,"internal","The student assistant could not complete the request.");
     const data: unknown = await upstream.json();
-    const parsed = ResponseSchema.safeParse(data);
+    const parsed = UpstreamResponse.safeParse(data);
     if (!parsed.success) throw new ApiError(502,"internal","The student assistant returned an invalid response.");
     const answer = parsed.data.answer;
     await request.withDb(async (tx) => {
@@ -145,7 +146,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
         from public.ai_conversations where id=${prepared.conversationId}::uuid`;
       await tx.$executeRaw `update public.ai_conversations set updated_at=now() where id=${prepared.conversationId}::uuid and user_id=${request.user.sub}::uuid`;
     });
-    return { conversationId: prepared.conversationId, ...parsed.data };
+    return { ...parsed.data, conversationId: prepared.conversationId };
   });
 
   api.post("/student-ai/chat/stream", { schema: { body: ChatBody } }, async (request, reply) => {
@@ -165,8 +166,12 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       return reply;
     }
     if (!upstream.ok || !upstream.body) throw new ApiError(502,"internal","The student assistant could not start streaming.");
+    // Taking over the raw response skips the headers hooks set on the reply (CORS), so carry them over.
+    const hookHeaders = Object.fromEntries(
+      Object.entries(reply.getHeaders()).filter((entry): entry is [string, string | number | string[]] => entry[1] !== undefined),
+    );
     reply.hijack();
-    reply.raw.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive","x-accel-buffering":"no"});
+    reply.raw.writeHead(200,{...hookHeaders,"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive","x-accel-buffering":"no"});
     const reader = upstream.body.getReader();
     const decoder = new TextDecoder();
     let pending = "", answer = "", metadata: {language:string;provider:string;model:string;latency_ms:number;sources:string[];limitations:string[]} | null = null;

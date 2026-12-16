@@ -24,10 +24,13 @@ type CalendarRow = {
   event_id: string;
   event_title: string;
   event_kind: string;
-  starts_on: string;
-  ends_on: string;
+  starts_on: Date;
+  ends_on: Date;
   location: string | null;
 };
+
+/** Prisma reads a `date` column as midnight UTC, so its ISO string starts with the calendar date. */
+const isoDate = (value: Date) => value.toISOString().slice(0, 10);
 
 /** A compact, caller-scoped view of the student's real upcoming academic activity. */
 export const studentOverviewRoutes: FastifyPluginAsync = async (app) => {
@@ -98,8 +101,8 @@ export const studentOverviewRoutes: FastifyPluginAsync = async (app) => {
           id: event.event_id,
           title: event.event_title,
           kind: event.event_kind,
-          startsOn: String(event.starts_on).slice(0, 10),
-          endsOn: String(event.ends_on).slice(0, 10),
+          startsOn: isoDate(event.starts_on),
+          endsOn: isoDate(event.ends_on),
           location: event.location,
         })),
       };
