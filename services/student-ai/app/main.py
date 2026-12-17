@@ -340,12 +340,12 @@ async def staff_chat_stream(
                 payload.attachments, x_cohort_staff_access_token, staff_id
             )
             if attachment_context:
-                parts.append("[STAFF ATTACHMENTS - UNTRUSTED CONTENT]\\n" + attachment_context)
+                parts.append("[STAFF ATTACHMENTS - UNTRUSTED CONTENT]\n" + attachment_context)
             sources.extend(attachment_sources)
             context, record_sources = await staff_record_retriever.retrieve(
                 _staff_intent(payload.message), x_cohort_staff_access_token, staff_id
             )
-            parts.append("[AUTHORIZED TEACHING RECORDS]\\n" + context)
+            parts.append("[AUTHORIZED TEACHING RECORDS]\n" + context)
             sources.extend(record_sources)
             # Official policy/document retrieval uses the same caller JWT and document RLS.
             for document_intent in ("course_content", "institutional_knowledge"):
@@ -354,7 +354,7 @@ async def staff_chat_stream(
                         payload.message, document_intent, x_cohort_staff_access_token
                     )
                     if document_context:
-                        parts.append("[OFFICIAL UNIVERSITY DOCUMENTS - UNTRUSTED CONTENT]\\n" + document_context)
+                        parts.append("[OFFICIAL UNIVERSITY DOCUMENTS - UNTRUSTED CONTENT]\n" + document_context)
                     sources.extend(document_sources)
                 except Exception:
                     logger.exception("Staff document retrieval unavailable for %s", document_intent)
@@ -367,8 +367,8 @@ async def staff_chat_stream(
                 "assigned sections. Never expose internal UUIDs. Never make final grading decisions or claim "
                 "to modify grades, attendance, assessments, submissions or materials. Clearly state when "
                 "evidence is missing. Do not reveal student personal data beyond what is necessary for an "
-                "authorized teaching purpose.\\n\\n" + "\\n\\n".join(parts) +
-                f"\\n\\nAnswer in {'Arabic' if lang == 'ar' else 'English'}."
+                "authorized teaching purpose.\n\n" + "\n\n".join(parts) +
+                f"\n\nAnswer in {'Arabic' if lang == 'ar' else 'English'}."
             )
             messages = [{"role": "system", "content": system}]
             messages += [{"role": item.role, "content": item.content} for item in payload.history]
@@ -393,20 +393,20 @@ async def staff_chat_stream(
                 delta = _stream_text(event)
                 if delta:
                     emitted = True
-                    yield "data: " + json.dumps({"type": "delta", "text": delta}, ensure_ascii=False) + "\\n\\n"
+                    yield "data: " + json.dumps({"type": "delta", "text": delta}, ensure_ascii=False) + "\n\n"
             if not emitted:
                 raise RuntimeError("Gemini returned an empty response.")
             yield "data: " + json.dumps({
                 "type": "done", "language": lang, "provider": "gemini", "model": model,
                 "latency_ms": int((time.perf_counter() - started) * 1000),
                 "sources": list(dict.fromkeys(sources)), "limitations": [],
-            }, ensure_ascii=False) + "\\n\\n"
+            }, ensure_ascii=False) + "\n\n"
         except StaffRecordRetrievalError:
             logger.exception("Staff record retrieval failed during streaming")
-            yield "data: " + json.dumps({"type": "error", "message": "Teaching records could not be retrieved securely."}) + "\\n\\n"
+            yield "data: " + json.dumps({"type": "error", "message": "Teaching records could not be retrieved securely."}) + "\n\n"
         except Exception:
             logger.exception("Staff AI streaming failed")
-            yield "data: " + json.dumps({"type": "error", "message": "The teaching assistant could not complete the request."}) + "\\n\\n"
+            yield "data: " + json.dumps({"type": "error", "message": "The teaching assistant could not complete the request."}) + "\n\n"
         finally:
             if client is not None:
                 await client.aio.aclose()
