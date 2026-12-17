@@ -5,7 +5,7 @@ import { ApiError } from "../errors.ts";
 
 const ChatBody = z.object({
   conversationId: z.string().uuid().optional(),
-  message: z.string().trim().min(1).max(12_000),
+  message: z.string().trim().max(12_000).default(""),
   language: z.enum(["auto", "en", "ar"]).default("auto"),
   history: z.array(z.object({
     role: z.enum(["user", "assistant"]),
@@ -19,7 +19,7 @@ const ChatBody = z.object({
     size: z.number().int().positive().max(20 * 1024 * 1024),
     storagePath: z.string().min(1).max(512),
   }).strict()).max(5).default([]),
-}).strict();
+}).strict().refine((body) => body.message.length > 0 || body.attachments.length > 0, "A message or attachment is required.");
 
 const StaffResponse = z.object({
   answer: z.string(),
