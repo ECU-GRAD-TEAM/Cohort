@@ -44,6 +44,7 @@ Allowed intent values:
 - "academic_standing": the student's own official academic standing, good standing, dean's list, academic warning, probation, suspension, dismissal, or current academic status.
 
 Rules:
+- Never classify a request for another identifiable student's private GPA, grades, attendance, profile, enrollment or other academic record as a lookup for the signed-in student. Return {\"intents\": []}; politely refuse disclosure because student records are private. Never substitute the signed-in student's own GPA.
 - Include ALL applicable intents, not just the primary one.
 - Return each intent at most once.
 - If no personal Cohort record lookup is needed, return {"intents": []}.

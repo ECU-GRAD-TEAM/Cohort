@@ -131,7 +131,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[]}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:request.body.attachments}),
         signal:AbortSignal.timeout(90_000),
       });
     } catch { throw new ApiError(502,"internal","The student assistant is temporarily unavailable."); }
@@ -158,7 +158,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat/stream", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[]}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:request.body.attachments}),
         signal:abort.signal,
       });
     } catch {
