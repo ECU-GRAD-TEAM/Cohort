@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   ClipboardList,
@@ -6,11 +6,14 @@ import {
   Filter,
   HelpCircle,
   MapPin,
+  Mic,
+  Paperclip,
   Send,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
+import { supabase } from '../../lib/supabase';
 import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
 import { PreviewTag } from '../common/PreviewTag';
 
@@ -43,6 +46,12 @@ export function AssistantPage() {
   const [selectedCourse, setSelectedCourse] = useState(data.courses[0]?.id || '');
   const [selectedItemId, setSelectedItemId] = useState('ALL');
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState([]);
+  const [uploading, setUploading] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [quizLength, setQuizLength] = useState(10);
+  const recognitionRef = useRef(null);
+  const fileInputRef = useRef(null);
   // Questions to the real assistant are saved to the person's account, one conversation at a time;
   // nothing is kept on the device. Sample-mode answers stay on this page only.
   const greeting = {
@@ -432,7 +441,7 @@ export function AssistantPage() {
     };
   };
 
-  const askAssistant = async (question, filterLabel) => {
+  const askAssistant = async (question, filterLabel, chatAttachments = []) => {
     const message =
       filterMode === 'Course' && courseObj
         ? `[${t('About my course', 'عن مقرري')} ${courseObj.id} · ${courseObj.name}] ${question}`
@@ -447,7 +456,7 @@ export function AssistantPage() {
     let finished = false;
     try {
       await api.chatStream(
-        { ...(conversationId ? { conversationId } : {}), message, language: 'auto' },
+        { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
         (event) => {
           if (event.type === 'conversation') setConversationId(event.conversationId);
           if (event.type === 'delta' && event.text) {
@@ -475,22 +484,24 @@ export function AssistantPage() {
     }
   };
 
-  const submitPrompt = (textValue) => {
+  const submitPrompt = (textValue, forceLive = false) => {
     const clean = textValue.trim();
-    if (!clean || busy) return;
+    if ((!clean && attachments.length === 0) || busy || uploading) return;
     const scopeParts = [filterMode];
     if (COURSE_SCOPED_MODES.includes(filterMode) && selectedCourse) scopeParts.push(selectedCourse);
     if (focusedSpecificItem) {
       scopeParts.push(lang === 'ar' && focusedSpecificItem.titleAr ? focusedSpecificItem.titleAr : focusedSpecificItem.title);
     }
     const filterLabel = scopeParts.join(' · ');
-    const live = LIVE_MODES.includes(filterMode);
+    const live = forceLive || LIVE_MODES.includes(filterMode) || attachments.length > 0;
     const userTurn = { id: `u-${Date.now()}`, who: 'user', filter: filterLabel, text: clean, preview: !live };
     setInput('');
 
     if (live) {
       setHistory((prev) => [...prev, userTurn]);
-      askAssistant(clean, filterLabel);
+      const attached = attachments;
+      setAttachments([]);
+      askAssistant(clean || t('Please review the attached file(s).', 'يرجى مراجعة الملفات المرفقة.'), filterLabel, attached);
       return;
     }
 
@@ -513,6 +524,75 @@ export function AssistantPage() {
       },
     ]);
   };
+
+  const handleFilesSelected = async (event) => {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!selected.length) return;
+    if (attachments.length + selected.length > 5) {
+      showToast(t('You can attach up to 5 files per message.', 'يمكنك إرفاق ٥ ملفات كحد أقصى لكل رسالة.'));
+      return;
+    }
+    const allowed = new Set(['application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','text/plain','text/csv']);
+    if (selected.some((file) => !allowed.has(file.type) || file.size > 20 * 1024 * 1024)) {
+      showToast(t('Attach PDF, DOCX, TXT or CSV files up to 20 MB each.', 'أرفق ملفات PDF أو DOCX أو TXT أو CSV بحجم يصل إلى ٢٠ ميجابايت لكل ملف.'));
+      return;
+    }
+    setUploading(true);
+    try {
+      let activeConversation = conversationId;
+      if (!activeConversation) {
+        const created = await api.createConversation();
+        activeConversation = created.id;
+        setConversationId(activeConversation);
+        await loadConversations();
+      }
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError || !userData.user) throw new Error(t('Your session expired. Please sign in again.', 'انتهت جلستك. يرجى تسجيل الدخول مجددًا.'));
+      const uploaded = [];
+      for (const file of selected) {
+        const id = crypto.randomUUID();
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120) || 'attachment';
+        const storagePath = userData.user.id + '/' + activeConversation + '/' + id + '_' + safeName;
+        const { error } = await supabase.storage.from('student-ai-attachments').upload(storagePath, file, { contentType: file.type, upsert: false });
+        if (error) throw error;
+        uploaded.push({ id, kind: 'file', name: file.name, mimeType: file.type, size: file.size, storagePath });
+      }
+      setAttachments((previous) => [...previous, ...uploaded]);
+    } catch (error) {
+      showToast(error.message || t('File upload failed.', 'فشل رفع الملف.'));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const toggleVoiceInput = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      showToast(t('Voice input is not supported by this browser. Try Chrome or Edge.', 'الإدخال الصوتي غير مدعوم في هذا المتصفح. جرّب Chrome أو Edge.'));
+      return;
+    }
+    const recognition = new SpeechRecognition();
+    recognition.lang = lang === 'ar' ? 'ar-EG' : 'en-US';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results).map((result) => result[0]?.transcript || '').join('');
+      setInput((previous) => (previous ? previous.replace(/\\s*$/, ' ') : '') + transcript);
+    };
+    recognition.onerror = () => setListening(false);
+    recognition.onend = () => setListening(false);
+    recognitionRef.current = recognition;
+    setListening(true);
+    recognition.start();
+  };
+
+  useEffect(() => () => recognitionRef.current?.stop(), []);
 
   // A new conversation; the earlier one stays saved and can be reopened from the list.
   const handleClear = () => {
@@ -765,6 +845,26 @@ export function AssistantPage() {
           ) : null}
         </div>
 
+        {!isStaff ? (
+          <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-xs font-extrabold text-[#302521]">{t('AI Study Tools', 'أدوات الدراسة بالذكاء الاصطناعي')}</strong>
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-[#6E645D]">{t('Quiz length', 'عدد الأسئلة')}
+                <select value={quizLength} onChange={(e) => setQuizLength(Number(e.target.value))} className="rounded-lg border border-[#E5DCCF] bg-white px-2 py-1">
+                  {[5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Create a structured study summary for ${selectedCourse || 'my current courses'}. Use only published course materials available to me, organize by key concepts, definitions, examples and likely misconceptions, and cite sources.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Smart summary', 'ملخص ذكي')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Create 12 active-recall flashcards for ${selectedCourse || 'my current course'} from my published course materials. Format each as Question then Answer and cite sources.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Flashcards', 'بطاقات تعليمية')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Create a ${quizLength}-question practice quiz for ${selectedCourse || 'my current course'}, with a mix of question types. Put the answer key and brief explanations after all questions. This is practice, not an official exam. Ground it in my published course materials and cite sources.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Practice quiz', 'اختبار تدريبي')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Analyze my available released assessment results for ${selectedCourse || 'my courses'}. Identify evidence-backed strengths and focus areas; do not infer missing marks or use unreleased grades.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Focus areas', 'نقاط تحتاج تركيزًا')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Build a realistic 7-day study plan for ${selectedCourse || 'my current courses'} using my available timetable, upcoming deadlines and published materials. Label assumptions and do not invent dates.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('7-day study plan', 'خطة دراسة ٧ أيام')}</button>
+            </div>
+          </div>
+        ) : null}
+
         {/* Quick prompts */}
         <div className="flex flex-wrap gap-2 pt-2 border-t border-[#EFE7DA]">
           {quickPrompts.map((promptText) => (
@@ -780,6 +880,10 @@ export function AssistantPage() {
           ))}
         </div>
 
+        {attachments.length > 0 ? <div className="flex flex-wrap gap-2" aria-label={t('Attached files', 'الملفات المرفقة')}>
+          {attachments.map((file) => <span key={file.id} className="inline-flex items-center gap-2 rounded-lg border border-[#E5DCCF] bg-white px-2.5 py-1.5 text-xs"><Paperclip className="h-3 w-3" aria-hidden="true" />{file.name}<button type="button" onClick={() => setAttachments((items) => items.filter((item) => item.id !== file.id))} aria-label={t('Remove attachment', 'إزالة المرفق')} className="font-bold text-[#B81104]">×</button></span>)}
+        </div> : null}
+
         {/* Input Composer */}
         <form
           onSubmit={(e) => {
@@ -788,6 +892,9 @@ export function AssistantPage() {
           }}
           className="flex items-center gap-2"
         >
+          <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.txt,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/csv" onChange={handleFilesSelected} className="hidden" aria-label={t('Attach files', 'إرفاق ملفات')} />
+          <button type="button" onClick={() => fileInputRef.current?.click()} disabled={busy || uploading || attachments.length >= 5} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E5DCCF] bg-white text-[#6E645D] disabled:opacity-50" aria-label={t('Attach files', 'إرفاق ملفات')}><Paperclip className="h-4 w-4" aria-hidden="true" /></button>
+          <button type="button" onClick={toggleVoiceInput} disabled={busy || uploading} className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${listening ? 'border-[#B81104] bg-[#FFF0ED] text-[#B81104]' : 'border-[#E5DCCF] bg-white text-[#6E645D]'}`} aria-label={listening ? t('Stop voice input', 'إيقاف الإدخال الصوتي') : t('Start voice input', 'بدء الإدخال الصوتي')}><Mic className="h-4 w-4" aria-hidden="true" /></button>
           <input
             type="text"
             value={input}
@@ -803,11 +910,11 @@ export function AssistantPage() {
           />
           <button
             type="submit"
-            disabled={busy || !input.trim()}
+            disabled={busy || uploading || (!input.trim() && attachments.length === 0)}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#B81104] text-[#FFFACD] text-sm font-bold hover:bg-[#960D03] transition-colors disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Send className="w-4 h-4" aria-hidden="true" />
-            <span>{t('Ask', 'إرسال')}</span>
+            <span>{uploading ? t('Uploading…', 'جارٍ الرفع…') : t('Ask', 'إرسال')}</span>
           </button>
         </form>
       </div>
