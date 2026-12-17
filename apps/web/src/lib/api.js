@@ -82,6 +82,7 @@ export function createApi(getToken, onUnauthorized) {
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
 
     // The assistant keeps each person's conversations on the server.
+    createConversation: () => request('POST', '/student-ai/conversations'),
     conversations: () => request('GET', '/student-ai/conversations'),
     conversation: (id) => request('GET', `/student-ai/conversations/${encodeURIComponent(id)}`),
     deleteConversation: (id) => request('DELETE', `/student-ai/conversations/${encodeURIComponent(id)}`),
