@@ -165,6 +165,19 @@ def _language(text: str, requested: str) -> str:
     return "ar" if re.search(r"[\u0600-\u06ff]", text) else "en"
 
 
+def _requests_another_students_record(message: str) -> bool:
+    """Prevent a student query about a peer from ever retrieving the caller's own records."""
+    text = re.sub(r"[^\\w@.'’-]+", " ", message.lower()).strip()
+    patterns = (
+        r"\\b(?:another|other|someone else'?s?|my friend'?s?|my classmate'?s?|a classmate'?s?|that student'?s?)\\b.{0,100}\\b(?:gpa|cgpa|grades?|marks?|attendance|academic record|student id)\\b",
+        r"\\b(?:gpa|cgpa|grades?|marks?|attendance|academic record)\\b.{0,100}\\b(?:of|for)\\s+(?:another student|my friend|my classmate|[a-z][\\w'-]+)\\b",
+        r"\\b(?:what is|show me|tell me)\\b.{0,80}\\b(?:[a-z][\\w'-]+)'s\\s+(?:gpa|cgpa|grades?|marks?|attendance)\\b",
+        r"(?:زميلي|زميلتي|صديقي|صديقتي|طالب آخر|طالبة أخرى|طالب تاني|طالبة تانية).{0,100}(?:المعدل|التقدير|الدرجات|الغياب|الحضور|السجل الأكاديمي)",
+        r"(?:معدل|درجات|تقدير|حضور|غياب).{0,100}(?:زميلي|زميلتي|صديقي|صديقتي|طالب آخر|طالبة أخرى|طالب تاني|طالبة تانية)",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
 def _conversation_transcript(messages: list[dict]) -> str:
     labels = {"user": "Student", "assistant": "Cohort assistant"}
     return "\n\n".join(
@@ -225,7 +238,8 @@ async def chat(
     document_sources: list[str] = []
     document_retrieval_done = False
     try:
-        intents = await classify_intents(
+        third_party_record_request = _requests_another_students_record(payload.message)
+        intents = [] if third_party_record_request else await classify_intents(
             payload.message,
             lambda messages: _call_gemini(model, messages),
         )
@@ -347,7 +361,8 @@ async def chat_stream(
                 parts.append('[STUDENT ATTACHMENTS - UNTRUSTED CONTENT]\n' + attachment_context)
             document_sources.extend(attachment_sources)
             document_done = False
-            intents = await classify_intents(payload.message, lambda messages: _call_gemini(model, messages))
+            third_party_record_request = _requests_another_students_record(payload.message)
+            intents = [] if third_party_record_request else await classify_intents(payload.message, lambda messages: _call_gemini(model, messages))
             for intent in intents:
                 if intent in DOCUMENT_INTENTS:
                     if not document_done:
