@@ -455,28 +455,34 @@ export function AssistantPage() {
     let text = '';
     let finished = false;
     try {
-      await api.chatStream(
-        { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
-        (event) => {
-          if (event.type === 'conversation') setConversationId(event.conversationId);
-          if (event.type === 'delta' && event.text) {
-            text += event.text;
-            update({ text });
+      if (isStaff) {
+        const result = await api.teachingStaffChat({ message, language: 'auto' });
+        text = result.answer;
+        update({ text, limitations: result.limitations });
+      } else {
+        await api.chatStream(
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
+          (event) => {
+            if (event.type === 'conversation') setConversationId(event.conversationId);
+            if (event.type === 'delta' && event.text) {
+              text += event.text;
+              update({ text });
+            }
+            if (event.type === 'done') {
+              finished = true;
+              update({ limitations: event.limitations });
+            }
+            if (event.type === 'error') {
+              finished = true;
+              update({ text: event.message || t('The assistant could not answer.', 'تعذّر على المساعد الإجابة.'), failed: true });
+            }
           }
-          if (event.type === 'done') {
-            finished = true;
-            update({ limitations: event.limitations });
-          }
-          if (event.type === 'error') {
-            finished = true;
-            update({ text: event.message || t('The assistant could not answer.', 'تعذّر على المساعد الإجابة.'), failed: true });
-          }
+        );
+        if (!finished) {
+          update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
         }
-      );
-      if (!finished) {
-        update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
+        loadConversations();
       }
-      loadConversations();
     } catch (error) {
       update({ text: error.message, failed: true });
     } finally {
@@ -493,7 +499,7 @@ export function AssistantPage() {
       scopeParts.push(lang === 'ar' && focusedSpecificItem.titleAr ? focusedSpecificItem.titleAr : focusedSpecificItem.title);
     }
     const filterLabel = scopeParts.join(' · ');
-    const live = forceLive || LIVE_MODES.includes(filterMode) || attachments.length > 0;
+    const live = isStaff || forceLive || LIVE_MODES.includes(filterMode) || attachments.length > 0;
     const userTurn = { id: `u-${Date.now()}`, who: 'user', filter: filterLabel, text: clean, preview: !live };
     setInput('');
 
