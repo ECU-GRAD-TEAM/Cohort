@@ -88,6 +88,7 @@ export function createApi(getToken, onUnauthorized) {
     deleteConversation: (id) => request('DELETE', `/student-ai/conversations/${encodeURIComponent(id)}`),
     /** One turn: { conversationId?, message, language }. Answers with the reply and its conversationId. */
     chat: (input) => request('POST', '/student-ai/chat', null, input),
+    teachingStaffChat: (input) => request('POST', '/teaching-staff-ai/chat', null, input),
     /**
      * One turn, streamed. `onEvent` gets each event as it arrives: { type: 'conversation',
      * conversationId } first, then { type: 'delta', text } pieces and finally { type: 'done', ... }
