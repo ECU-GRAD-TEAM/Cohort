@@ -1,0 +1,79 @@
+import type { FastifyPluginAsync } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { ApiError } from "../errors.ts";
+
+const ChatBody = z.object({
+  message: z.string().trim().min(1).max(12_000),
+  language: z.enum(["auto", "en", "ar"]).default("auto"),
+  history: z.array(z.object({
+    role: z.enum(["user", "assistant"]),
+    content: z.string().min(1).max(12_000),
+  }).strict()).max(20).default([]),
+}).strict();
+
+const StaffResponse = z.object({
+  answer: z.string(),
+  language: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  latency_ms: z.number(),
+  sources: z.array(z.string()),
+  limitations: z.array(z.string()),
+});
+
+export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
+  const api = app.withTypeProvider<ZodTypeProvider>();
+
+  api.post("/teaching-staff-ai/chat", { schema: { body: ChatBody } }, async (request) => {
+    const serviceUrl = process.env.STUDENT_AI_SERVICE_URL;
+    const internalKey = process.env.STUDENT_AI_INTERNAL_KEY;
+    if (!serviceUrl || !internalKey) {
+      throw new ApiError(503, "internal", "The teaching staff assistant is not configured.");
+    }
+
+    // Do not trust client-side role claims. Resolve the role inside the caller's RLS context.
+    const account = await request.withDb(async (tx) =>
+      tx.$queryRaw<{ user_type: string }[]> `select user_type::text as user_type
+        from public.users where id = ${request.user.sub}::uuid limit 1`
+    );
+    if (account[0]?.user_type !== "Academic Staff") {
+      throw new ApiError(403, "forbidden", "The teaching staff assistant is available to academic staff only.");
+    }
+
+    const accessToken = /^Bearer\\s+(\\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
+
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/staff/chat", serviceUrl), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-cohort-internal-key": internalKey,
+          "x-cohort-staff-access-token": accessToken,
+          "x-cohort-staff-id": request.user.sub,
+        },
+        body: JSON.stringify({
+          message: request.body.message,
+          language: request.body.language,
+          history: request.body.history,
+          context: [],
+          memory: {},
+          attachments: [],
+        }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch {
+      throw new ApiError(502, "internal", "The teaching staff assistant is temporarily unavailable.");
+    }
+    if (!upstream.ok) {
+      throw new ApiError(502, "internal", "The teaching staff assistant could not complete the request.");
+    }
+    const parsed = StaffResponse.safeParse(await upstream.json());
+    if (!parsed.success) {
+      throw new ApiError(502, "internal", "The teaching staff assistant returned an invalid response.");
+    }
+    return parsed.data;
+  });
+};
