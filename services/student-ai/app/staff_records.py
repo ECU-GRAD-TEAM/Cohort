@@ -145,7 +145,6 @@ class StaffRecordRetriever:
                 "UUIDs: do not reveal them. Never invent a grade, attendance event, submission, or course fact. "
                 "Grade and submission information is sensitive; summarize only for the instructor's authorized "
                 "teaching purpose. This retrieval is read-only; do not state that grades, attendance, assessments, "
-                "or materials have been changed. Retrieved data follows:
-"
+                "or materials have been changed. Retrieved data follows:\\n"
             )
             return guidance + json.dumps(context, ensure_ascii=False, default=str), list(dict.fromkeys(sources))
