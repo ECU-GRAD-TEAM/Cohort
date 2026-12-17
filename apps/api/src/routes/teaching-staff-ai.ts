@@ -156,7 +156,7 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
     reply.hijack();
     reply.raw.writeHead(200, { ...headers, "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
-    reply.raw.write("data: " + JSON.stringify({ type: "conversation", conversationId: prepared.conversationId }) + "\\n\\n");
+    reply.raw.write("data: " + JSON.stringify({ type: "conversation", conversationId: prepared.conversationId }) + "\n\n");
     const reader = upstream.body.getReader();
     const decoder = new TextDecoder();
     let pending = "", answer = "", sources: string[] = [], limitations: string[] = [], failed = false;
@@ -165,17 +165,17 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
         const { done, value } = await reader.read();
         if (done) break;
         pending += decoder.decode(value, { stream: true });
-        const events = pending.split("\\n\\n");
+        const events = pending.split("\n\n");
         pending = events.pop() ?? "";
         for (const event of events) {
-          const line = event.split("\\n").find((item) => item.startsWith("data:"));
+          const line = event.split("\n").find((item) => item.startsWith("data:"));
           if (!line) continue;
           let payload: { type: string; text?: string; message?: string; sources?: string[]; limitations?: string[] };
           try { payload = JSON.parse(line.slice(5).trim()); } catch { continue; }
           if (payload.type === "delta" && payload.text) answer += payload.text;
           if (payload.type === "done") { sources = payload.sources ?? []; limitations = payload.limitations ?? []; }
           if (payload.type === "error") failed = true;
-          if (!reply.raw.write(event + "\\n\\n")) await new Promise<void>((resolve) => reply.raw.once("drain", resolve));
+          if (!reply.raw.write(event + "\n\n")) await new Promise<void>((resolve) => reply.raw.once("drain", resolve));
         }
       }
       if (!abort.signal.aborted && !failed && answer) {
