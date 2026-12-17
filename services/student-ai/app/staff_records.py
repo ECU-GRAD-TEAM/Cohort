@@ -57,33 +57,26 @@ class StaffRecordRetriever:
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
             # RLS must independently scope section_instructors to the caller.
-            assignments = await self._get(client, token, "section_instructors", {
-                "select": "section_id,role,tenant_id",
-                "user_id": f"eq.{staff_id}",
-                "limit": "200",
+            overview = await self._get(client, token, "staff_ai_teaching_overview", {
+                "select": "instructor_role,section_id,section_code,section_kind,capacity,offering_id,offering_status,grading_basis,grading_config_status,course_id,course_code,course_title,course_description,credit_hours,term_id,term_code,term_name,term_starts_on,term_ends_on,enrollment_record_count",
+                "instructor_id": f"eq.{staff_id}",
+                "order": "term_code.asc,course_code.asc,section_code.asc",
+                "limit": "300",
             })
             section_ids = list(dict.fromkeys(
-                str(row["section_id"]) for row in assignments if row.get("section_id")
+                str(row["section_id"]) for row in overview if row.get("section_id")
             ))
-            if not section_ids:
+            offering_ids = list(dict.fromkeys(
+                str(row["offering_id"]) for row in overview if row.get("offering_id")
+            ))
+            if not overview:
                 return (
                     "No instructor section assignments are visible to the authenticated staff member.",
-                    ["section_instructors"],
+                    ["staff_ai_teaching_overview"],
                 )
 
-            sections = await self._get(client, token, "sections", {
-                "select": "id,code,kind,capacity,offering_id",
-                "id": "in.(" + ",".join(section_ids) + ")",
-                "limit": "200",
-            })
-            offering_ids = list(dict.fromkeys(
-                str(row["offering_id"]) for row in sections if row.get("offering_id")
-            ))
-            context: dict[str, Any] = {
-                "instructor_assignments": assignments,
-                "assigned_sections": sections,
-            }
-            sources = ["section_instructors", "sections"]
+            context: dict[str, Any] = {"assigned_teaching_overview": overview}
+            sources = ["staff_ai_teaching_overview"]
 
             if intent in {"courses", "overview", "teaching"} and offering_ids:
                 context["course_offerings"] = await self._get(client, token, "course_offerings", {
