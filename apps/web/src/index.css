@@ -109,6 +109,10 @@
   animation: cohortEnter 180ms ease-out;
 }
 
+html.reduce-motion {
+  scroll-behavior: auto !important;
+}
+
 .reduce-motion *,
 .reduce-motion *::before,
 .reduce-motion *::after {

@@ -7,11 +7,11 @@ import {
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 import { StatusBadge } from '../common/StatusBadge';
-import { WaygroundBuilder, WaygroundPlayer } from '../common/WaygroundTemplateStudio';
+import { AssessmentBuilder, AssessmentPlayer } from '../common/AssessmentTemplateStudio';
 
 export function GradingPage() {
-  const { role, lang, t, data, setData, showToast, navigate } = useCohort();
-  const isStaff = role === 'Academic Staff';
+  const { role, lang, t, profile, data, setData, showToast, navigate } = useCohort();
+  const isStaff = role === 'Academic Staff' || role === 'Administrator';
 
   const [activeTab, setActiveTab] = useState('gradebook');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -49,34 +49,56 @@ export function GradingPage() {
   const visibleReviews = useMemo(() => {
     const base = isStaff
       ? data.gradeReviews
-      : data.gradeReviews.filter((g) => g.student === 'Alex Chen');
+      : data.gradeReviews.filter(
+          (g) => g.studentId === profile.id || g.student === profile.name || g.student === 'Alex Chen'
+        );
     if (statusFilter === 'All') return base;
     return base.filter((g) => g.status === statusFilter);
-  }, [data.gradeReviews, isStaff, statusFilter]);
+  }, [data.gradeReviews, isStaff, profile.id, profile.name, statusFilter]);
 
   const counts = useMemo(() => {
     const base = isStaff
       ? data.gradeReviews
-      : data.gradeReviews.filter((g) => g.student === 'Alex Chen');
+      : data.gradeReviews.filter(
+          (g) => g.studentId === profile.id || g.student === profile.name || g.student === 'Alex Chen'
+        );
     return {
       total: base.length,
       needsReview: base.filter((g) => g.status === 'Needs review').length,
       approved: base.filter((g) => g.status === 'Approved').length,
       published: base.filter((g) => g.status === 'Published').length,
     };
-  }, [data.gradeReviews, isStaff]);
+  }, [data.gradeReviews, isStaff, profile.id, profile.name]);
 
   const updateGradeField = (id, patch) => {
-    setData((prev) => ({
-      ...prev,
-      gradeReviews: prev.gradeReviews.map((item) =>
+    setData((prev) => {
+      const nextReviews = prev.gradeReviews.map((item) =>
         item.id === id ? { ...item, ...patch } : item
-      ),
-    }));
+      );
+      const target = nextReviews.find((item) => item.id === id);
+      const nextAssignments =
+        target?.itemType === 'assignment' && target?.itemId
+          ? prev.assignments.map((asg) =>
+              asg.id === target.itemId
+                ? {
+                    ...asg,
+                    ...(patch.score !== undefined ? { grade: Number(patch.score) } : {}),
+                    ...(patch.status === 'Published' ? { status: 'Graded' } : {}),
+                  }
+                : asg
+            )
+          : prev.assignments;
+      return {
+        ...prev,
+        gradeReviews: nextReviews,
+        assignments: nextAssignments,
+      };
+    });
   };
 
   const handlePublishApproved = () => {
-    const approvedCount = data.gradeReviews.filter((g) => g.status === 'Approved').length;
+    const approvedItems = data.gradeReviews.filter((g) => g.status === 'Approved');
+    const approvedCount = approvedItems.length;
     if (!approvedCount) {
       showToast(t('No approved rows waiting to publish', 'لا توجد درجات معتمدة جاهزة للنشر'));
       return;
@@ -86,6 +108,10 @@ export function GradingPage() {
       gradeReviews: prev.gradeReviews.map((item) =>
         item.status === 'Approved' ? { ...item, status: 'Published' } : item
       ),
+      assignments: prev.assignments.map((asg) => {
+        const matched = approvedItems.find((g) => g.itemType === 'assignment' && g.itemId === asg.id);
+        return matched ? { ...asg, status: 'Graded', grade: matched.score ?? asg.grade } : asg;
+      }),
     }));
     showToast(
       t(
@@ -101,12 +127,14 @@ export function GradingPage() {
       showToast(t('Enter assessment name and reason', 'أدخل اسم التقييم وسبب المراجعة'));
       return;
     }
+    const targetCourse = data.courses.find((c) => c.id === appealCourse);
     const newItem = {
       id: `gr-${Date.now()}`,
-      student: 'Alex Chen',
+      student: profile.name,
+      studentId: profile.id,
       course: appealCourse,
       assessment: appealAssessment.trim(),
-      score: 85,
+      score: targetCourse?.grade ?? 85,
       status: 'Needs review',
       feedback: `Appeal: ${appealReason.trim()}`,
     };
@@ -369,7 +397,7 @@ export function GradingPage() {
         /* Unified Interactive Assignment & Quiz Studio + Runner */
         <div className="space-y-6">
           {isStaff ? (
-            <WaygroundBuilder
+            <AssessmentBuilder
               defaultTargetType="assignment"
               allowTargetSwitch
               onSaved={({ id, targetType }) => {
@@ -427,7 +455,7 @@ export function GradingPage() {
             </div>
 
             {activePlayable ? (
-              <WaygroundPlayer
+              <AssessmentPlayer
                 item={activePlayable.item}
                 itemType={activePlayable.kind}
                 isStaff={isStaff}

@@ -18,30 +18,50 @@ import { StatusBadge } from '../common/StatusBadge';
 const COMPLETED_PREREQS = ['CS101', 'CS201', 'CS320'];
 
 export function RegistrationPage() {
-  const { role, lang, t, profile, data, setData, showToast } = useCohort();
+  const { role, lang, t, profile, data, setData, showToast, logAudit } = useCohort();
+  const isAdmin = role === 'Administrator';
   const isStaff = role === 'Academic Staff';
+  const isReviewer = isAdmin || isStaff;
 
-  const [selectedCode, setSelectedCode] = useState(COURSE_CATALOG[2].code);
+  const catalog = useMemo(
+    () => [...COURSE_CATALOG, ...(data.customOfferings || [])],
+    [data.customOfferings]
+  );
+
+  const [selectedCode, setSelectedCode] = useState(catalog[2]?.code || COURSE_CATALOG[0].code);
   const [errorMsg, setErrorMsg] = useState('');
   const [staffStatusFilter, setStaffStatusFilter] = useState('All');
 
-  const offering = COURSE_CATALOG.find((c) => c.code === selectedCode) || COURSE_CATALOG[0];
+  const offering = catalog.find((c) => c.code === selectedCode) || catalog[0];
   const [lectureId, setLectureId] = useState(offering.lectures[0]?.id || '');
   const [labId, setLabId] = useState(offering.labs[0]?.id || '');
   const [sectionId, setSectionId] = useState(offering.sections[0]?.id || '');
 
+  const windowOpen = data.academicCalendar?.registrationWindowOpen !== false;
+
   const handleCourseSelect = (code) => {
     setSelectedCode(code);
-    const next = COURSE_CATALOG.find((c) => c.code === code);
+    const next = catalog.find((c) => c.code === code);
     setLectureId(next?.lectures[0]?.id || '');
     setLabId(next?.labs[0]?.id || '');
     setSectionId(next?.sections[0]?.id || '');
     setErrorMsg('');
   };
 
+  const studentRegistrations = useMemo(
+    () =>
+      data.registrations.filter(
+        (r) => !r.studentId || r.studentId === profile.id || r.studentName === profile.name
+      ),
+    [data.registrations, profile.id, profile.name]
+  );
+
   const activeRegistrations = useMemo(
-    () => data.registrations.filter((r) => r.status !== 'Withdrawn' && r.status !== 'Rejected'),
-    [data.registrations]
+    () =>
+      (isReviewer ? data.registrations : studentRegistrations).filter(
+        (r) => r.status !== 'Withdrawn' && r.status !== 'Rejected'
+      ),
+    [data.registrations, isReviewer, studentRegistrations]
   );
 
   const totalCredits = useMemo(
@@ -53,14 +73,24 @@ export function RegistrationPage() {
     const lec = offering.lectures.find((x) => x.id === lectureId);
     const lab = offering.labs.find((x) => x.id === labId);
     const sec = offering.sections.find((x) => x.id === sectionId);
-    return [lec, lab, sec].filter(Boolean).map((s) => ({
-      courseCode: offering.code,
-      type: s.label.split(' · ')[0],
-      day: s.day,
-      start: s.start,
-      end: s.end,
-      label: s.label,
-    }));
+    return [
+      lec ? { ...lec, canonicalType: 'Lecture' } : null,
+      lab ? { ...lab, canonicalType: 'Lab' } : null,
+      sec ? { ...sec, canonicalType: 'Section' } : null,
+    ]
+      .filter(Boolean)
+      .map((s) => ({
+        courseCode: offering.code,
+        courseName: offering.name,
+        courseNameAr: offering.nameAr,
+        lecturer: offering.lecturer,
+        type: s.canonicalType,
+        day: s.day,
+        start: s.start,
+        end: s.end,
+        room: s.room || s.label.split(' · ')[2] || 'Hall 101',
+        label: s.label,
+      }));
   }, [labId, lectureId, offering, sectionId]);
 
   const liveConflictMessage = useMemo(
@@ -68,14 +98,19 @@ export function RegistrationPage() {
       validateCourseRegistration({
         offering,
         selectedSlots,
-        existingRegistrations: data.registrations,
+        existingRegistrations: studentRegistrations,
         completedPrerequisites: COMPLETED_PREREQS,
+        studentId: profile.id,
       }),
-    [data.registrations, offering, selectedSlots]
+    [offering, profile.id, selectedSlots, studentRegistrations]
   );
 
   const handleRegister = (e) => {
     e.preventDefault();
+    if (!windowOpen && !isAdmin) {
+      showToast(t('Registration window is closed by the Registrar.', 'نافذة التسجيل مغلقة حالياً من قبل المسجل.'));
+      return;
+    }
     const lec = offering.lectures.find((x) => x.id === lectureId);
     const lab = offering.labs.find((x) => x.id === labId);
     const sec = offering.sections.find((x) => x.id === sectionId);
@@ -83,8 +118,9 @@ export function RegistrationPage() {
     const validationError = validateCourseRegistration({
       offering,
       selectedSlots,
-      existingRegistrations: data.registrations,
+      existingRegistrations: studentRegistrations,
       completedPrerequisites: COMPLETED_PREREQS,
+      studentId: profile.id,
     });
 
     if (validationError) {
@@ -93,44 +129,108 @@ export function RegistrationPage() {
     }
 
     setErrorMsg('');
+    const regId = `reg-${Date.now()}`;
+    const newReg = {
+      id: regId,
+      studentName: profile.name,
+      studentNameAr: profile.nameAr || profile.name,
+      studentId: profile.id,
+      courseCode: offering.code,
+      courseName: offering.name,
+      courseNameAr: offering.nameAr,
+      credits: offering.credits,
+      lecture: lec?.label || '—',
+      lab: lab?.label || t('No Lab', 'لا يوجد معمل'),
+      section: sec?.label || '—',
+      status: 'Pending Advisor',
+      slots: selectedSlots,
+    };
+    const scheduleEntries = selectedSlots.map((slot, idx) => ({
+      id: `reg-slot-${regId}-${idx}`,
+      courseCode: slot.courseCode,
+      courseName: slot.courseName,
+      courseNameAr: slot.courseNameAr,
+      type: slot.type,
+      day: slot.day,
+      date: '',
+      start: slot.start,
+      end: slot.end,
+      duration: '90 min',
+      lecturer: slot.lecturer || offering.lecturer,
+      location: slot.room || 'Hall 101',
+      buildingId: String(slot.room || '').includes('S-') ? 'Science' : 'Engineering',
+      enrolled: 32,
+      forStudent: true,
+      forStaff: false,
+    }));
+
     setData((prev) => ({
       ...prev,
-      registrations: [
-        ...prev.registrations,
-        {
-          id: `reg-${Date.now()}`,
-          studentName: profile.name,
-          studentNameAr: profile.nameAr || profile.name,
-          studentId: profile.id,
-          courseCode: offering.code,
-          courseName: offering.name,
-          courseNameAr: offering.nameAr,
-          credits: offering.credits,
-          lecture: lec?.label || '—',
-          lab: lab?.label || t('No Lab', 'لا يوجد معمل'),
-          section: sec?.label || '—',
-          status: 'Pending Advisor',
-          slots: selectedSlots,
-        },
-      ],
+      registrations: [...prev.registrations, newReg],
+      schedule: [...prev.schedule, ...scheduleEntries],
     }));
-    showToast(t(`${offering.code} added to registration.`, `تمت إضافة ${offering.code} للتسجيل.`));
+    showToast(t(`${offering.code} added to registration & weekly timetable.`, `تمت إضافة ${offering.code} للتسجيل والجدول الأسبوعي.`));
   };
 
   const removeRegistration = (id) => {
     setData((prev) => ({
       ...prev,
-      registrations: prev.registrations.filter((r) => r.id !== id),
+      registrations: prev.registrations.filter(
+        (r) => !(r.id === id && (isAdmin || !r.studentId || r.studentId === profile.id))
+      ),
+      schedule: prev.schedule.filter((s) => !String(s.id).startsWith(`reg-slot-${id}-`)),
     }));
+    if (isAdmin) {
+      logAudit('Registration Removed', id, 'Registrar removed registration record and synced timetable.');
+    }
     showToast(t('Course removed from registration.', 'تم حذف المقرر من التسجيل.'));
   };
 
-  const approveRegistration = (id, nextStatus) => {
+  const approveRegistration = (id, nextStatus, overrideNote = '') => {
+    const target = data.registrations.find((r) => r.id === id);
+    setData((prev) => {
+      const nextRegs = prev.registrations.map((r) =>
+        r.id === id ? { ...r, status: nextStatus, ...(overrideNote ? { overrideNote } : {}) } : r
+      );
+      let nextSchedule = prev.schedule;
+      if ((nextStatus === 'Rejected' || nextStatus === 'Withdrawn') && id) {
+        nextSchedule = prev.schedule.filter((s) => !String(s.id).startsWith(`reg-slot-${id}-`));
+      }
+      return {
+        ...prev,
+        registrations: nextRegs,
+        schedule: nextSchedule,
+      };
+    });
+    if (isAdmin && target) {
+      logAudit(
+        overrideNote ? 'Registrar Override' : `Registration ${nextStatus}`,
+        `${target.courseCode} · ${target.studentId || target.studentName}`,
+        overrideNote || `Set registration status to ${nextStatus}.`
+      );
+    }
+    showToast(t(`Registration ${nextStatus}.`, `تم تحديث التسجيل إلى ${nextStatus}.`));
+  };
+
+  const handleToggleRegistrationWindow = () => {
+    const nextOpen = !windowOpen;
     setData((prev) => ({
       ...prev,
-      registrations: prev.registrations.map((r) => (r.id === id ? { ...r, status: nextStatus } : r)),
+      academicCalendar: {
+        ...(prev.academicCalendar || {}),
+        registrationWindowOpen: nextOpen,
+      },
     }));
-    showToast(t(`Registration ${nextStatus}.`, `تم تحديث التسجيل إلى ${nextStatus}.`));
+    logAudit(
+      nextOpen ? 'Registration Window Opened' : 'Registration Window Closed',
+      'Fall 2026',
+      `Registrar toggled student registration portal to ${nextOpen ? 'Open' : 'Closed'}.`
+    );
+    showToast(
+      nextOpen
+        ? t('Registration window opened for students.', 'تم فتح نافذة تسجيل المقررات للطلاب.')
+        : t('Registration window closed by Registrar.', 'تم إغلاق نافذة التسجيل بواسطة المسجل.')
+    );
   };
 
   const handleApproveAllPending = () => {
@@ -145,6 +245,9 @@ export function RegistrationPage() {
         r.status === 'Pending Advisor' ? { ...r, status: 'Approved' } : r
       ),
     }));
+    if (isAdmin) {
+      logAudit('Bulk Enrolment Approval', `${pendingCount} pending`, 'Approved all pending registrations.');
+    }
     showToast(
       t(
         `Approved ${pendingCount} pending course registration(s).`,
@@ -154,9 +257,10 @@ export function RegistrationPage() {
   };
 
   const visibleRegistrations = useMemo(() => {
-    if (!isStaff || staffStatusFilter === 'All') return data.registrations;
+    if (!isReviewer) return studentRegistrations;
+    if (staffStatusFilter === 'All') return data.registrations;
     return data.registrations.filter((r) => r.status === staffStatusFilter);
-  }, [data.registrations, isStaff, staffStatusFilter]);
+  }, [data.registrations, isReviewer, staffStatusFilter, studentRegistrations]);
 
   const loadPercent = Math.min(100, Math.round((activeRegistrations.length / 7) * 100));
   const prereqSatisfied =
@@ -170,13 +274,36 @@ export function RegistrationPage() {
             {t('COURSE REGISTRATION · MAX 7 COURSES', 'تسجيل المقررات · بحد أقصى ٧ مقررات')}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">
-            {isStaff
-              ? t('Advisee Registration Approvals & Sections', 'اعتماد تسجيل الطلاب والشُعب')
-              : t('Course Registration (Lecture / Lab / Section)', 'تسجيل المقررات (محاضرة / معمل / سكشن)')}
+            {isAdmin
+              ? t('Registrar Enrolments, Overrides & Waitlists', 'إدارة التسجيل والاستثناءات وقوائم الانتظار')
+              : isStaff
+                ? t('Advisee Registration Approvals & Sections', 'اعتماد تسجيل الطلاب والشُعب')
+                : t('Course Registration (Lecture / Lab / Section)', 'تسجيل المقررات (محاضرة / معمل / سكشن)')}
           </h1>
         </div>
-        <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFACD] px-4 py-2 text-xs font-bold text-[#B81104] tabular-nums">
-          {activeRegistrations.length} / 7 {t('Courses Registered', 'مقررات مسجلة')} · {totalCredits}/21 Cr
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={windowOpen}
+              onClick={handleToggleRegistrationWindow}
+              className={`min-h-[40px] rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                windowOpen
+                  ? 'border-[#16845B]/40 bg-[#E8F5EC] text-[#16845B]'
+                  : 'border-[#C93636]/40 bg-[#FFE9E5] text-[#9E1C0E]'
+              }`}
+            >
+              {windowOpen
+                ? t('Registration Window: OPEN (Click to Close)', 'نافذة التسجيل: مفتوحة (اضغط للإغلاق)')
+                : t('Registration Window: CLOSED (Click to Open)', 'نافذة التسجيل: مغلقة (اضغط للفتح)')}
+            </button>
+          ) : null}
+          <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFACD] px-4 py-2 text-xs font-bold text-[#B81104] tabular-nums">
+            {isReviewer
+              ? `${activeRegistrations.length} ${t('Active Term Enrolments', 'تسجيل نشط بالفصل')}`
+              : `${activeRegistrations.length} / 7 ${t('Courses Registered', 'مقررات مسجلة')} · ${totalCredits}/21 Cr`}
+          </div>
         </div>
       </div>
 
@@ -189,7 +316,13 @@ export function RegistrationPage() {
             <span>{t('Course Load Cap', 'الحد الأقصى للمقررات')}</span>
             <span className="text-[#B81104] tabular-nums">{activeRegistrations.length} / 7 Max</span>
           </div>
-          <div className="h-2.5 w-full rounded-full bg-[#EFECE5] overflow-hidden">
+          <div
+            role="progressbar"
+            aria-valuenow={loadPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-2.5 w-full rounded-full bg-[#EFECE5] overflow-hidden"
+          >
             <div className="h-full rounded-full bg-[#B81104]" style={{ width: `${loadPercent}%` }} />
           </div>
         </div>
@@ -199,7 +332,13 @@ export function RegistrationPage() {
             <span>{t('Credit Hours Registered', 'الساعات المعتمدة المسجلة')}</span>
             <span className="text-[#302521] tabular-nums">{totalCredits} / 21 Cr Max</span>
           </div>
-          <div className="h-2.5 w-full rounded-full bg-[#EFECE5] overflow-hidden">
+          <div
+            role="progressbar"
+            aria-valuenow={Math.min(100, Math.round((totalCredits / 21) * 100))}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-2.5 w-full rounded-full bg-[#EFECE5] overflow-hidden"
+          >
             <div
               className="h-full rounded-full bg-[#16845B]"
               style={{ width: `${Math.min(100, Math.round((totalCredits / 21) * 100))}%` }}
@@ -225,8 +364,16 @@ export function RegistrationPage() {
         </div>
       </div>
 
-      {!isStaff ? (
+      {!isReviewer ? (
         <form onSubmit={handleRegister} className="cohort-card p-6 space-y-4">
+          {!windowOpen ? (
+            <div className="rounded-xl border border-[#C93636]/30 bg-[#FFE9E5] px-4 py-2.5 text-xs font-bold text-[#9E1C0E]">
+              {t(
+                'The Registration & Add/Drop Window is currently closed by the Registrar.',
+                'نافذة التسجيل والحذف والإضافة مغلقة حالياً من قبل مسجل الجامعة.'
+              )}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <ClipboardCheck className="h-5 w-5 text-[#B81104]" aria-hidden="true" />
@@ -269,7 +416,7 @@ export function RegistrationPage() {
                 onChange={(e) => handleCourseSelect(e.target.value)}
                 className="w-full min-h-[42px] rounded-xl border border-[#D6CFC1] bg-white px-3 text-xs font-semibold text-[#302521]"
               >
-                {COURSE_CATALOG.map((c) => (
+                {catalog.map((c) => (
                   <option key={c.code} value={c.code}>
                     {c.code} · {lang === 'ar' ? c.nameAr : c.name} ({c.credits} Cr)
                   </option>
@@ -380,7 +527,8 @@ export function RegistrationPage() {
 
           <button
             type="submit"
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#B81104] px-5 py-2 text-xs font-bold text-white hover:bg-[#940E03]"
+            disabled={!windowOpen}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#B81104] px-5 py-2 text-xs font-bold text-white hover:bg-[#940E03] disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <PlusCircle className="h-4 w-4" aria-hidden="true" />
             <span>{t('Register Course', 'تسجيل المقرر')}</span>
@@ -391,22 +539,24 @@ export function RegistrationPage() {
       <div className="cohort-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold text-[#302521]">
-            {isStaff
+            {isReviewer
               ? t('Student Course Registration Queue', 'قائمة طلبات تسجيل الطلاب')
               : t('Current Registered Schedule', 'المقررات المسجلة حاليًا')}
           </h2>
 
-          {isStaff ? (
+          {isReviewer ? (
             <div className="flex flex-wrap items-center gap-2">
               {[
                 { id: 'All', label: t('All', 'الكل') },
                 { id: 'Pending Advisor', label: t('Pending Advisor', 'بانتظار المرشد') },
                 { id: 'Approved', label: t('Approved', 'معتمد') },
+                { id: 'Waitlisted', label: t('Waitlisted', 'قائمة الانتظار') },
                 { id: 'Rejected', label: t('Rejected', 'مرفوض') },
               ].map((st) => (
                 <button
                   key={st.id}
                   type="button"
+                  aria-pressed={staffStatusFilter === st.id}
                   onClick={() => setStaffStatusFilter(st.id)}
                   className={`rounded-full border px-3 py-1 text-[11px] font-bold transition ${
                     staffStatusFilter === st.id
@@ -452,7 +602,7 @@ export function RegistrationPage() {
                       ({reg.credits || 3} {t('Cr', 'ساعة')})
                     </span>
                     <StatusBadge status={reg.status} />
-                    {isStaff && reg.studentName ? (
+                    {isReviewer && reg.studentName ? (
                       <span className="rounded-md bg-[#FCFBF6] border border-[#E8E3D9] px-2 py-0.5 text-[11px] font-semibold text-[#302521]">
                         {lang === 'ar' && reg.studentNameAr ? reg.studentNameAr : reg.studentName}
                         {reg.studentId ? ` · ${reg.studentId}` : ''}
@@ -463,20 +613,46 @@ export function RegistrationPage() {
                     {reg.lecture} · {reg.lab} · {reg.section}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  {isStaff ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {isReviewer ? (
                     <>
                       <button
                         type="button"
+                        disabled={reg.status === 'Approved'}
                         onClick={() => approveRegistration(reg.id, 'Approved')}
-                        className="rounded-lg bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white"
+                        className="rounded-lg bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"
                       >
                         {t('Approve', 'اعتماد')}
                       </button>
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            approveRegistration(
+                              reg.id,
+                              'Approved',
+                              'Registrar prerequisite/cap override'
+                            )
+                          }
+                          className="rounded-lg border border-[#E9DBA9] bg-[#FFFACD] px-2.5 py-1.5 text-xs font-bold text-[#960D03]"
+                        >
+                          {t('Override Approve', 'اعتماد استثنائي')}
+                        </button>
+                      ) : null}
+                      {isAdmin && reg.status !== 'Waitlisted' ? (
+                        <button
+                          type="button"
+                          onClick={() => approveRegistration(reg.id, 'Waitlisted')}
+                          className="rounded-lg border border-[#E8E3D9] bg-white px-2.5 py-1.5 text-xs font-bold text-[#6E645D]"
+                        >
+                          {t('Waitlist', 'قائمة انتظار')}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
+                        disabled={reg.status === 'Rejected'}
                         onClick={() => approveRegistration(reg.id, 'Rejected')}
-                        className="rounded-lg border border-[#C93636]/40 px-3 py-1.5 text-xs font-bold text-[#C93636]"
+                        className="rounded-lg border border-[#C93636]/40 px-3 py-1.5 text-xs font-bold text-[#C93636] disabled:opacity-40"
                       >
                         {t('Reject', 'رفض')}
                       </button>

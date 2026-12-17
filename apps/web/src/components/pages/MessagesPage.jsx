@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
   ClipboardCheck,
@@ -29,37 +29,58 @@ export function MessagesPage() {
     showToast,
   } = useCohort();
 
+  const isAdmin = role === 'Administrator';
   const isStaff = role === 'Academic Staff';
+  const isAdminOrStaff = isAdmin || isStaff;
   const [channelCategory, setChannelCategory] = useState('All');
   const [channelSearch, setChannelSearch] = useState('');
   const [draft, setDraft] = useState('');
   const [contextTag, setContextTag] = useState('');
+  const chatScrollRef = useRef(null);
 
   useEffect(() => {
     setChannelCategory('All');
     setContextTag('');
-  }, [role]);
+    setActiveChatThread((prev) => {
+      if (role === 'Student') {
+        if (prev === 'direct-p-leila' || prev === 'direct-p-alex') return 'advisor-leila';
+      } else if (role === 'Academic Staff') {
+        if (prev === 'advisor-leila') return 'direct-p-leila';
+        if (prev === 'direct-p-michael') return 'direct-p-alex';
+      } else if (role === 'Administrator') {
+        if (prev === 'advisor-leila' || prev === 'direct-p-elena') return 'direct-p-leila';
+      }
+      return prev;
+    });
+  }, [role, setActiveChatThread]);
 
-  const filterTabs = useMemo(
-    () =>
-      isStaff
-        ? [
-            { id: 'All', label: t('All', 'الكل') },
-            { id: 'Advisees', label: t('Advisees', 'طلاب الإرشاد') },
-            { id: 'Courses', label: t('Courses', 'المقررات') },
-            { id: 'Academic Staff', label: t('Academic Staff & TAs', 'هيئة التدريس والمعيدون') },
-            { id: 'Administration', label: t('Administration', 'الإدارة والتسجيل') },
-          ]
-        : [
-            { id: 'All', label: t('All', 'الكل') },
-            { id: 'Advisor', label: t('Academic Advisor', 'المرشد الأكاديمي') },
-            { id: 'Courses', label: t('Courses', 'المقررات') },
-            { id: 'Academic Staff', label: t('Academic Staff', 'هيئة التدريس') },
-            { id: 'Individuals', label: t('Individuals', 'الأفراد والزملاء') },
-            { id: 'Administration', label: t('Administration', 'الإدارة') },
-          ],
-    [isStaff, t]
-  );
+  const filterTabs = useMemo(() => {
+    if (isAdmin) {
+      return [
+        { id: 'All', label: t('All', 'الكل') },
+        { id: 'Academic Staff', label: t('Academic Staff & Advisors', 'هيئة التدريس والمرشدون') },
+        { id: 'Students', label: t('Students', 'الطلاب') },
+        { id: 'Courses', label: t('Courses', 'المقررات') },
+        { id: 'Administration', label: t('Admin Team', 'فريق الإدارة') },
+      ];
+    }
+    return isStaff
+      ? [
+          { id: 'All', label: t('All', 'الكل') },
+          { id: 'Advisees', label: t('Advisees', 'طلاب الإرشاد') },
+          { id: 'Courses', label: t('Courses', 'المقررات') },
+          { id: 'Academic Staff', label: t('Academic Staff & TAs', 'هيئة التدريس والمعيدون') },
+          { id: 'Administration', label: t('Administration', 'الإدارة والتسجيل') },
+        ]
+      : [
+          { id: 'All', label: t('All', 'الكل') },
+          { id: 'Advisor', label: t('Academic Advisor', 'المرشد الأكاديمي') },
+          { id: 'Courses', label: t('Courses', 'المقررات') },
+          { id: 'Academic Staff', label: t('Academic Staff', 'هيئة التدريس') },
+          { id: 'Individuals', label: t('Individuals', 'الأفراد والزملاء') },
+          { id: 'Administration', label: t('Administration', 'الإدارة') },
+        ];
+  }, [isAdmin, isStaff, t]);
 
   const contextTagOptions = useMemo(
     () => [
@@ -73,6 +94,52 @@ export function MessagesPage() {
   );
 
   const channels = useMemo(() => {
+    const dir = Array.isArray(data.directoryUsers) && data.directoryUsers.length ? data.directoryUsers : DIRECTORY_PEOPLE;
+    if (isAdmin) {
+      const staffList = dir.filter((p) => p.category === 'Academic Staff').map((p) => ({
+        id: `direct-${p.id}`,
+        group: 'Academic Staff',
+        personName: lang === 'ar' ? p.nameAr || p.name : p.name,
+        roleLabel: p.subRole,
+        room: p.room,
+        title: lang === 'ar' ? p.nameAr || p.name : p.name,
+        subtitle: `${lang === 'ar' ? p.subRoleAr || p.subRole : p.subRole} · ${p.room}`,
+        badge: p.isAdvisor ? t('Dept Head', 'رئيس قسم') : t('Faculty', 'عضو تدريس'),
+        buildingId: p.buildingId,
+      }));
+      const adminColleagues = dir
+        .filter((p) => p.category === 'Administrator' && p.id !== 'p-elena')
+        .map((p) => ({
+          id: `direct-${p.id}`,
+          group: 'Administration',
+          personName: lang === 'ar' ? p.nameAr || p.name : p.name,
+          roleLabel: p.subRole,
+          room: p.room,
+          title: lang === 'ar' ? p.nameAr || p.name : p.name,
+          subtitle: `${lang === 'ar' ? p.subRoleAr || p.subRole : p.subRole} · ${p.room}`,
+          badge: t('Admin Team', 'فريق الإدارة'),
+          buildingId: p.buildingId,
+        }));
+      const studentList = dir.filter((p) => p.category === 'Student').map((p) => ({
+        id: `direct-${p.id}`,
+        group: 'Students',
+        personName: lang === 'ar' ? p.nameAr || p.name : p.name,
+        title: lang === 'ar' ? p.nameAr || p.name : p.name,
+        subtitle: `${lang === 'ar' ? p.departmentAr || p.department : p.department} · ${p.status}`,
+        badge: t('Student', 'طالب'),
+        buildingId: p.buildingId,
+        studentMeta: p,
+      }));
+      const courseChannels = data.courses.map((c) => ({
+        id: `course-${c.id}`,
+        group: 'Courses',
+        title: `${c.id} · ${lang === 'ar' ? c.nameAr : c.name}`,
+        subtitle: t(`Catalog Channel · ${c.enrolled}/${c.capacity}`, `قناة المقرر · ${c.enrolled}/${c.capacity}`),
+        badge: t('Course', 'مقرر'),
+        courseId: c.id,
+      }));
+      return [...staffList, ...adminColleagues, ...studentList, ...courseChannels];
+    }
     if (isStaff) {
       const adviseeChannels = DIRECTORY_PEOPLE.filter((p) => p.category === 'Student').map((p) => {
         const studentCode = (p.subRole.split('·')[1] || p.subRole).trim();
@@ -202,7 +269,7 @@ export function MessagesPage() {
     }));
 
     return [advisorChannel, ...courseChannels, ...academicStaffChannels, ...individualPeers, ...adminChannels];
-  }, [data.courses, isStaff, lang, t]);
+  }, [data.courses, data.directoryUsers, isAdmin, isStaff, lang, t]);
 
   const filteredChannels = useMemo(() => {
     const q = channelSearch.trim().toLowerCase();
@@ -237,9 +304,15 @@ export function MessagesPage() {
     ];
   }, [currentChannel, data.chatThreads, t]);
 
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [messages.length, currentChannel?.id]);
+
   const quickReplies = useMemo(
     () =>
-      isStaff
+      isAdminOrStaff
         ? [
             t(
               'Your course registration plan has been reviewed and approved.',
@@ -300,7 +373,7 @@ export function MessagesPage() {
   };
 
   const handleBookFromChat = () => {
-    if (!currentChannel?.officeHours) return;
+    if (isAdmin || isStaff || !currentChannel?.officeHours) return;
     const slotText = `Next ${currentChannel.officeHours}`;
     const targetName = currentChannel.personName || currentChannel.title;
     const newApt = {
@@ -345,14 +418,18 @@ export function MessagesPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold tracking-widest uppercase text-[#B81104]">
-            {isStaff
-              ? t('FACULTY & ADVISOR COMMUNICATIONS', 'تواصل هيئة التدريس والإرشاد')
-              : t('COHORT STUDENT COMMUNICATIONS', 'نظام المحادثات الطلابية')}
+            {isAdmin
+              ? t('REGISTRAR & INSTITUTIONAL COMMUNICATIONS', 'تواصل الإدارة الجامعية والتسجيل')
+              : isStaff
+                ? t('FACULTY & ADVISOR COMMUNICATIONS', 'تواصل هيئة التدريس والإرشاد')
+                : t('COHORT STUDENT COMMUNICATIONS', 'نظام المحادثات الطلابية')}
           </p>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1A1715]">
-            {isStaff
-              ? t('Advisees, Courses, Academic Staff & Admin Chats', 'طلاب الإرشاد والمقررات والزملاء والإدارة')
-              : t('Academic Advisor, Courses, Staff & Peer Chats', 'المرشد الأكاديمي والمقررات وهيئة التدريس والأفراد')}
+            {isAdmin
+              ? t('Academic Staff, Students, Courses & Admin Chats', 'محادثات هيئة التدريس والطلاب والمقررات والإدارة')
+              : isStaff
+                ? t('Advisees, Courses, Academic Staff & Admin Chats', 'طلاب الإرشاد والمقررات والزملاء والإدارة')
+                : t('Academic Advisor, Courses, Staff & Peer Chats', 'المرشد الأكاديمي والمقررات وهيئة التدريس والأفراد')}
           </h1>
           <p className="text-xs sm:text-sm text-[#6E645D] mt-1">
             {isStaff
@@ -470,7 +547,7 @@ export function MessagesPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {currentChannel?.officeHours ? (
+                {!isAdminOrStaff && currentChannel?.officeHours ? (
                   <button
                     type="button"
                     onClick={handleBookFromChat}
@@ -549,7 +626,12 @@ export function MessagesPage() {
             ) : null}
           </div>
 
-          <div className="flex-1 py-4 space-y-3 overflow-y-auto max-h-[320px] pe-1">
+          <div
+            ref={chatScrollRef}
+            role="log"
+            aria-live="polite"
+            className="flex-1 py-4 space-y-3 overflow-y-auto max-h-[320px] pe-1"
+          >
             {messages.map((m) => {
               const isMine = m.senderId ? m.senderId === profile.id : m.senderRole === role;
               return (
@@ -622,14 +704,14 @@ export function MessagesPage() {
               </div>
               <input
                 type="text"
+                maxLength={1000}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 aria-label={t('Write a message', 'اكتب رسالة')}
-                placeholder={
-                  isStaff
-                    ? t('Reply as Dr. Michael Tan...', 'اكتب ردك بصفتك المرشد أو المحاضر...')
-                    : t('Write a message as Alex Chen...', 'اكتب رسالتك هنا...')
-                }
+                placeholder={t(
+                  `Write a message as ${profile.name}...`,
+                  `اكتب رسالتك باسم ${profile.nameAr || profile.name}...`
+                )}
                 className="flex-1 min-w-[180px] rounded-2xl border border-[#E5DCCF] bg-white px-4 py-2.5 text-sm text-[#1A1715]"
               />
               <button

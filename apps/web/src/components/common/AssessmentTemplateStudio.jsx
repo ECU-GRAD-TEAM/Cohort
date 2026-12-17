@@ -183,7 +183,7 @@ function renderTemplatePromptWithBlanks(prompt, userBlanks = {}, onChangeBlank, 
  * Shared Interactive Assessment & Quiz Builder for Teaching Assistants & Academic Staff.
  * Supports authoring both Course Assignments and Quizzes/Exams across 5 formats.
  */
-export function WaygroundBuilder({
+export function AssessmentBuilder({
   defaultTargetType = 'assignment',
   allowTargetSwitch = true,
   fixedCourseId = '',
@@ -658,13 +658,13 @@ export function WaygroundBuilder({
       {/* Target Existing vs Create New Metadata */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3.5">
         <div className="md:col-span-5">
-          <label htmlFor="wg-target-select" className="block text-[11px] font-bold text-[#6E645D] mb-1">
+          <label htmlFor="ats-target-select" className="block text-[11px] font-bold text-[#6E645D] mb-1">
             {targetType === 'assignment'
               ? t('Target Assignment', 'التكليف المستهدف')
               : t('Target Quiz / Exam', 'الاختبار المستهدف')}
           </label>
           <select
-            id="wg-target-select"
+            id="ats-target-select"
             value={targetItemId}
             onChange={(e) => {
               setTargetItemId(e.target.value);
@@ -690,11 +690,11 @@ export function WaygroundBuilder({
           <>
             {!fixedCourseId ? (
               <div className="md:col-span-2">
-                <label htmlFor="wg-course" className="block text-[11px] font-bold text-[#6E645D] mb-1">
+                <label htmlFor="ats-course" className="block text-[11px] font-bold text-[#6E645D] mb-1">
                   {t('Course', 'المقرر')}
                 </label>
                 <select
-                  id="wg-course"
+                  id="ats-course"
                   value={draftCourse}
                   onChange={(e) => setDraftCourse(e.target.value)}
                   className="w-full rounded-xl border border-[#D6CFC1] bg-white px-3 py-2 text-xs font-bold text-[#1A1715]"
@@ -709,13 +709,13 @@ export function WaygroundBuilder({
             ) : null}
 
             <div className={fixedCourseId ? 'md:col-span-4' : 'md:col-span-3'}>
-              <label htmlFor="wg-title" className="block text-[11px] font-bold text-[#6E645D] mb-1">
+              <label htmlFor="ats-title" className="block text-[11px] font-bold text-[#6E645D] mb-1">
                 {targetType === 'assignment'
                   ? t('New Assignment Title', 'عنوان التكليف')
                   : t('New Quiz Title', 'عنوان الاختبار')}
               </label>
               <input
-                id="wg-title"
+                id="ats-title"
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
@@ -729,13 +729,13 @@ export function WaygroundBuilder({
             </div>
 
             <div className={fixedCourseId ? 'md:col-span-3' : 'md:col-span-2'}>
-              <label htmlFor="wg-due" className="block text-[11px] font-bold text-[#6E645D] mb-1">
+              <label htmlFor="ats-due" className="block text-[11px] font-bold text-[#6E645D] mb-1">
                 {targetType === 'assignment'
                   ? t('Due Date', 'موعد التسليم')
                   : t('Quiz Date', 'تاريخ الاختبار')}
               </label>
               <input
-                id="wg-due"
+                id="ats-due"
                 type="text"
                 value={newDueOrDate}
                 onChange={(e) => setNewDueOrDate(e.target.value)}
@@ -759,11 +759,11 @@ export function WaygroundBuilder({
               </div>
             ) : (
               <div className="md:col-span-12 flex items-center gap-3">
-                <label htmlFor="wg-dur" className="text-[11px] font-bold text-[#6E645D]">
+                <label htmlFor="ats-dur" className="text-[11px] font-bold text-[#6E645D]">
                   {t('Duration (min):', 'المدة (بالدقائق):')}
                 </label>
                 <input
-                  id="wg-dur"
+                  id="ats-dur"
                   type="number"
                   min="5"
                   max="180"
@@ -797,11 +797,11 @@ export function WaygroundBuilder({
           </div>
 
           <div className="flex items-center gap-2">
-            <label htmlFor="wg-points" className="text-[11px] font-bold text-[#6E645D]">
+            <label htmlFor="ats-points" className="text-[11px] font-bold text-[#6E645D]">
               {t('Points:', 'الدرجة:')}
             </label>
             <input
-              id="wg-points"
+              id="ats-points"
               type="number"
               min="1"
               max="100"
@@ -940,11 +940,11 @@ export function WaygroundBuilder({
                     Ω
                   </button>
                   <div className="ms-auto flex items-center gap-1.5">
-                    <label htmlFor="wg-charlimit" className="text-[10px] font-bold text-[#6E645D]">
+                    <label htmlFor="ats-charlimit" className="text-[10px] font-bold text-[#6E645D]">
                       {t('Max chars:', 'الحد:')}
                     </label>
                     <select
-                      id="wg-charlimit"
+                      id="ats-charlimit"
                       value={writtenLimit}
                       onChange={(e) => setWrittenLimit(Number(e.target.value))}
                       className="rounded border border-[#D6CFC1] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#B81104]"
@@ -969,11 +969,11 @@ export function WaygroundBuilder({
             </div>
 
             <div>
-              <label htmlFor="wg-rubric" className="block text-[11px] font-bold text-[#6E645D] mb-1">
+              <label htmlFor="ats-rubric" className="block text-[11px] font-bold text-[#6E645D] mb-1">
                 {t('TA Grading Rubric / Model Notes (shown after submission or during review)', 'معيار تصحيح المعيد / ملاحظات الإجابة النموذجية')}
               </label>
               <input
-                id="wg-rubric"
+                id="ats-rubric"
                 type="text"
                 value={writtenRubric}
                 onChange={(e) => setWrittenRubric(e.target.value)}
@@ -1023,13 +1023,13 @@ export function WaygroundBuilder({
                 {blankAnswers.map((val, idx) => (
                   <div key={idx} className="space-y-1">
                     <label
-                      htmlFor={`wg-blank-${idx}`}
+                      htmlFor={`ats-blank-${idx}`}
                       className="block text-[11px] font-bold text-[#302521]"
                     >
                       {t(`Blank #${idx + 1} Answer Key`, `مفتاح الفراغ #${idx + 1}`)}
                     </label>
                     <input
-                      id={`wg-blank-${idx}`}
+                      id={`ats-blank-${idx}`}
                       type="text"
                       value={val}
                       onChange={(e) =>
@@ -1404,17 +1404,18 @@ export function WaygroundBuilder({
  * Renders MCQ (single/multi), True/False cards, inline Fill-in-the-blanks,
  * 3000-char Open ended Written responses (routed to Staff Grade Review), and Match pairs.
  */
-export function WaygroundPlayer({
+export function AssessmentPlayer({
   item,
   itemType = 'quiz', // 'assignment' | 'quiz'
   isStaff = false,
   onSubmitted,
 }) {
   const { lang, t, profile, setData, showToast } = useCohort();
-  const [answers, setAnswers] = useState({});
+  const [answers, setAnswers] = useState(item?.lastAnswers || {});
   const [result, setResult] = useState(null);
 
   useEffect(() => {
+    setAnswers(item?.lastAnswers || {});
     setResult(null);
   }, [item?.id]);
 
@@ -1521,22 +1522,40 @@ export function WaygroundPlayer({
       setData((prev) => ({
         ...prev,
         gradeReviews: [
-          ...writtenItems.map((entry) => ({
-            id: `gr-${Date.now()}-${entry.idx}`,
-            student: profile.name,
-            course: item.course,
-            assessment: `${item.title} · Q${entry.idx + 1} (Written)`,
-            score: 0,
-            status: 'Needs review',
-            feedback: `Student response: "${entry.text}"`,
-          })),
-          ...prev.gradeReviews,
+          ...writtenItems.map((entry) => {
+            const assessmentTitle = `${item.title} · Q${entry.idx + 1} (Written)`;
+            const existing = prev.gradeReviews.find(
+              (g) => g.course === item.course && g.student === profile.name && g.assessment === assessmentTitle
+            );
+            return {
+              id: existing?.id || `gr-${Date.now()}-${entry.idx}`,
+              student: profile.name,
+              studentId: profile.id,
+              itemId: item.id,
+              itemType,
+              course: item.course,
+              assessment: assessmentTitle,
+              score: existing?.score || 0,
+              status: 'Needs review',
+              feedback: `Student response: "${entry.text}"`,
+            };
+          }),
+          ...prev.gradeReviews.filter(
+            (g) =>
+              !writtenItems.some(
+                (entry) =>
+                  g.course === item.course &&
+                  g.student === profile.name &&
+                  g.assessment === `${item.title} · Q${entry.idx + 1} (Written)`
+              )
+          ),
         ],
       }));
     }
 
     if (!isStaff && itemType === 'assignment') {
-      const pct = autoMax > 0 && !hasWritten ? Math.round((earned / autoMax) * 100) : item.grade;
+      const totalMax = item.questions.reduce((sum, q) => sum + (q.points || 0), 0);
+      const pct = totalMax > 0 ? Math.round((earned / totalMax) * 100) : item.grade;
       setData((prev) => ({
         ...prev,
         assignments: prev.assignments.map((asg) =>
@@ -1546,12 +1565,24 @@ export function WaygroundPlayer({
                 submitted: true,
                 status: hasWritten ? 'Submitted' : 'Graded',
                 grade: pct,
+                lastAnswers: answers,
                 submittedAt: 'Just now',
                 submissionNote: `Interactive submission: ${earned}/${autoMax} auto pts${
                   writtenItems.length ? ` · ${writtenItems.length} written answer(s) routed to TA review` : ''
                 }`,
               }
             : asg
+        ),
+      }));
+    } else if (!isStaff && itemType === 'quiz') {
+      const totalMax = item.questions.reduce((sum, q) => sum + (q.points || 0), 0);
+      const pct = totalMax > 0 ? Math.round((earned / totalMax) * 100) : 0;
+      setData((prev) => ({
+        ...prev,
+        quizzes: prev.quizzes.map((qz) =>
+          qz.id === item.id
+            ? { ...qz, lastScore: pct, lastAnswers: answers, attemptedAt: 'Just now' }
+            : qz
         ),
       }));
     }
@@ -1688,13 +1719,13 @@ export function WaygroundPlayer({
                 </div>
               ) : q.type === 'Match' ? (
                 <div className="space-y-2">
-                  {(q.pairs || []).map((pair) => {
-                    const targets = (q.pairs || []).map((p) => p.right);
+                  {(q.pairs || []).map((pair, pairIdx) => {
+                    const targets = Array.from(new Set((q.pairs || []).map((p) => p.right))).sort();
                     const chosen = answers[q.id]?.[pair.left] || '';
                     const isMatchedRight = Boolean(qResult) && chosen === pair.right;
                     return (
                       <div
-                        key={pair.left}
+                        key={`${q.id}-pair-${pairIdx}`}
                         className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                           isMatchedRight
                             ? 'border-[#16845B] bg-[#E8F5EC]/70'

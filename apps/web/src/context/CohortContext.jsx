@@ -1,7 +1,39 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { INITIAL_SEED } from '../data/seedData';
 
-const STORAGE_KEY = 'cohort-lms-v6';
+const STORAGE_KEY = 'cohort-lms-v7';
+const VALID_ROLES = ['Student', 'Academic Staff', 'Administrator'];
+
+const STAFF_ONLY_THREADS = [
+  'direct-p-alex',
+  'direct-p-omar',
+  'direct-p-sara',
+  'direct-p-nour',
+  'direct-p-kareem',
+  'direct-p-leila',
+];
+
+const ARRAY_COLLECTIONS = [
+  'courses',
+  'schedule',
+  'studentCalendarEvents',
+  'assignments',
+  'quizzes',
+  'appointments',
+  'announcements',
+  'gradeReviews',
+  'petitions',
+  'registrations',
+  'notifications',
+  'assistantHistory',
+  'materials',
+  'directoryUsers',
+  'departments',
+  'regulations',
+  'supportTickets',
+  'auditLog',
+  'customOfferings',
+];
 
 const CohortContext = createContext(null);
 
@@ -10,29 +42,63 @@ function loadInitialData() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(INITIAL_SEED);
     const parsed = JSON.parse(raw);
-    const validRole = parsed.role === 'Academic Staff' ? 'Academic Staff' : 'Student';
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return structuredClone(INITIAL_SEED);
+    }
+    const seed = structuredClone(INITIAL_SEED);
+    const validRole = VALID_ROLES.includes(parsed.role) ? parsed.role : 'Student';
+
+    const safeArrays = {};
+    for (const key of ARRAY_COLLECTIONS) {
+      safeArrays[key] = Array.isArray(parsed[key]) ? parsed[key] : seed[key];
+    }
+
     return {
-      ...structuredClone(INITIAL_SEED),
-      ...parsed,
+      ...seed,
+      ...safeArrays,
       role: validRole,
+      language: parsed.language === 'ar' ? 'ar' : 'en',
       profiles: {
-        ...INITIAL_SEED.profiles,
-        ...(parsed.profiles || {}),
-      },
-      prefs: {
-        Student: { ...INITIAL_SEED.prefs.Student, ...(parsed.prefs?.Student || {}) },
+        Student: { ...seed.profiles.Student, ...(parsed.profiles?.Student || {}) },
         'Academic Staff': {
-          ...INITIAL_SEED.prefs['Academic Staff'],
-          ...(parsed.prefs?.['Academic Staff'] || {}),
+          ...seed.profiles['Academic Staff'],
+          ...(parsed.profiles?.['Academic Staff'] || {}),
+        },
+        Administrator: {
+          ...seed.profiles.Administrator,
+          ...(parsed.profiles?.Administrator || {}),
         },
       },
-      chatThreads: {
-        ...structuredClone(INITIAL_SEED.chatThreads),
-        ...(parsed.chatThreads || {}),
+      prefs: {
+        Student: { ...seed.prefs.Student, ...(parsed.prefs?.Student || {}) },
+        'Academic Staff': {
+          ...seed.prefs['Academic Staff'],
+          ...(parsed.prefs?.['Academic Staff'] || {}),
+        },
+        Administrator: {
+          ...seed.prefs.Administrator,
+          ...(parsed.prefs?.Administrator || {}),
+        },
       },
-      studentCalendarEvents: Array.isArray(parsed.studentCalendarEvents)
-        ? parsed.studentCalendarEvents
-        : structuredClone(INITIAL_SEED.studentCalendarEvents),
+      academicCalendar: {
+        ...seed.academicCalendar,
+        ...(parsed.academicCalendar && typeof parsed.academicCalendar === 'object'
+          ? parsed.academicCalendar
+          : {}),
+        milestones: Array.isArray(parsed.academicCalendar?.milestones)
+          ? parsed.academicCalendar.milestones
+          : seed.academicCalendar.milestones,
+      },
+      aiGovernance: {
+        ...seed.aiGovernance,
+        ...(parsed.aiGovernance && typeof parsed.aiGovernance === 'object' ? parsed.aiGovernance : {}),
+      },
+      chatThreads: {
+        ...seed.chatThreads,
+        ...(parsed.chatThreads && typeof parsed.chatThreads === 'object' && !Array.isArray(parsed.chatThreads)
+          ? parsed.chatThreads
+          : {}),
+      },
     };
   } catch {
     return structuredClone(INITIAL_SEED);
@@ -45,18 +111,20 @@ export function CohortProvider({ children }) {
   const [selectedCourseId, setSelectedCourseId] = useState('CS201');
   const [courseTab, setCourseTab] = useState('Overview');
   const [selectedBuildingId, setSelectedBuildingId] = useState('Engineering');
-  const [activeChatThread, setActiveChatThread] = useState(() =>
-    data.role === 'Academic Staff' ? 'direct-p-alex' : 'advisor-leila'
-  );
+  const [activeChatThread, setActiveChatThread] = useState(() => {
+    if (data.role === 'Administrator') return 'direct-p-leila';
+    if (data.role === 'Academic Staff') return 'direct-p-alex';
+    return 'advisor-leila';
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState('');
   const toastTimerRef = useRef(null);
 
-  const role = data.role;
+  const role = VALID_ROLES.includes(data.role) ? data.role : 'Student';
   const lang = data.language === 'ar' ? 'ar' : 'en';
-  const profile = data.profiles[role];
-  const prefs = data.prefs[role];
+  const profile = data.profiles[role] || data.profiles.Student;
+  const prefs = data.prefs[role] || data.prefs.Student;
 
   useEffect(() => {
     try {
@@ -72,7 +140,9 @@ export function CohortProvider({ children }) {
   }, [lang]);
 
   useEffect(() => {
-    document.body.classList.toggle('reduce-motion', Boolean(prefs?.reduceMotion));
+    const reduced = Boolean(prefs?.reduceMotion);
+    document.documentElement.classList.toggle('reduce-motion', reduced);
+    document.body.classList.toggle('reduce-motion', reduced);
   }, [prefs?.reduceMotion]);
 
   const showToast = useCallback((msg) => {
@@ -90,12 +160,14 @@ export function CohortProvider({ children }) {
   // Global keyboard shortcut: / or Ctrl+K / Cmd+K opens Global Search
   useEffect(() => {
     const onKeyDown = (e) => {
-      const tag = document.activeElement?.tagName;
-      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag);
+      if (!e.key) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || Boolean(activeEl?.isContentEditable);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen(true);
-      } else if (e.key === '/' && !inInput) {
+      } else if (e.key === '/' && !inInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         setSearchOpen(true);
       } else if (e.key === 'Escape') {
@@ -123,27 +195,38 @@ export function CohortProvider({ children }) {
 
   const setRole = useCallback(
     (nextRole) => {
-      const normalized = nextRole === 'Academic Staff' ? 'Academic Staff' : 'Student';
+      const normalized = VALID_ROLES.includes(nextRole) ? nextRole : 'Student';
       setData((prev) => ({ ...prev, role: normalized }));
       setActiveChatThread((prevThread) => {
-        if (normalized === 'Academic Staff' && (prevThread === 'advisor-leila' || prevThread === 'direct-p-michael')) {
+        if (normalized === 'Administrator') {
+          if (prevThread === 'direct-p-elena' || prevThread === 'advisor-leila') {
+            return 'direct-p-leila';
+          }
+          return prevThread;
+        }
+        if (
+          normalized === 'Academic Staff' &&
+          (prevThread === 'advisor-leila' || prevThread === 'direct-p-michael')
+        ) {
           return 'direct-p-alex';
         }
-        if (normalized === 'Student' && prevThread === 'direct-p-alex') {
+        if (normalized === 'Student' && STAFF_ONLY_THREADS.includes(prevThread)) {
           return 'advisor-leila';
         }
         return prevThread;
       });
       setPage('dashboard');
-      showToast(
-        normalized === 'Academic Staff'
-          ? lang === 'ar'
-            ? 'تم التبديل إلى مساحة هيئة التدريس'
-            : 'Switched to Academic Staff workspace'
-          : lang === 'ar'
-            ? 'تم التبديل إلى مساحة الطالب'
-            : 'Switched to Student workspace'
-      );
+      if (normalized === 'Administrator') {
+        showToast(
+          lang === 'ar' ? 'تم التبديل إلى مساحة الإدارة الجامعية' : 'Switched to Administrator workspace'
+        );
+      } else if (normalized === 'Academic Staff') {
+        showToast(
+          lang === 'ar' ? 'تم التبديل إلى مساحة هيئة التدريس' : 'Switched to Academic Staff workspace'
+        );
+      } else {
+        showToast(lang === 'ar' ? 'تم التبديل إلى مساحة الطالب' : 'Switched to Student workspace');
+      }
     },
     [lang, showToast]
   );
@@ -157,16 +240,19 @@ export function CohortProvider({ children }) {
 
   const updateProfile = useCallback(
     (updates) => {
-      setData((prev) => ({
-        ...prev,
-        profiles: {
-          ...prev.profiles,
-          [prev.role]: {
-            ...prev.profiles[prev.role],
-            ...updates,
+      setData((prev) => {
+        const activeRole = VALID_ROLES.includes(prev.role) ? prev.role : 'Student';
+        return {
+          ...prev,
+          profiles: {
+            ...prev.profiles,
+            [activeRole]: {
+              ...prev.profiles[activeRole],
+              ...updates,
+            },
           },
-        },
-      }));
+        };
+      });
       showToast(t('Profile details saved locally.', 'تم حفظ بيانات الملف الشخصي محليًا.'));
     },
     [showToast, t]
@@ -174,20 +260,43 @@ export function CohortProvider({ children }) {
 
   const updatePrefs = useCallback(
     (updates) => {
-      setData((prev) => ({
-        ...prev,
-        prefs: {
-          ...prev.prefs,
-          [prev.role]: {
-            ...prev.prefs[prev.role],
-            ...updates,
+      setData((prev) => {
+        const activeRole = VALID_ROLES.includes(prev.role) ? prev.role : 'Student';
+        return {
+          ...prev,
+          prefs: {
+            ...prev.prefs,
+            [activeRole]: {
+              ...prev.prefs[activeRole],
+              ...updates,
+            },
           },
-        },
-      }));
+        };
+      });
       showToast(t('Notification & display preferences saved.', 'تم حفظ تفضيلات الإشعارات والعرض.'));
     },
     [showToast, t]
   );
+
+  const logAudit = useCallback((action, target, detail) => {
+    setData((prev) => {
+      const activeRole = VALID_ROLES.includes(prev.role) ? prev.role : 'Student';
+      const actor = prev.profiles?.[activeRole]?.name || 'Dr. Elena Vance';
+      const entry = {
+        id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        actor,
+        role: activeRole,
+        action,
+        target,
+        detail,
+      };
+      return {
+        ...prev,
+        auditLog: [entry, ...(Array.isArray(prev.auditLog) ? prev.auditLog : [])].slice(0, 100),
+      };
+    });
+  }, []);
 
   const addPetition = useCallback(
     (petition) => {
@@ -197,6 +306,7 @@ export function CohortProvider({ children }) {
           {
             id: `pet-${Date.now()}`,
             student: prev.profiles.Student.name,
+            studentAr: prev.profiles.Student.nameAr,
             studentId: prev.profiles.Student.id,
             date: new Date().toISOString().slice(0, 10),
             status: 'Pending Advisor',
@@ -211,12 +321,39 @@ export function CohortProvider({ children }) {
   );
 
   const updatePetitionStatus = useCallback(
-    (id, status) => {
-      setData((prev) => ({
-        ...prev,
-        petitions: prev.petitions.map((p) => (p.id === id ? { ...p, status } : p)),
-      }));
-      showToast(t(`Petition marked as ${status}.`, `تم تحديث حالة الالتماس إلى ${status}.`));
+    (id, status, extra = {}) => {
+      const statusArMap = {
+        Approved: 'مقبول',
+        Rejected: 'مرفوض',
+        'Under Review': 'قيد المراجعة',
+        'Pending Advisor': 'بانتظار المرشد',
+        Escalated: 'مُصعّد',
+        Resolved: 'تم الحل',
+      };
+      setData((prev) => {
+        const activeRole = VALID_ROLES.includes(prev.role) ? prev.role : 'Student';
+        const actor = prev.profiles?.[activeRole]?.name || 'Dr. Elena Vance';
+        const nextPetitions = prev.petitions.map((p) =>
+          p.id === id ? { ...p, status, ...extra } : p
+        );
+        const auditEntry = {
+          id: `aud-${Date.now()}`,
+          at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          actor,
+          role: activeRole,
+          action: `Petition ${status}`,
+          target: id,
+          detail: extra.resolutionNote || `Updated petition ${id} status to ${status}.`,
+        };
+        return {
+          ...prev,
+          petitions: nextPetitions,
+          auditLog: [auditEntry, ...(Array.isArray(prev.auditLog) ? prev.auditLog : [])].slice(0, 100),
+        };
+      });
+      showToast(
+        t(`Petition marked as ${status}.`, `تم تحديث حالة الالتماس إلى ${statusArMap[status] || status}.`)
+      );
     },
     [showToast, t]
   );
@@ -238,14 +375,17 @@ export function CohortProvider({ children }) {
   );
 
   const markAllNotificationsRead = useCallback(() => {
-    setData((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) =>
-        !n.forRole || n.forRole === 'All' || n.forRole === role ? { ...n, read: true } : n
-      ),
-    }));
+    setData((prev) => {
+      const activeRole = VALID_ROLES.includes(prev.role) ? prev.role : 'Student';
+      return {
+        ...prev,
+        notifications: prev.notifications.map((n) =>
+          !n.forRole || n.forRole === 'All' || n.forRole === activeRole ? { ...n, read: true } : n
+        ),
+      };
+    });
     showToast(t('All notifications marked as read.', 'تم تحديد جميع الإشعارات كمقروءة.'));
-  }, [role, showToast, t]);
+  }, [showToast, t]);
 
   const markNotificationRead = useCallback((id) => {
     setData((prev) => ({
@@ -270,6 +410,8 @@ export function CohortProvider({ children }) {
       data,
       setData,
       role,
+      isAdmin: role === 'Administrator',
+      isStaff: role === 'Academic Staff',
       setRole,
       lang,
       toggleLanguage,
@@ -294,6 +436,7 @@ export function CohortProvider({ children }) {
       setSearchQuery,
       toastMessage,
       showToast,
+      logAudit,
       addPetition,
       updatePetitionStatus,
       unreadCount,
@@ -322,6 +465,7 @@ export function CohortProvider({ children }) {
       searchQuery,
       toastMessage,
       showToast,
+      logAudit,
       addPetition,
       updatePetitionStatus,
       unreadCount,

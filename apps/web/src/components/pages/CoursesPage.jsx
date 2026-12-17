@@ -21,7 +21,7 @@ import {
 import { useCohort } from '../../context/CohortContext';
 import { DIRECTORY_PEOPLE } from '../../data/seedData';
 import { StatusBadge } from '../common/StatusBadge';
-import { WaygroundBuilder, WaygroundPlayer } from '../common/WaygroundTemplateStudio';
+import { AssessmentBuilder, AssessmentPlayer } from '../common/AssessmentTemplateStudio';
 
 const COURSE_TABS = [
   { id: 'Overview', en: 'Overview', ar: 'نظرة عامة', Icon: BookOpen },
@@ -124,9 +124,11 @@ export function CoursesPage() {
   const courseGrades = useMemo(
     () =>
       data.gradeReviews.filter(
-        (g) => g.course === course.id && (isStaff || g.student === 'Alex Chen')
+        (g) =>
+          g.course === course.id &&
+          (isStaff || role === 'Administrator' || g.studentId === profile.id || g.student === profile.name || g.student === 'Alex Chen')
       ),
-    [course.id, data.gradeReviews, isStaff]
+    [course.id, data.gradeReviews, isStaff, profile.id, profile.name, role]
   );
 
   const courseAnnouncements = useMemo(
@@ -675,7 +677,7 @@ export function CoursesPage() {
             </div>
 
             {isStaff && showAsgBuilder ? (
-              <WaygroundBuilder
+              <AssessmentBuilder
                 defaultTargetType="assignment"
                 allowTargetSwitch={false}
                 fixedCourseId={course.id}
@@ -736,7 +738,7 @@ export function CoursesPage() {
                       </div>
 
                       {isOpen && qCount > 0 ? (
-                        <WaygroundPlayer item={a} itemType="assignment" isStaff={isStaff} />
+                        <AssessmentPlayer item={a} itemType="assignment" isStaff={isStaff} />
                       ) : !isStaff && !a.submitted && qCount === 0 ? (
                         <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#E8E3D9]">
                           <input
@@ -806,7 +808,7 @@ export function CoursesPage() {
             </div>
 
             {isStaff && showQuizBuilder ? (
-              <WaygroundBuilder
+              <AssessmentBuilder
                 defaultTargetType="quiz"
                 allowTargetSwitch={false}
                 fixedCourseId={course.id}
@@ -869,7 +871,7 @@ export function CoursesPage() {
                       </div>
 
                       {isAttemptOpen && q.questions?.length ? (
-                        <WaygroundPlayer item={q} itemType="quiz" isStaff={isStaff} />
+                        <AssessmentPlayer item={q} itemType="quiz" isStaff={isStaff} />
                       ) : null}
                     </div>
                   );

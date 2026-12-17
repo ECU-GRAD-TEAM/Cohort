@@ -17,6 +17,8 @@ import { AcademicAffairsPage } from './components/pages/AcademicAffairsPage';
 import { SettingsPage } from './components/pages/SettingsPage';
 import { NotificationsPage } from './components/pages/NotificationsPage';
 import { SupportPage } from './components/pages/SupportPage';
+import { AdminDirectoryPage } from './components/pages/AdminDirectoryPage';
+import { AdminGovernancePage } from './components/pages/AdminGovernancePage';
 
 const PAGE_MAP = {
   dashboard: DashboardPage,
@@ -32,6 +34,8 @@ const PAGE_MAP = {
   settings: SettingsPage,
   notifications: NotificationsPage,
   support: SupportPage,
+  'admin-directory': AdminDirectoryPage,
+  'admin-governance': AdminGovernancePage,
 };
 
 function CohortShell() {
@@ -40,7 +44,7 @@ function CohortShell() {
 
   return (
     <div
-      className={`min-h-screen bg-[#FAF7F2] text-[#1A1715] antialiased ${
+      className={`min-h-screen bg-[#FCFBF6] text-[#302521] antialiased ${
         prefs?.reduceMotion ? 'reduce-motion' : ''
       }`}
     >
@@ -61,7 +65,7 @@ function CohortShell() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-2xl bg-[#1A1715] text-[#FFFACD] px-4 py-2.5 text-xs sm:text-sm font-semibold shadow-xl border border-[#B81104]/40 max-w-[92vw]"
+          className="no-print fixed bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-2xl bg-[#302521] text-[#FFFACD] px-4 py-2.5 text-xs sm:text-sm font-semibold shadow-xl border border-[#B81104]/40 max-w-[92vw]"
         >
           <CheckCircle2 className="w-4 h-4 text-[#FFFACD] shrink-0" aria-hidden="true" />
           <span>{toastMessage}</span>

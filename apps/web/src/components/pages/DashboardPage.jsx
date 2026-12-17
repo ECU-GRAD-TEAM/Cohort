@@ -13,10 +13,19 @@ import {
   MapPin,
   Megaphone,
   Plus,
+  ShieldCheck,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 import { StatusBadge } from '../common/StatusBadge';
+
+const SLOT_ISO_DATES = {
+  'Tue Nov 17': '2026-11-17',
+  'Wed Nov 18': '2026-11-18',
+  'Thu Nov 19': '2026-11-19',
+  'Sun Nov 22': '2026-11-22',
+};
 
 const STAFF_APPOINTMENT_TARGETS = [
   { name: 'Dr. Leila Hassan', roleLabel: 'Academic Advisor', location: 'Eng Bldg · Room B-201' },
@@ -25,8 +34,616 @@ const STAFF_APPOINTMENT_TARGETS = [
   { name: 'Eng. Kareem Adel', roleLabel: 'CS201 Teaching Assistant', location: 'TA Wing · Room C-108' },
 ];
 
+function AdminDashboardView() {
+  const { lang, t, profile, data, setData, navigate, showToast, logAudit, updatePetitionStatus } =
+    useCohort();
+  const firstName = (lang === 'ar' && profile?.nameAr ? profile.nameAr : profile?.name || 'Elena').split(
+    ' '
+  )[0];
+
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeAudience, setNoticeAudience] = useState('All Campus');
+  const [noticeBody, setNoticeBody] = useState('');
+  const [isEmergency, setIsEmergency] = useState(false);
+
+  const directoryUsers = useMemo(() => data.directoryUsers || [], [data.directoryUsers]);
+  const seatSummary = useMemo(() => {
+    const enrolled = (data.courses || []).reduce((sum, c) => sum + (Number(c.enrolled) || 0), 0);
+    const capacity = (data.courses || []).reduce((sum, c) => sum + (Number(c.capacity) || 0), 0);
+    const pct = capacity > 0 ? Math.round((enrolled / capacity) * 100) : 0;
+    return { enrolled, capacity, pct };
+  }, [data.courses]);
+
+  const pendingPetitions = useMemo(
+    () => (data.petitions || []).filter((p) => !['Approved', 'Rejected', 'Resolved'].includes(p.status)),
+    [data.petitions]
+  );
+  const pendingRegistrations = useMemo(
+    () => (data.registrations || []).filter((r) => ['Pending Advisor', 'Waitlisted'].includes(r.status)),
+    [data.registrations]
+  );
+  const openTickets = useMemo(
+    () => (data.supportTickets || []).filter((tk) => tk.status !== 'Resolved'),
+    [data.supportTickets]
+  );
+
+  const pendingTotal = pendingPetitions.length + pendingRegistrations.length + openTickets.length;
+
+  const aiBudget = data.aiGovernance || { monthlySpendUsd: 742, monthlyBudgetUsd: 1200 };
+  const aiPct =
+    aiBudget.monthlyBudgetUsd > 0
+      ? Math.min(100, Math.round((aiBudget.monthlySpendUsd / aiBudget.monthlyBudgetUsd) * 100))
+      : 0;
+
+  const handleQuickApproveReg = (reg) => {
+    setData((prev) => ({
+      ...prev,
+      registrations: prev.registrations.map((r) =>
+        r.id === reg.id ? { ...r, status: 'Approved' } : r
+      ),
+    }));
+    logAudit('Registration Approved', `${reg.courseCode} · ${reg.studentId}`, `Quick approved ${reg.studentName} from Command Center.`);
+    showToast(
+      t(
+        `Approved ${reg.studentName} in ${reg.courseCode}.`,
+        `تم اعتماد تسجيل ${reg.studentNameAr || reg.studentName} في ${reg.courseCode}.`
+      )
+    );
+  };
+
+  const handleQuickBroadcast = (e) => {
+    e.preventDefault();
+    if (!noticeTitle.trim() || !noticeBody.trim()) {
+      showToast(t('Enter broadcast title and message.', 'أدخل عنوان الإعلان ونصه.'));
+      return;
+    }
+    const nowDate = new Date().toISOString().slice(0, 10);
+    const annItem = {
+      id: `ann-${Date.now()}`,
+      title: isEmergency ? `[PRIORITY] ${noticeTitle.trim()}` : noticeTitle.trim(),
+      titleAr: isEmergency ? `[عاجل] ${noticeTitle.trim()}` : noticeTitle.trim(),
+      audience: noticeAudience,
+      course: noticeAudience === 'All Campus' ? 'Academic Affairs & Registrar' : noticeAudience,
+      date: nowDate,
+      body: noticeBody.trim(),
+    };
+    const forRole =
+      noticeAudience === 'Student'
+        ? 'Student'
+        : noticeAudience === 'Academic Staff'
+          ? 'Academic Staff'
+          : 'All';
+    const notifItem = {
+      id: `not-${Date.now()}`,
+      forRole,
+      prefKey: 'announcements',
+      category: 'announcements',
+      title: annItem.title,
+      titleAr: annItem.titleAr,
+      detail: `${noticeAudience} · ${noticeBody.trim().slice(0, 90)}`,
+      detailAr: `${noticeAudience} · ${noticeBody.trim().slice(0, 90)}`,
+      page: 'dashboard',
+      read: false,
+      time: 'Just now',
+      timeAr: 'الآن',
+    };
+    setData((prev) => ({
+      ...prev,
+      announcements: [annItem, ...(prev.announcements || [])],
+      notifications: [notifItem, ...(prev.notifications || [])],
+    }));
+    logAudit(
+      isEmergency ? 'Emergency Broadcast' : 'Campus Announcement',
+      noticeAudience,
+      noticeTitle.trim()
+    );
+    setNoticeTitle('');
+    setNoticeBody('');
+    setIsEmergency(false);
+    setBroadcastOpen(false);
+    showToast(t('Institutional notice published across Cohort.', 'تم نشر التعميم الجامعي لجميع الفئات المستهدفة.'));
+  };
+
+  const milestones = data.academicCalendar?.milestones || [];
+
+  return (
+    <section className="page-enter space-y-6">
+      {/* Header Banner */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-[11px] font-bold tracking-widest text-[#6E645D] uppercase">
+            {t('COHORT / ADMINISTRATOR EXECUTIVE PORTAL', 'COHORT / بوابة الإدارة الجامعية والتسجيل')}
+          </p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">
+            {t(`Executive Command Center · ${firstName}`, `مركز القيادة الإدارية · ${firstName}`)}
+          </h1>
+          <p className="mt-1 text-sm text-[#6E645D]">
+            {t(
+              'Institutional directory, course capacities, enrolments, escalations, and AI governance in one unified desk.',
+              'الدليل الجامعي وسعة القاعات والتسجيل والالتماسات وحوكمة الذكاء الاصطناعي في مكان واحد.'
+            )}
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-xl border border-[#E8E3D9] bg-white px-3.5 py-2 text-xs font-semibold text-[#302521]">
+          <Calendar className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
+          <span>{t('Week 8 · Fall Semester 2026', 'الأسبوع ٨ · فصل خريف ٢٠٢٦')}</span>
+        </div>
+      </div>
+
+      {/* Hero Callout */}
+      <div className="cohort-hero rounded-2xl p-6 sm:p-8 flex flex-col justify-between gap-6 md:flex-row md:items-center">
+        <div className="space-y-3 max-w-xl">
+          <span className="inline-block rounded-md bg-white/15 px-2.5 py-1 text-[10px] font-bold tracking-widest uppercase text-[#FFFACD]">
+            {t('REGISTRAR & GOVERNANCE · FALL 2026', 'مكتب المسجل والحوكمة · خريف ٢٠٢٦')}
+          </span>
+          <h2 className="text-2xl font-bold leading-snug sm:text-3xl">
+            {t(
+              'Operational readiness across faculties, sections & student escalations.',
+              'الجاهزية التشغيلية عبر الكليات والشعب الدراسية وطلبات الطلاب.'
+            )}
+          </h2>
+          <p className="text-xs leading-relaxed text-[#FFFACD]/90 sm:text-sm">
+            {t(
+              `${pendingTotal} queue items awaiting review · Registration window is ${
+                data.academicCalendar?.registrationWindowOpen ? 'Open' : 'Closed'
+              } · ${data.regulations?.filter((r) => r.ragIndexed).length || 0} regulations indexed for AI.`,
+              `${pendingTotal} طلبات بانتظار المراجعة · نافذة التسجيل ${
+                data.academicCalendar?.registrationWindowOpen ? 'مفتوحة' : 'مغلقة'
+              } · ${data.regulations?.filter((r) => r.ragIndexed).length || 0} لوائح مفهرسة للمساعد الذكي.`
+            )}
+          </p>
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setBroadcastOpen((v) => !v)}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#FFFACD] px-4 py-2 text-xs font-bold text-[#B81104] transition hover:bg-[#FFF2B5]"
+            >
+              <Megaphone className="h-4 w-4" aria-hidden="true" />
+              <span>{broadcastOpen ? t('Close Composer', 'إغلاق الإعلان') : t('+ Broadcast Notice', '+ نشر تعميم جامعي')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('admin-governance')}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#FFFACD]/50 px-4 py-2 text-xs font-bold text-[#FFFACD] transition hover:bg-white/10"
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              <span>{t('Open Governance Queue', 'فتح مركز الحوكمة')}</span>
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* Admin Quick Actions */}
+        <div className="rounded-2xl border border-[#FFFACD]/25 bg-white/10 p-4 text-xs space-y-2 md:min-w-[270px]">
+          <p className="font-bold text-[#FFFACD] uppercase tracking-wider text-[10px]">
+            {t('Registrar Quick Actions', 'إجراءات الإدارة السريعة')}
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('admin-directory')}
+            className="flex w-full items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-start font-semibold text-white hover:bg-white/20"
+          >
+            <span>{t('Users, Faculties & Catalog', 'المستخدمون والأقسام والمقررات')}</span>
+            <Users className="h-4 w-4 text-[#FFFACD]" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('registration')}
+            className="flex w-full items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-start font-semibold text-white hover:bg-white/20"
+          >
+            <span>{t('Enrolments & Overrides', 'التسجيل والاستثناءات')}</span>
+            <ClipboardCheck className="h-4 w-4 text-[#FFFACD]" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('assistant')}
+            className="flex w-full items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-start font-semibold text-white hover:bg-white/20"
+          >
+            <span>{t('Executive AI Assistant', 'المساعد التنفيذي الذكي')}</span>
+            <Sparkles className="h-4 w-4 text-[#FFFACD]" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Broadcast Composer */}
+      {broadcastOpen ? (
+        <form onSubmit={handleQuickBroadcast} className="cohort-card p-5 space-y-3 border-[#B81104]/30">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-[#302521]">
+              {t('Publish Institutional Broadcast', 'نشر تعميم أو تنبيه جامعي')}
+            </h3>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#9E1C0E]">
+              <input
+                type="checkbox"
+                checked={isEmergency}
+                onChange={(e) => setIsEmergency(e.target.checked)}
+                className="h-4 w-4 accent-[#B81104]"
+              />
+              <span>{t('Priority Alert Banner', 'تنبيه عاجل')}</span>
+            </label>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <input
+              type="text"
+              value={noticeTitle}
+              onChange={(e) => setNoticeTitle(e.target.value)}
+              maxLength={140}
+              placeholder={t('Notice headline (e.g., Midterm Seating Published)', 'عنوان التعميم...')}
+              aria-label={t('Broadcast headline', 'عنوان التعميم')}
+              className="sm:col-span-2 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-2 text-xs text-[#302521]"
+            />
+            <select
+              value={noticeAudience}
+              onChange={(e) => setNoticeAudience(e.target.value)}
+              aria-label={t('Target audience', 'الجمهور المستهدف')}
+              className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-2 text-xs font-semibold text-[#302521]"
+            >
+              <option value="All Campus">{t('All Campus', 'الجميع')}</option>
+              <option value="Student">{t('Students Only', 'الطلاب فقط')}</option>
+              <option value="Academic Staff">{t('Academic Staff Only', 'هيئة التدريس فقط')}</option>
+            </select>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              value={noticeBody}
+              onChange={(e) => setNoticeBody(e.target.value)}
+              maxLength={400}
+              placeholder={t('Official details and effective dates...', 'التفاصيل الرسمية وتواريخ السريان...')}
+              aria-label={t('Broadcast details', 'تفاصيل التعميم')}
+              className="flex-1 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-2 text-xs text-[#302521]"
+            />
+            <button
+              type="submit"
+              className="min-h-[40px] rounded-xl bg-[#B81104] px-5 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
+            >
+              {t('Broadcast Now', 'نشر الآن')}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {/* 4 Bento KPI Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => navigate('admin-directory')}
+          className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
+        >
+          <span className="text-xs font-semibold text-[#6E645D]">
+            {t('Campus Directory Accounts', 'الحسابات الجامعية النشطة')}
+          </span>
+          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">
+            {directoryUsers.length}
+          </p>
+          <span className="mt-1 block text-xs font-semibold text-[#16845B]">
+            {t(`${(data.departments || []).length} Departments active →`, `${(data.departments || []).length} أقسام علمية نشطة ←`)}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('academic-affairs')}
+          className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
+        >
+          <span className="text-xs font-semibold text-[#6E645D]">
+            {t('Term Seat Capacity Fill', 'نسبة إشغال المقاعد')}
+          </span>
+          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">
+            {seatSummary.pct}%
+          </p>
+          <span className="mt-1 block text-xs font-semibold text-[#6E645D] tabular-nums">
+            {seatSummary.enrolled} / {seatSummary.capacity} {t('seats filled →', 'مقعد مشغول ←')}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('admin-governance')}
+          className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
+        >
+          <span className="text-xs font-semibold text-[#6E645D]">
+            {t('Pending Governance Queue', 'قائمة المراجعة والاعتماد')}
+          </span>
+          <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">
+            {pendingTotal}
+          </p>
+          <span className="mt-1 block text-xs font-semibold text-[#6E645D]">
+            {t(
+              `${pendingPetitions.length} petitions · ${pendingRegistrations.length} reg · ${openTickets.length} tickets`,
+              `${pendingPetitions.length} التماسات · ${pendingRegistrations.length} تسجيل · ${openTickets.length} تذاكر`
+            )}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('admin-governance')}
+          className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
+        >
+          <span className="text-xs font-semibold text-[#6E645D]">
+            {t('Monthly AI Quota Spend', 'استهلاك ميزانية الذكاء الاصطناعي')}
+          </span>
+          <p className="mt-2 text-3xl font-extrabold text-[#16845B] tabular-nums">
+            {aiPct}%
+          </p>
+          <span className="mt-1 block text-xs font-semibold text-[#6E645D] tabular-nums">
+            ${aiBudget.monthlySpendUsd} / ${aiBudget.monthlyBudgetUsd} USD
+          </span>
+        </button>
+      </div>
+
+      {/* Main 2-Column Operational Grid */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left 8 cols: Urgent Triage Queue & Department Seat Utilization */}
+        <div className="space-y-6 lg:col-span-8">
+          <div className="cohort-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-[#302521]">
+                  {t('Urgent Triage & Escalation Queue', 'قائمة الفرز السريع والقرارات المعلقة')}
+                </h2>
+                <p className="text-xs text-[#6E645D]">
+                  {t(
+                    'Approve pending enrolments, petitions, and support escalations directly or open Governance.',
+                    'اعتمد التسجيل والالتماسات المعلقة مباشرة أو افتح لوحة الحوكمة الكاملة.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('admin-governance')}
+                className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-1.5 text-xs font-bold text-[#B81104] hover:border-[#B81104]"
+              >
+                {t('All Requests →', 'كل الطلبات ←')}
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {pendingPetitions.map((pet) => (
+                <div
+                  key={pet.id}
+                  className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-[#FFFACD] px-2 py-0.5 text-[10px] font-bold text-[#960D03]">
+                        {t('Petition', 'التماس')}
+                      </span>
+                      <StatusBadge status={pet.status} />
+                      <span className="text-xs font-bold text-[#302521]">
+                        {lang === 'ar' ? pet.studentAr || pet.student : pet.student} ·{' '}
+                        {lang === 'ar' ? pet.typeAr : pet.type}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#6E645D]">{pet.detail}</p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => updatePetitionStatus(pet.id, 'Approved')}
+                      className="min-h-[36px] rounded-lg bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90"
+                    >
+                      {t('Approve', 'اعتماد')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('admin-governance')}
+                      className="min-h-[36px] rounded-lg border border-[#E8E3D9] bg-white px-3 py-1.5 text-xs font-bold text-[#302521] hover:border-[#B81104]"
+                    >
+                      {t('Inspect', 'فحص')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {pendingRegistrations.map((reg) => (
+                <div
+                  key={reg.id}
+                  className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-[#FFFACD] px-2 py-0.5 text-[10px] font-bold text-[#960D03]">
+                        {t('Enrolment', 'تسجيل مقرر')}
+                      </span>
+                      <StatusBadge status={reg.status} />
+                      <span className="text-xs font-bold text-[#302521]">
+                        {lang === 'ar' ? reg.studentNameAr || reg.studentName : reg.studentName} ·{' '}
+                        {reg.courseCode}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#6E645D]">
+                      {reg.lecture} · {reg.section}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickApproveReg(reg)}
+                      className="min-h-[36px] rounded-lg bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90"
+                    >
+                      {t('Approve Enrolment', 'اعتماد التسجيل')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('registration')}
+                      className="min-h-[36px] rounded-lg border border-[#E8E3D9] bg-white px-3 py-1.5 text-xs font-bold text-[#302521] hover:border-[#B81104]"
+                    >
+                      {t('Roster', 'القائمة')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {openTickets.map((tk) => (
+                <div
+                  key={tk.id}
+                  className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-[#FFE9E5] px-2 py-0.5 text-[10px] font-bold text-[#9E1C0E]">
+                        {t('Support Ticket', 'تذكرة دعم')}
+                      </span>
+                      <StatusBadge status={tk.status} />
+                      <span className="text-xs font-bold text-[#302521]">
+                        {lang === 'ar' && tk.subjectAr ? tk.subjectAr : tk.subject}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#6E645D]">
+                      {tk.requesterName} ({tk.requesterRole}) · {t('Priority:', 'الأولوية:')} {tk.priority}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('admin-governance')}
+                    className="min-h-[36px] shrink-0 rounded-lg border border-[#E8E3D9] bg-white px-3 py-1.5 text-xs font-bold text-[#B81104] hover:border-[#B81104]"
+                  >
+                    {t('Triage Ticket →', 'فرز التذكرة ←')}
+                  </button>
+                </div>
+              ))}
+
+              {pendingTotal === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#E8E3D9] p-6 text-center text-xs text-[#6E645D]">
+                  {t('All institutional queues are clear.', 'لا توجد طلبات معلقة في قائمة الانتظار.')}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Course Seat Utilization */}
+          <div className="cohort-card p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-5 w-5 text-[#B81104]" aria-hidden="true" />
+                <h2 className="text-lg font-bold text-[#302521]">
+                  {t('Course Section Capacity & Utilization', 'سعة الشعب ونسب الإشغال الدراسية')}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('admin-directory')}
+                className="text-xs font-bold text-[#B81104] hover:underline"
+              >
+                {t('Edit Caps →', 'تعديل السعة ←')}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {(data.courses || []).map((c) => {
+                const cap = Number(c.capacity) || 1;
+                const util = Math.min(100, Math.round(((Number(c.enrolled) || 0) / cap) * 100));
+                return (
+                  <div key={c.id} className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#302521]">
+                      <span>
+                        {c.id} · {lang === 'ar' ? c.nameAr : c.name}
+                      </span>
+                      <span className="tabular-nums text-[#B81104]">
+                        {c.enrolled}/{c.capacity} ({util}%)
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuenow={util}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label={`${c.id} seat utilization`}
+                      className="h-2 w-full overflow-hidden rounded-full bg-[#E8E3D9]"
+                    >
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${util}%`,
+                          backgroundColor: util >= 90 ? '#C93636' : util >= 75 ? '#B81104' : '#16845B',
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Right 4 cols: Academic Milestones & Active Broadcasts */}
+        <div className="space-y-6 lg:col-span-4">
+          <div className="cohort-card p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarPlus className="h-5 w-5 text-[#B81104]" aria-hidden="true" />
+                <h2 className="text-base font-bold text-[#302521]">
+                  {t('Academic Term Milestones', 'المعالم الزمنية للفصل الدراسي')}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('schedule')}
+                className="text-xs font-bold text-[#B81104] hover:underline"
+              >
+                {t('Timetable →', 'الجدول ←')}
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {milestones.map((ms) => (
+                <div
+                  key={ms.id}
+                  className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3 flex items-start justify-between gap-2"
+                >
+                  <div>
+                    <p className="text-xs font-bold text-[#302521]">
+                      {lang === 'ar' ? ms.titleAr : ms.title}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#6E645D] tabular-nums">{ms.date}</p>
+                  </div>
+                  <StatusBadge status={ms.status} />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="cohort-lemon-panel rounded-2xl p-6 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#B81104]">
+                <Bell className="h-5 w-5" aria-hidden="true" />
+                <h2 className="text-base font-bold">
+                  {t('Campus Broadcasts', 'التعميمات النشطة')}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('admin-governance')}
+                className="text-xs font-bold text-[#B81104] hover:underline"
+              >
+                {t('Policies →', 'اللوائح ←')}
+              </button>
+            </div>
+            {(data.announcements || []).slice(0, 3).map((ann) => (
+              <div key={ann.id} className="rounded-xl border border-[#E9DBA9] bg-white p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[#B81104]">{ann.course}</span>
+                  <span className="text-[11px] text-[#6E645D] tabular-nums">{ann.date}</span>
+                </div>
+                <p className="mt-1 text-xs font-bold text-[#302521]">
+                  {lang === 'ar' ? ann.titleAr : ann.title}
+                </p>
+                <p className="mt-1 text-[11px] text-[#6E645D]">{ann.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function DashboardPage() {
   const { role, lang, t, profile, data, setData, navigate, showToast } = useCohort();
+  if (role === 'Administrator') {
+    return <AdminDashboardView />;
+  }
   const isStaff = role === 'Academic Staff';
   const firstName = (lang === 'ar' && profile.nameAr ? profile.nameAr : profile.name).split(' ')[0];
 
@@ -50,6 +667,14 @@ export function DashboardPage() {
     [data.gradeReviews]
   );
 
+  const visibleAppointments = useMemo(
+    () =>
+      isStaff
+        ? data.appointments
+        : data.appointments.filter((apt) => !apt.studentName || apt.studentName === profile.name),
+    [data.appointments, isStaff, profile.name]
+  );
+
   const calendarEvents = useMemo(() => {
     const baseEvents = [
       {
@@ -57,7 +682,7 @@ export function DashboardPage() {
         date: '2026-11-15',
         dateLabel: t('Nov 15', '١٥ نوفمبر'),
         category: 'Milestones',
-        status: 'Open',
+        status: data.academicCalendar?.registrationWindowOpen === false ? 'Closed' : 'Open',
         title: t(
           'Fall Add/Drop & 7-Course Registration Window',
           'نافذة تعديل وتسجيل المقررات (حتى ٧ مقررات)'
@@ -87,23 +712,35 @@ export function DashboardPage() {
         targetPage: 'courses',
         targetOptions: { courseId: a.course, courseTab: 'Assignments' },
       })),
-      ...data.appointments.map((apt, idx) => ({
-        id: `cal-${apt.id}`,
-        date: `2026-11-${17 + (idx % 4)}`,
-        dateLabel: apt.slot.split(' · ')[0] || 'Nov 17',
-        category: 'Appointments',
-        status: apt.status,
-        title: isStaff
-          ? `${apt.studentName} · ${apt.topic}`
-          : `${apt.withName} · ${apt.topic}`,
-        meta: `${apt.slot} · ${apt.location}`,
-        targetPage: 'schedule',
-      })),
+      ...visibleAppointments.map((apt) => {
+        const dayPart = apt.slot.split(' · ')[0] || 'Tue Nov 17';
+        return {
+          id: `cal-${apt.id}`,
+          date: apt.date || SLOT_ISO_DATES[dayPart] || '2026-11-17',
+          dateLabel: dayPart,
+          category: 'Appointments',
+          status: apt.status,
+          title: isStaff
+            ? `${apt.studentName} · ${apt.topic}`
+            : `${apt.withName} · ${apt.topic}`,
+          meta: `${apt.slot} · ${apt.location}`,
+          targetPage: 'schedule',
+        };
+      }),
     ].sort((a, b) => a.date.localeCompare(b.date));
 
     if (calendarFilter === 'All') return baseEvents;
     return baseEvents.filter((ev) => ev.category === calendarFilter);
-  }, [calendarFilter, data.appointments, data.assignments, data.quizzes, isStaff, lang, t]);
+  }, [
+    calendarFilter,
+    data.academicCalendar?.registrationWindowOpen,
+    data.assignments,
+    data.quizzes,
+    isStaff,
+    lang,
+    t,
+    visibleAppointments,
+  ]);
 
   const avgClassScore = useMemo(() => {
     if (!data.courses.length) return 0;
@@ -780,7 +1417,7 @@ export function DashboardPage() {
             ) : null}
 
             <div className="space-y-3">
-              {data.appointments.map((apt) => (
+              {visibleAppointments.map((apt) => (
                 <div key={apt.id} className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#302521]">
@@ -792,15 +1429,17 @@ export function DashboardPage() {
                   <p className="text-[11px] font-semibold text-[#B81104]">
                     {apt.slot} · {apt.location}
                   </p>
-                  {isStaff && apt.status !== 'Confirmed' ? (
+                  {isStaff && apt.status !== 'Completed' ? (
                     <div className="flex flex-wrap gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => updateAppointmentStatus(apt.id, 'Confirmed')}
-                        className="rounded-lg bg-[#16845B] px-2.5 py-1 text-[11px] font-bold text-white"
-                      >
-                        {t('Confirm', 'تأكيد')}
-                      </button>
+                      {apt.status !== 'Confirmed' ? (
+                        <button
+                          type="button"
+                          onClick={() => updateAppointmentStatus(apt.id, 'Confirmed')}
+                          className="rounded-lg bg-[#16845B] px-2.5 py-1 text-[11px] font-bold text-white"
+                        >
+                          {t('Confirm', 'تأكيد')}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => updateAppointmentStatus(apt.id, 'Completed')}
@@ -823,7 +1462,12 @@ export function DashboardPage() {
               </h2>
             </div>
             {data.quizzes.map((q) => (
-              <div key={q.id} className="rounded-xl bg-white p-3.5 border border-[#E9DBA9]">
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => navigate('courses', { courseId: q.course, courseTab: 'Quizzes & Exams' })}
+                className="w-full text-start rounded-xl bg-white p-3.5 border border-[#E9DBA9] transition hover:border-[#B81104]"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-[#B81104]">{q.course} · {q.kind}</span>
                   <StatusBadge status={q.status} />
@@ -834,7 +1478,7 @@ export function DashboardPage() {
                 <p className="mt-1 text-[11px] text-[#6E645D]">
                   {q.date} · {q.duration} {t('min', 'دقيقة')}
                 </p>
-              </div>
+              </button>
             ))}
             <button
               type="button"

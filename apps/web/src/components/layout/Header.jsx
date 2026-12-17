@@ -11,6 +11,7 @@ import {
   HelpCircle,
   ChevronDown,
   BarChart3,
+  Sparkles,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -30,23 +31,29 @@ export function Header() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
-  const displayName = lang === 'ar' && profile.nameAr ? profile.nameAr : profile.name;
-  const initials = profile.name
-    .split(' ')
-    .filter(Boolean)
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const menuTriggerRef = useRef(null);
+  const displayName = lang === 'ar' && profile?.nameAr ? profile.nameAr : profile?.name || 'Cohort User';
+  const initials =
+    String(profile?.name || 'CO')
+      .split(/\s+/)
+      .filter((part) => part && !/^(dr|mr|mrs|ms|eng|prof)\.?$/i.test(part))
+      .map((part) => part[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'CO';
 
   useEffect(() => {
+    if (!menuOpen) return undefined;
     const onPointerDown = (e) => {
       if (menuRef.current && !menuRef.current.contains(e.target)) {
         setMenuOpen(false);
       }
     };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        menuTriggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -54,7 +61,14 @@ export function Header() {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [menuOpen]);
+
+  const portalLabel =
+    role === 'Administrator'
+      ? t('Administration Portal', 'بوابة الإدارة الجامعية')
+      : role === 'Academic Staff'
+        ? t('Academic Staff Portal', 'بوابة هيئة التدريس')
+        : t('Student Portal', 'بوابة الطالب');
 
   const profileMenuItems = [
     {
@@ -65,23 +79,35 @@ export function Header() {
     },
     {
       id: 'academic-affairs',
-      label: t('Academic Affairs & Analytics', 'الشؤون الأكاديمية والتحليلات'),
+      label:
+        role === 'Administrator'
+          ? t('University Analytics', 'التحليلات الجامعية')
+          : t('Academic Affairs & Analytics', 'الشؤون الأكاديمية والتحليلات'),
       desc:
-        role === 'Student'
-          ? t('GPA trends, attendance & petitions', 'المعدل التراكمي والحضور والالتماسات')
-          : t('Cohort analytics, mastery & advisees', 'تحليلات الدفعة ومستوى الإتقان والمرشدين'),
+        role === 'Administrator'
+          ? t('Department capacity, retention & outcomes', 'السعة الاستيعابية ومعدلات النجاح والاستبقاء')
+          : role === 'Student'
+            ? t('GPA trends, attendance & petitions', 'المعدل التراكمي والحضور والالتماسات')
+            : t('Cohort analytics, mastery & advisees', 'تحليلات الدفعة ومستوى الإتقان والمرشدين'),
       Icon: BarChart3,
       highlight: true,
     },
-    {
-      id: 'registration',
-      label:
-        role === 'Student'
-          ? t('Course Registration (Up to 7)', 'تسجيل المقررات (حتى ٧)')
-          : t('Advisee Approvals & Rosters', 'اعتماد تسجيل الطلاب والقوائم'),
-      desc: t('Lecture, Lab & Section scheduling', 'المحاضرات والمعامل والسكاشن'),
-      Icon: ClipboardCheck,
-    },
+    role === 'Administrator'
+      ? {
+          id: 'assistant',
+          label: t('Executive AI Assistant', 'المساعد التنفيذي الذكي'),
+          desc: t('Governed enrollment, SLA & quota queries', 'استعلامات القبول والالتماسات وحصص الذكاء الاصطناعي'),
+          Icon: Sparkles,
+        }
+      : {
+          id: 'registration',
+          label:
+            role === 'Student'
+              ? t('Course Registration (Up to 7)', 'تسجيل المقررات (حتى ٧)')
+              : t('Advisee Approvals & Rosters', 'اعتماد تسجيل الطلاب والقوائم'),
+          desc: t('Lecture, Lab & Section scheduling', 'المحاضرات والمعامل والسكاشن'),
+          Icon: ClipboardCheck,
+        },
     {
       id: 'map',
       label: t('Campus Map & Rooms', 'خريطة الجامعة والغرف'),
@@ -128,15 +154,13 @@ export function Header() {
                 Co<span className="text-[#B81104]">hort</span>
               </span>
               <span className="mt-0.5 text-[10px] font-semibold tracking-wider text-[#6E645D] uppercase">
-                {role === 'Student'
-                  ? t('Student Portal', 'بوابة الطالب')
-                  : t('Academic Staff Portal', 'بوابة هيئة التدريس')}
+                {portalLabel}
               </span>
             </span>
           </button>
         </div>
 
-        {/* Categorized Global Search Trigger (#6) */}
+        {/* Categorized Global Search Trigger */}
         <div className="order-3 w-full md:order-2 md:w-auto md:flex-1 md:max-w-md lg:max-w-lg">
           <button
             type="button"
@@ -164,7 +188,7 @@ export function Header() {
 
         {/* Role Switcher, Language Toggle, Notifications & Profile Hub Menu */}
         <div className="order-2 flex items-center gap-2 sm:gap-3 md:order-3">
-          {/* Role Switcher: Restricted strictly to Student & Academic Staff */}
+          {/* Role Switcher: Student, Academic Staff & Administrator */}
           <div className="flex items-center gap-1.5 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-2.5 py-1.5">
             <GraduationCap className="hidden h-4 w-4 text-[#B81104] sm:block" aria-hidden="true" />
             <label htmlFor="cohort-role-select" className="sr-only">
@@ -178,6 +202,7 @@ export function Header() {
             >
               <option value="Student">{t('Student', 'طالب')}</option>
               <option value="Academic Staff">{t('Academic Staff', 'هيئة التدريس')}</option>
+              <option value="Administrator">{t('Administrator', 'الإدارة الجامعية')}</option>
             </select>
           </div>
 
@@ -186,7 +211,7 @@ export function Header() {
             type="button"
             onClick={toggleLanguage}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E8E3D9] bg-white px-3 py-1.5 text-xs font-semibold text-[#302521] transition hover:border-[#B81104]/50 hover:bg-[#FFF9E4]"
-            aria-label={t('Switch language to Arabic', 'تبديل اللغة إلى الإنجليزية')}
+            aria-label={t('Switch language to العربية (Arabic)', 'Switch language to English (تبديل اللغة إلى الإنجليزية)')}
           >
             <Languages className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
             <span>{lang === 'ar' ? 'English' : 'العربية'}</span>
@@ -214,9 +239,10 @@ export function Header() {
             ) : null}
           </button>
 
-          {/* Profile Menu Dropdown (Houses Profile, Academic Affairs, Registration, Map, Preferences) */}
+          {/* Profile Menu Dropdown */}
           <div className="relative" ref={menuRef}>
             <button
+              ref={menuTriggerRef}
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-haspopup="menu"
@@ -246,10 +272,10 @@ export function Header() {
                   <div className="flex items-center justify-between gap-2">
                     <p className="truncate text-sm font-bold text-[#302521]">{displayName}</p>
                     <span className="rounded-md bg-[#FFFACD] px-2 py-0.5 text-[10px] font-bold text-[#B81104]">
-                      {profile.id}
+                      {profile?.id}
                     </span>
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-[#6E645D]">{profile.email}</p>
+                  <p className="mt-0.5 truncate text-xs text-[#6E645D]">{profile?.email}</p>
                 </div>
 
                 <div className="space-y-1">
