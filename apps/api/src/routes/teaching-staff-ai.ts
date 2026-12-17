@@ -34,10 +34,15 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
 
     // Do not trust client-side role claims. Resolve the role inside the caller's RLS context.
     const account = await request.withDb(async (tx) =>
-      tx.$queryRaw<{ user_type: string }[]> `select user_type::text as user_type
-        from public.users where id = ${request.user.sub}::uuid limit 1`
+      tx.$queryRaw<{ user_type: string; has_teaching_assignment: boolean }[]> `select
+        u.user_type::text as user_type,
+        exists (
+          select 1 from public.section_instructors si
+          where si.user_id = u.id and si.tenant_id = u.tenant_id
+        ) as has_teaching_assignment
+        from public.users u where u.id = ${request.user.sub}::uuid limit 1`
     );
-    if (account[0]?.user_type !== "Academic Staff") {
+    if (account[0]?.user_type !== "staff" || !account[0]?.has_teaching_assignment) {
       throw new ApiError(403, "forbidden", "The teaching staff assistant is available to academic staff only.");
     }
 
