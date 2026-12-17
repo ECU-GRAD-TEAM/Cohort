@@ -7,7 +7,40 @@ export function SettingsPage() {
   const { role, lang, toggleLanguage, t, prefs, updatePrefs, exportWorkspaceData } = useCohort();
 
   const notificationCategories =
-    role === 'Student'
+    role === 'Administrator'
+      ? [
+          {
+            key: 'petitions',
+            title: t('Overload & Academic Petitions', 'الالتماسات الأكاديمية وطلبات التسجيل'),
+            desc: t('Student petitions requiring Registrar or Academic Affairs sign-off.', 'الالتماسات التي تتطلب اعتماد المسجل أو الشؤون الأكاديمية.'),
+          },
+          {
+            key: 'registrations',
+            title: t('Course Enrolments & Capacity Alerts', 'طلبات التسجيل وتنبيهات السعة'),
+            desc: t('Pending course registrations, waitlist thresholds, and section fill warnings.', 'التسجيلات المعلقة وقوائم الانتظار وتنبيهات امتلاء الشعب.'),
+          },
+          {
+            key: 'supportTickets',
+            title: t('Campus Support & Escalations', 'تذاكر الدعم والتصعيدات'),
+            desc: t('Facilities, classroom IT, and Registrar support queue alerts.', 'تذاكر القاعات والمعامل ومكتب المسجل.'),
+          },
+          {
+            key: 'announcements',
+            title: t('Institutional Broadcasts & Regulations', 'التعميمات واللوائح الجامعية'),
+            desc: t('Senate policy updates, RAG index changes, and campus notices.', 'تحديثات اللوائح وفهرسة المساعد الذكي.'),
+          },
+          {
+            key: 'chats',
+            title: t('Staff, Student & Admin Messages', 'محادثات الهيئة والطلاب والإدارة'),
+            desc: t('Direct communications from department heads, staff, and students.', 'الرسائل المباشرة من رؤساء الأقسام وهيئة التدريس والطلاب.'),
+          },
+          {
+            key: 'auditAlerts',
+            title: t('Governance & AI Policy Audit Alerts', 'تنبيهات الحوكمة وسياسة الذكاء الاصطناعي'),
+            desc: t('AI quota thresholds, policy switches, and bulk import confirmations.', 'حدود ميزانية الذكاء الاصطناعي والتغييرات الحساسة.'),
+          },
+        ]
+      : role === 'Student'
       ? [
           {
             key: 'assignments',
@@ -104,9 +137,11 @@ export function SettingsPage() {
                 {t('Notification Channels & Categories', 'قنوات وفئات الإشعارات')}
               </h2>
               <p className="text-xs text-[#6E645D]">
-                {role === 'Student'
-                  ? t('Configured for Student alerts', 'مُهيأة لتنبيهات الطالب')
-                  : t('Configured for Academic Staff workflows', 'مُهيأة لسير عمل هيئة التدريس')}
+                {role === 'Administrator'
+                  ? t('Configured for Registrar & Governance workflows', 'مُهيأة لسير عمل الإدارة والحوكمة')
+                  : role === 'Student'
+                    ? t('Configured for Student alerts', 'مُهيأة لتنبيهات الطالب')
+                    : t('Configured for Academic Staff workflows', 'مُهيأة لسير عمل هيئة التدريس')}
               </p>
             </div>
           </div>
@@ -115,24 +150,31 @@ export function SettingsPage() {
             {notificationCategories.map((item) => {
               const checked = prefs[item.key] !== false;
               const inputId = `pref-${item.key}`;
+              const descId = `pref-${item.key}-desc`;
               return (
-                <label
+                <div
                   key={item.key}
-                  htmlFor={inputId}
-                  className="flex cursor-pointer items-start justify-between gap-4 py-4 first:pt-1 last:pb-1"
+                  className="flex items-start justify-between gap-4 py-4 first:pt-1 last:pb-1"
                 >
                   <div>
-                    <span className="block text-sm font-semibold text-[#302521]">{item.title}</span>
-                    <span className="mt-0.5 block text-xs text-[#6E645D]">{item.desc}</span>
+                    <label htmlFor={inputId} className="block cursor-pointer text-sm font-semibold text-[#302521]">
+                      {item.title}
+                    </label>
+                    <span id={descId} className="mt-0.5 block text-xs text-[#6E645D]">
+                      {item.desc}
+                    </span>
                   </div>
                   <input
                     id={inputId}
                     type="checkbox"
+                    role="switch"
+                    aria-checked={checked}
+                    aria-describedby={descId}
                     checked={checked}
                     onChange={(e) => updatePrefs({ [item.key]: e.target.checked })}
-                    className="mt-1 h-5 w-5 shrink-0 rounded accent-[#B81104]"
+                    className="mt-1 h-5 w-5 shrink-0 cursor-pointer rounded accent-[#B81104]"
                   />
-                </label>
+                </div>
               );
             })}
           </div>

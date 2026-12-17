@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   ClipboardList,
   ExternalLink,
   Filter,
   HelpCircle,
+  Lock,
   MapPin,
   Send,
   Sparkles,
@@ -60,6 +61,7 @@ export function AssistantPage() {
   const [conversations, setConversations] = useState([]);
   // A reply that hasn't started yet shows as "Thinking…" instead of an empty bubble.
   const messages = [greeting, ...history.filter((m) => m.text || m.failed)];
+  const chatContainerRef = useRef(null);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -102,7 +104,17 @@ export function AssistantPage() {
     }
   };
 
+  const isAdmin = role === 'Administrator';
   const isStaff = role === 'Academic Staff';
+  const aiGov = data.aiGovernance || {};
+  const studentAiLocked =
+    role === 'Student' && (Boolean(aiGov.examWindowLock) || aiGov.studentAssistantEnabled === false);
+
+  useEffect(() => {
+    if (chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+  }, [messages.length, busy]);
   const courseObj = useMemo(
     () => data.courses.find((c) => c.id === selectedCourse) || data.courses[0],
     [data.courses, selectedCourse]
@@ -135,7 +147,16 @@ export function AssistantPage() {
 
   const quickPrompts = useMemo(() => {
     if (filterMode === 'Directory') {
-      return isStaff
+      if (isAdmin) {
+      return [
+        t('Which courses are above 90% seat capacity?', 'ما المقررات التي تجاوز إشغالها ٩٠٪؟'),
+        t('Summarize pending petitions, registrations & support queue', 'لخّص الالتماسات والتسجيلات والتذاكر المعلقة'),
+        t('Show current AI governance policy & monthly spend', 'اعرض سياسة الذكاء الاصطناعي والإنفاق الشهري'),
+        t('List AI-indexed university regulations', 'اعرض اللوائح الجامعية المفهرسة للمساعد الذكي'),
+      ];
+    }
+
+    return isStaff
         ? [
             t('Where is Eng. Kareem Adel room & office hours?', 'أين غرفة م. كريم عادل وساعاته المكتبية؟'),
             t('Locate Dr. Elena Vance (Registrar) on Campus Map', 'أين مكتب د. إيلينا فانس (المسجل)؟'),
@@ -149,7 +170,16 @@ export function AssistantPage() {
     }
 
     if (filterMode === 'Assignments') {
-      return isStaff
+      if (isAdmin) {
+      return [
+        t('Which courses are above 90% seat capacity?', 'ما المقررات التي تجاوز إشغالها ٩٠٪؟'),
+        t('Summarize pending petitions, registrations & support queue', 'لخّص الالتماسات والتسجيلات والتذاكر المعلقة'),
+        t('Show current AI governance policy & monthly spend', 'اعرض سياسة الذكاء الاصطناعي والإنفاق الشهري'),
+        t('List AI-indexed university regulations', 'اعرض اللوائح الجامعية المفهرسة للمساعد الذكي'),
+      ];
+    }
+
+    return isStaff
         ? [
             t(`Summarize interactive questions & rubric for ${selectedCourse}`, `لخّص الأسئلة التفاعلية ومعايير التقييم لمقرر ${selectedCourse}`),
             t('Check which course assignments are graded vs upcoming', 'استعرض التكليفات المصححة والقادمة'),
@@ -161,7 +191,16 @@ export function AssistantPage() {
     }
 
     if (filterMode === 'Exams') {
-      return isStaff
+      if (isAdmin) {
+      return [
+        t('Which courses are above 90% seat capacity?', 'ما المقررات التي تجاوز إشغالها ٩٠٪؟'),
+        t('Summarize pending petitions, registrations & support queue', 'لخّص الالتماسات والتسجيلات والتذاكر المعلقة'),
+        t('Show current AI governance policy & monthly spend', 'اعرض سياسة الذكاء الاصطناعي والإنفاق الشهري'),
+        t('List AI-indexed university regulations', 'اعرض اللوائح الجامعية المفهرسة للمساعد الذكي'),
+      ];
+    }
+
+    return isStaff
         ? [
             t(`Review ${selectedCourse} quiz checkpoint status & question types`, `راجع حالة اختبار ${selectedCourse} وأنواع الأسئلة`),
             t('Which student grade appeals need review right now?', 'ما التماسات الدرجات التي تحتاج مراجعة الآن؟'),
@@ -176,6 +215,15 @@ export function AssistantPage() {
       return [
         t(`Summarize ${selectedCourse} lecture & lab study notes`, `لخّص ملاحظات محاضرات ومعامل ${selectedCourse}`),
         t('Show the latest uploaded material version', 'اعرض أحدث إصدار من المواد الدراسية'),
+      ];
+    }
+
+    if (isAdmin) {
+      return [
+        t('Which courses are above 90% seat capacity?', 'ما المقررات التي تجاوز إشغالها ٩٠٪؟'),
+        t('Summarize pending petitions, registrations & support queue', 'لخّص الالتماسات والتسجيلات والتذاكر المعلقة'),
+        t('Show current AI governance policy & monthly spend', 'اعرض سياسة الذكاء الاصطناعي والإنفاق الشهري'),
+        t('List AI-indexed university regulations', 'اعرض اللوائح الجامعية المفهرسة للمساعد الذكي'),
       ];
     }
 
@@ -206,22 +254,67 @@ export function AssistantPage() {
 
   const buildGroundedReply = (questionText) => {
     const q = questionText.toLowerCase();
+    const isGeneral = filterMode === 'General';
+
+    if (isAdmin && isGeneral) {
+      if (q.includes('capacity') || q.includes('90%') || q.includes('سعة') || q.includes('إشغال')) {
+        const highLoad = (data.courses || []).filter(
+          (c) => c.capacity && (c.enrolled / c.capacity) * 100 >= 85
+        );
+        return {
+          text: t(
+            `Institutional section utilization: ${highLoad
+              .map((c) => `${c.id} (${c.enrolled}/${c.capacity} · ${Math.round((c.enrolled / c.capacity) * 100)}%)`)
+              .join(', ') || 'All sections below 85%'} across ${(data.courses || []).length} courses.`,
+            `إشغال الشعب الدراسية: ${highLoad
+              .map((c) => `${c.id} (${c.enrolled}/${c.capacity})`)
+              .join('، ') || 'جميع المقررات أقل من ٨٥٪'}.`
+          ),
+          source: t('University Analytics · Course Catalog', 'التحليلات الجامعية · سعة المقررات'),
+          targetPage: 'admin-directory',
+          actionLabel: t('Open Catalog & Caps', 'إدارة السعات'),
+        };
+      }
+      if (q.includes('petition') || q.includes('pending') || q.includes('queue') || q.includes('تذاكر') || q.includes('معلقة')) {
+        const pendPet = (data.petitions || []).filter((p) => !['Approved', 'Rejected', 'Resolved'].includes(p.status)).length;
+        const pendReg = (data.registrations || []).filter((r) => ['Pending Advisor', 'Waitlisted'].includes(r.status)).length;
+        const openTk = (data.supportTickets || []).filter((tk) => tk.status !== 'Resolved').length;
+        return {
+          text: t(
+            `Governance Queue Summary: ${pendPet} pending petition(s), ${pendReg} pending/waitlisted enrolment(s), and ${openTk} open support ticket(s).`,
+            `ملخص قائمة الحوكمة: ${pendPet} التماس معلق، ${pendReg} طلب تسجيل، و${openTk} تذكرة دعم مفتوحة.`
+          ),
+          source: t('Institutional Governance Queue', 'مركز الحوكمة والالتماسات'),
+          targetPage: 'admin-governance',
+          actionLabel: t('Open Governance Queue', 'فتح قائمة الحوكمة'),
+        };
+      }
+      if (q.includes('policy') || q.includes('quota') || q.includes('budget') || q.includes('regulation') || q.includes('سياسة') || q.includes('لوائح')) {
+        const indexedRegs = (data.regulations || []).filter((r) => r.ragIndexed);
+        return {
+          text: t(
+            `AI Policy Status: Student AI ${aiGov.studentAssistantEnabled !== false ? 'Enabled' : 'Disabled'}, Exam Lock ${aiGov.examWindowLock ? 'ON' : 'OFF'}, HITL Grading ${aiGov.staffGradingHitl !== false ? 'Mandatory' : 'Optional'}. Spend: $${aiGov.monthlySpendUsd || 742}/$${aiGov.monthlyBudgetUsd || 1200}. Indexed regulations (${indexedRegs.length}): ${indexedRegs.map((r) => r.code).join(', ')}.`,
+            `حالة سياسة الذكاء الاصطناعي: مساعد الطالب ${aiGov.studentAssistantEnabled !== false ? 'مفعل' : 'مغلق'}، قفل الامتحانات ${aiGov.examWindowLock ? 'مفعل' : 'معطل'}، الإنفاق $${aiGov.monthlySpendUsd || 742}/$${aiGov.monthlyBudgetUsd || 1200}. اللوائح المفهرسة (${indexedRegs.length}): ${indexedRegs.map((r) => r.code).join('، ')}.`
+          ),
+          source: t('AI Governance & Regulations Store', 'سجل الحوكمة واللوائح'),
+          targetPage: 'admin-governance',
+          actionLabel: t('Open AI Governance', 'ضوابط الذكاء الاصطناعي'),
+        };
+      }
+    }
 
     // 1. Directory & Campus Map grounded lookup
     if (
       filterMode === 'Directory' ||
-      q.includes('advisor') ||
-      q.includes('office') ||
-      q.includes('where') ||
-      q.includes('room') ||
-      q.includes('kareem') ||
-      q.includes('elena') ||
-      q.includes('tarek') ||
-      q.includes('lab') ||
-      q.includes('مرشد') ||
-      q.includes('غرفة') ||
-      q.includes('معمل') ||
-      q.includes('أين')
+      (isGeneral &&
+        (q.includes('advisor') ||
+          q.includes('office') ||
+          q.includes('room') ||
+          q.includes('kareem') ||
+          q.includes('elena') ||
+          q.includes('tarek') ||
+          q.includes('مرشد') ||
+          q.includes('غرفة')))
     ) {
       const matchedPerson = DIRECTORY_PEOPLE.find((p) => {
         const hay = `${p.name} ${p.nameAr} ${p.subRole} ${p.room}`.toLowerCase();
@@ -268,15 +361,16 @@ export function AssistantPage() {
     // 2. Assignments & Rubrics grounded lookup
     if (
       filterMode === 'Assignments' ||
-      q.includes('assignment') ||
-      q.includes('rubric') ||
-      q.includes('تكليف') ||
-      q.includes('معايير')
+      (isGeneral &&
+        (q.includes('assignment') ||
+          q.includes('rubric') ||
+          q.includes('تكليف') ||
+          q.includes('معايير')))
     ) {
       const targetAsg =
         (focusedSpecificItem && filterMode === 'Assignments' ? focusedSpecificItem : null) ||
         courseAssignments[0] ||
-        data.assignments[0];
+        (isGeneral ? data.assignments[0] : null);
       if (!targetAsg) {
         return {
           text: t(
@@ -309,17 +403,29 @@ export function AssistantPage() {
     // 3. Course Materials grounded lookup
     if (
       filterMode === 'Materials' ||
-      q.includes('material') ||
-      q.includes('notes') ||
-      q.includes('slides') ||
-      q.includes('مادة') ||
-      q.includes('مواد') ||
-      q.includes('ملخص')
+      (isGeneral &&
+        (q.includes('material') ||
+          q.includes('slides') ||
+          q.includes('مادة') ||
+          q.includes('مواد')))
     ) {
       const mat =
         (focusedSpecificItem && filterMode === 'Materials' ? focusedSpecificItem : null) ||
         courseMaterials[0] ||
-        data.materials[0];
+        (isGeneral ? data.materials[0] : null);
+      if (!mat) {
+        return {
+          text: t(
+            `No study materials are currently uploaded under ${selectedCourse}.`,
+            `لا توجد مواد دراسية مرفوعة حاليًا لمقرر ${selectedCourse}.`
+          ),
+          source: `${selectedCourse} Materials`,
+          targetPage: 'courses',
+          courseId: selectedCourse,
+          courseTab: 'Materials',
+          actionLabel: t('Open Course Materials', 'فتح المواد الدراسية'),
+        };
+      }
       return {
         text: t(
           `From ${mat.course} "${mat.title}" (${mat.folder} · v${mat.version}, updated ${mat.date}): ${mat.notes}`,
@@ -336,12 +442,13 @@ export function AssistantPage() {
     // 4. Quizzes & Exams grounded lookup
     if (
       filterMode === 'Exams' ||
-      q.includes('deadline') ||
-      q.includes('exam') ||
-      q.includes('quiz') ||
-      q.includes('due') ||
-      q.includes('امتحان') ||
-      q.includes('اختبار')
+      (isGeneral &&
+        (q.includes('deadline') ||
+          q.includes('exam') ||
+          q.includes('quiz') ||
+          q.includes('due') ||
+          q.includes('امتحان') ||
+          q.includes('اختبار')))
     ) {
       if (focusedSpecificItem && filterMode === 'Exams') {
         const qCount = (focusedSpecificItem.questions || []).length;
@@ -360,7 +467,7 @@ export function AssistantPage() {
 
       const upcoming = data.assignments.filter((a) => !a.submitted);
       const nextExam = data.quizzes.find((qz) => qz.kind === 'Exam');
-      const activeQuiz = courseQuizzes[0] || data.quizzes[0];
+      const activeQuiz = courseQuizzes[0] || (isGeneral ? data.quizzes[0] : null);
       return {
         text: t(
           `Upcoming assessments: ${upcoming.length} pending assignment(s) (${upcoming
@@ -476,6 +583,15 @@ export function AssistantPage() {
   };
 
   const submitPrompt = (textValue) => {
+    if (studentAiLocked) {
+      showToast(
+        t(
+          'Student AI Assistant is currently locked by Administrator policy.',
+          'تم إغلاق مساعد الطالب الذكي حالياً وفق سياسة الإدارة الجامعية.'
+        )
+      );
+      return;
+    }
     const clean = textValue.trim();
     if (!clean || busy) return;
     const scopeParts = [filterMode];
@@ -530,9 +646,11 @@ export function AssistantPage() {
             {t('GROUNDED AI ACADEMIC ASSISTANT', 'المساعد الأكاديمي الذكي الموثق')}
           </p>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1A1715] mt-1">
-            {isStaff
-              ? t('Faculty & Advising AI Copilot', 'المساعد الذكي لهيئة التدريس والإرشاد')
-              : t('General & Filtered Study Assistant', 'مساعد الدراسة العام والمصفّى')}
+            {isAdmin
+              ? t('Executive Institutional AI Assistant', 'المساعد التنفيذي الذكي للإدارة الجامعية')
+              : isStaff
+                ? t('Faculty & Advising AI Copilot', 'المساعد الذكي لهيئة التدريس والإرشاد')
+                : t('General & Filtered Study Assistant', 'مساعد الدراسة العام والمصفّى')}
           </h1>
           <p className="text-sm text-[#6E645D] mt-1">
             {t(
@@ -592,6 +710,7 @@ export function AssistantPage() {
               <button
                 key={m.id}
                 type="button"
+                aria-pressed={filterMode === m.id}
                 onClick={() => handleModeChange(m.id)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors ${
                   filterMode === m.id
@@ -688,9 +807,40 @@ export function AssistantPage() {
         </div>
       </div>
 
+      {/* Admin Governance Disclosure / Lock Banner */}
+      {studentAiLocked ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-[#C93636]/35 bg-[#FFE9E5] p-4 flex items-center gap-3 text-xs font-bold text-[#9E1C0E]"
+        >
+          <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            {aiGov.examWindowLock
+              ? t(
+                  'Exam-Window AI Lock is active: Student AI Assistant is paused by the Administrator during examinations.',
+                  'قفل الامتحانات مفعل: تم إيقاف المساعد الذكي للطلاب مؤقتاً بقرار الإدارة أثناء فترة الامتحانات.'
+                )
+              : t(
+                  'Student AI Assistant is currently disabled in Institutional AI Governance.',
+                  'تم تعطيل مساعد الطالب الذكي من إعدادات الحوكمة الجامعية.'
+                )}
+          </span>
+        </div>
+      ) : !isAdmin && aiGov.disclosureText ? (
+        <div className="rounded-2xl border border-[#E9DBA9] bg-[#FFFACD]/60 px-4 py-2.5 text-xs text-[#302521]">
+          <strong className="text-[#960D03]">{t('Institutional AI Policy:', 'سياسة الذكاء الاصطناعي:')}</strong>{' '}
+          {lang === 'ar' ? aiGov.disclosureTextAr || aiGov.disclosureText : aiGov.disclosureText}
+        </div>
+      ) : null}
+
       {/* Conversation History */}
       <div className="cohort-card rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="space-y-3 max-h-[380px] overflow-y-auto pe-1">
+        <div
+          ref={chatContainerRef}
+          role="log"
+          aria-live="polite"
+          className="space-y-3 max-h-[380px] overflow-y-auto pe-1"
+        >
           {messages.map((msg) => (
             <div
               key={msg.id}
@@ -772,8 +922,8 @@ export function AssistantPage() {
               key={promptText}
               type="button"
               onClick={() => submitPrompt(promptText)}
-              disabled={busy}
-              className="px-3 py-1.5 rounded-full bg-[#FFFACD]/70 hover:bg-[#FFFACD] border border-[#B81104]/20 text-xs font-semibold text-[#1A1715] transition-colors text-start"
+              disabled={busy || studentAiLocked}
+              className="px-3 py-1.5 rounded-full bg-[#FFFACD]/70 hover:bg-[#FFFACD] border border-[#B81104]/20 text-xs font-semibold text-[#1A1715] transition-colors text-start disabled:opacity-45"
             >
               {promptText}
             </button>
@@ -790,20 +940,22 @@ export function AssistantPage() {
         >
           <input
             type="text"
+            disabled={studentAiLocked}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             maxLength={12000}
             dir="auto"
             aria-label={t('Ask Cohort AI Assistant', 'اسأل مساعد كوهورت الذكي')}
-            placeholder={t(
-              `Ask a ${filterMode.toLowerCase()} academic question...`,
-              'اكتب سؤالك الأكاديمي هنا...'
-            )}
-            className="flex-1 rounded-2xl border border-[#E5DCCF] bg-white px-4 py-2.5 text-sm text-[#1A1715]"
+            placeholder={
+              studentAiLocked
+                ? t('Assistant paused during Exam-Window AI Lock', 'المساعد متوقف أثناء قفل الامتحانات')
+                : t(`Ask a ${filterMode.toLowerCase()} academic question...`, 'اكتب سؤالك الأكاديمي هنا...')
+            }
+            className="flex-1 rounded-2xl border border-[#E5DCCF] bg-white px-4 py-2.5 text-sm text-[#1A1715] disabled:bg-[#F3EFE6]"
           />
           <button
             type="submit"
-            disabled={busy || !input.trim()}
+            disabled={busy || studentAiLocked || !input.trim()}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#B81104] text-[#FFFACD] text-sm font-bold hover:bg-[#960D03] transition-colors disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Send className="w-4 h-4" aria-hidden="true" />

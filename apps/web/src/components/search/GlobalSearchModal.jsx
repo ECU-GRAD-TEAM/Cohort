@@ -19,12 +19,45 @@ export function GlobalSearchModal() {
     useCohort();
   const [category, setCategory] = useState('All');
   const inputRef = useRef(null);
+  const dialogRef = useRef(null);
+  const previousFocusRef = useRef(null);
 
   useEffect(() => {
-    if (searchOpen) {
-      setTimeout(() => inputRef.current?.focus(), 30);
-    }
+    if (!searchOpen) return undefined;
+    previousFocusRef.current = document.activeElement;
+    const timer = setTimeout(() => inputRef.current?.focus(), 30);
+
+    const handleKeyDown = (e) => {
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const focusable = dialogRef.current.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
+        previousFocusRef.current.focus();
+      }
+    };
   }, [searchOpen]);
+
+  const directorySource = useMemo(
+    () => (Array.isArray(data.directoryUsers) && data.directoryUsers.length ? data.directoryUsers : DIRECTORY_PEOPLE),
+    [data.directoryUsers]
+  );
 
   const categories = [
     { id: 'All', label: t('All', 'الكل') },
@@ -40,9 +73,9 @@ export function GlobalSearchModal() {
     const list = [];
 
     if (category === 'All' || ['Student', 'Academic Staff', 'Administrator'].includes(category)) {
-      DIRECTORY_PEOPLE.forEach((p) => {
+      directorySource.forEach((p) => {
         if (category !== 'All' && p.category !== category) return;
-        const hay = `${p.name} ${p.nameAr} ${p.subRole} ${p.subRoleAr} ${p.department} ${p.room} ${p.email}`.toLowerCase();
+        const hay = `${p.id} ${p.name} ${p.nameAr || ''} ${p.subRole || ''} ${p.subRoleAr || ''} ${p.department || ''} ${p.departmentAr || ''} ${p.room || ''} ${p.email || ''} ${p.status || ''} ${p.statusAr || ''}`.toLowerCase();
         if (!q || hay.includes(q)) {
           list.push({ kind: 'person', item: p });
         }
@@ -51,7 +84,7 @@ export function GlobalSearchModal() {
 
     if (category === 'All' || category === 'Courses') {
       data.courses.forEach((c) => {
-        const hay = `${c.id} ${c.name} ${c.nameAr} ${c.teacher} ${c.ta} ${c.topic}`.toLowerCase();
+        const hay = `${c.id} ${c.name} ${c.nameAr || ''} ${c.teacher || ''} ${c.ta || ''} ${c.topic || ''} ${c.topicAr || ''}`.toLowerCase();
         if (!q || hay.includes(q)) {
           list.push({ kind: 'course', item: c });
         }
@@ -60,7 +93,7 @@ export function GlobalSearchModal() {
 
     if (category === 'All' || category === 'Locations') {
       CAMPUS_LOCATIONS.forEach((loc) => {
-        const hay = `${loc.name} ${loc.nameAr} ${loc.category} ${loc.zone} ${loc.rooms.join(' ')}`.toLowerCase();
+        const hay = `${loc.name} ${loc.nameAr} ${loc.category} ${loc.categoryAr || ''} ${loc.zone} ${loc.zoneAr || ''} ${loc.rooms.join(' ')} ${(loc.roomsAr || []).join(' ')}`.toLowerCase();
         if (!q || hay.includes(q)) {
           list.push({ kind: 'location', item: loc });
         }
@@ -68,9 +101,12 @@ export function GlobalSearchModal() {
     }
 
     return list;
-  }, [category, data.courses, searchQuery]);
+  }, [category, data.courses, directorySource, searchQuery]);
 
   if (!searchOpen) return null;
+
+  const currentPersonId =
+    role === 'Administrator' ? 'p-elena' : role === 'Academic Staff' ? 'p-michael' : 'p-alex';
 
   return (
     <div
@@ -82,13 +118,17 @@ export function GlobalSearchModal() {
         if (e.target === e.currentTarget) setSearchOpen(false);
       }}
     >
-      <div className="w-full max-w-3xl overflow-hidden rounded-2xl border border-[#E8E3D9] bg-white shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-3xl overflow-hidden rounded-2xl border border-[#E8E3D9] bg-white shadow-2xl"
+      >
         {/* Search Header */}
         <div className="flex items-center gap-3 border-b border-[#E8E3D9] bg-[#FCFBF6] px-4 py-3.5">
           <Search className="h-5 w-5 shrink-0 text-[#B81104]" aria-hidden="true" />
           <input
             ref={inputRef}
             type="search"
+            maxLength={120}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t(
@@ -114,6 +154,7 @@ export function GlobalSearchModal() {
             <button
               key={cat.id}
               type="button"
+              aria-pressed={category === cat.id}
               onClick={() => setCategory(cat.id)}
               className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                 category === cat.id
@@ -142,8 +183,8 @@ export function GlobalSearchModal() {
                     : p.category === 'Administrator'
                       ? ShieldCheck
                       : GraduationCap;
-                const title = lang === 'ar' ? p.nameAr : p.name;
-                const subtitle = lang === 'ar' ? p.subRoleAr : p.subRole;
+                const title = lang === 'ar' ? p.nameAr || p.name : p.name;
+                const subtitle = lang === 'ar' ? p.subRoleAr || p.subRole : p.subRole;
                 return (
                   <div
                     key={`${p.id}-${idx}`}
@@ -156,7 +197,10 @@ export function GlobalSearchModal() {
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-bold text-[#302521]">{title}</h3>
-                          <StatusBadge status={p.status} label={lang === 'ar' ? p.statusAr : p.status} />
+                          <StatusBadge
+                            status={p.status}
+                            label={lang === 'ar' ? p.statusAr || p.status : p.status}
+                          />
                         </div>
                         <p className="mt-0.5 text-xs text-[#6E645D]">
                           {subtitle} · {p.room}
@@ -170,19 +214,30 @@ export function GlobalSearchModal() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigate('messages', {
-                            chatThread: p.isAdvisor ? 'advisor-leila' : `direct-${p.id}`,
-                          })
-                        }
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E8E3D9] bg-white px-3 py-1.5 text-xs font-semibold text-[#302521] hover:border-[#B81104] hover:text-[#B81104]"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{t('Chat', 'محادثة')}</span>
-                      </button>
-                      {p.category !== 'Student' ? (
+                      {p.id !== currentPersonId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate('messages', {
+                              chatThread:
+                                p.isAdvisor && role === 'Student' ? 'advisor-leila' : `direct-${p.id}`,
+                            })
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E8E3D9] bg-white px-3 py-1.5 text-xs font-semibold text-[#302521] hover:border-[#B81104] hover:text-[#B81104]"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{t('Chat', 'محادثة')}</span>
+                        </button>
+                      ) : null}
+                      {role === 'Administrator' ? (
+                        <button
+                          type="button"
+                          onClick={() => navigate('admin-directory')}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#FFFACD] px-3 py-1.5 text-xs font-semibold text-[#B81104] hover:bg-[#FFF2B5]"
+                        >
+                          <span>{t('Manage User', 'إدارة الحساب')}</span>
+                        </button>
+                      ) : p.category !== 'Student' ? (
                         <button
                           type="button"
                           onClick={() => navigate('map', { buildingId: p.buildingId })}
@@ -232,10 +287,18 @@ export function GlobalSearchModal() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => navigate('courses', { courseId: c.id, courseTab: 'Overview' })}
+                      onClick={() =>
+                        role === 'Administrator'
+                          ? navigate('admin-directory')
+                          : navigate('courses', { courseId: c.id, courseTab: 'Overview' })
+                      }
                       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#B81104] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#940E03]"
                     >
-                      <span>{t('Open Course', 'فتح المقرر')}</span>
+                      <span>
+                        {role === 'Administrator'
+                          ? t('Manage Course', 'إدارة المقرر')
+                          : t('Open Course', 'فتح المقرر')}
+                      </span>
                     </button>
                   </div>
                 );
@@ -256,7 +319,8 @@ export function GlobalSearchModal() {
                         {lang === 'ar' ? loc.nameAr : loc.name}
                       </h3>
                       <p className="mt-0.5 text-xs text-[#6E645D]">
-                        {loc.category} · {loc.zone} · {loc.hours}
+                        {lang === 'ar' ? loc.categoryAr || loc.category : loc.category} ·{' '}
+                        {lang === 'ar' ? loc.zoneAr || loc.zone : loc.zone} · {loc.hours}
                       </p>
                     </div>
                   </div>

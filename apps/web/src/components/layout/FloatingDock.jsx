@@ -6,6 +6,9 @@ import {
   Sparkles,
   MessageSquare,
   ClipboardEdit,
+  Users,
+  ClipboardCheck,
+  ShieldCheck,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -29,7 +32,21 @@ export function FloatingDock() {
     { id: 'messages', label: t('Chats', 'المحادثات'), Icon: MessageSquare },
   ];
 
-  const items = role === 'Academic Staff' ? staffItems : studentItems;
+  const adminItems = [
+    { id: 'dashboard', label: t('Home', 'الرئيسية'), Icon: Home },
+    { id: 'admin-directory', label: t('Directory', 'الدليل'), Icon: Users },
+    { id: 'registration', label: t('Enrolments', 'التسجيل'), Icon: ClipboardCheck },
+    { id: 'schedule', label: t('Timetable', 'الجدول العام'), Icon: CalendarDays },
+    { id: 'admin-governance', label: t('Governance', 'الحوكمة'), Icon: ShieldCheck },
+    { id: 'messages', label: t('Chats', 'المحادثات'), Icon: MessageSquare },
+  ];
+
+  const items =
+    role === 'Administrator'
+      ? adminItems
+      : role === 'Academic Staff'
+        ? staffItems
+        : studentItems;
 
   return (
     <nav
@@ -45,7 +62,7 @@ export function FloatingDock() {
             type="button"
             onClick={() => navigate(item.id)}
             aria-current={isCurrent ? 'page' : undefined}
-            className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-semibold transition sm:min-w-[80px] sm:flex-initial sm:px-3 ${
+            className={`flex min-h-[56px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1.5 py-2 text-[11px] font-semibold transition sm:min-w-[80px] sm:flex-initial sm:px-3 ${
               isCurrent
                 ? 'bg-[#FFFACD] text-[#B81104] shadow-[inset_0_0_0_1px_rgba(233,219,169,0.8)]'
                 : 'text-[#6E645D] hover:bg-[#FFF9E4] hover:text-[#B81104]'
