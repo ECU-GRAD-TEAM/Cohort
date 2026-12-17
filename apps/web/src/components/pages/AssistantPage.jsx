@@ -456,9 +456,28 @@ export function AssistantPage() {
     let finished = false;
     try {
       if (isStaff) {
-        const result = await api.teachingStaffChat({ message, language: 'auto' });
-        text = result.answer;
-        update({ text, limitations: result.limitations });
+        const staffHistory = history
+          .filter((turn) => (turn.who === 'user' || turn.who === 'assistant') && turn.text)
+          .slice(-20)
+          .map((turn) => ({ role: turn.who, content: turn.text }));
+        await api.teachingStaffChatStream(
+          { message, language: 'auto', history: staffHistory, attachments: chatAttachments },
+          (event) => {
+            if (event.type === 'delta' && event.text) {
+              text += event.text;
+              update({ text });
+            }
+            if (event.type === 'done') {
+              finished = true;
+              update({ limitations: event.limitations || [], sources: event.sources || [] });
+            }
+            if (event.type === 'error') {
+              finished = true;
+              update({ text: event.message || t('The assistant could not answer.', 'تعذّر على المساعد الإجابة.'), failed: true });
+            }
+          }
+        );
+        if (!finished) update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
       } else {
         await api.chatStream(
           { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
