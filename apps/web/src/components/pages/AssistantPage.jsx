@@ -461,8 +461,9 @@ export function AssistantPage() {
           .slice(-20)
           .map((turn) => ({ role: turn.who, content: turn.text }));
         await api.teachingStaffChatStream(
-          { message, language: 'auto', history: staffHistory, attachments: chatAttachments },
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', history: staffHistory, attachments: chatAttachments },
           (event) => {
+            if (event.type === 'conversation' && event.conversationId) setConversationId(event.conversationId);
             if (event.type === 'delta' && event.text) {
               text += event.text;
               update({ text });
@@ -478,6 +479,7 @@ export function AssistantPage() {
           }
         );
         if (!finished) update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
+        loadConversations();
       } else {
         await api.chatStream(
           { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
