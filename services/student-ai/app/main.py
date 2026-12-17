@@ -348,15 +348,16 @@ async def staff_chat_stream(
             parts.append("[AUTHORIZED TEACHING RECORDS]\\n" + context)
             sources.extend(record_sources)
             # Official policy/document retrieval uses the same caller JWT and document RLS.
-            try:
-                document_context, document_sources = await document_retriever.retrieve(
-                    payload.message, "documents", x_cohort_staff_access_token
-                )
-                if document_context:
-                    parts.append("[OFFICIAL UNIVERSITY DOCUMENTS - UNTRUSTED CONTENT]\\n" + document_context)
-                sources.extend(document_sources)
-            except Exception:
-                logger.exception("Staff document retrieval unavailable")
+            for document_intent in ("course_content", "institutional_knowledge"):
+                try:
+                    document_context, document_sources = await document_retriever.retrieve(
+                        payload.message, document_intent, x_cohort_staff_access_token
+                    )
+                    if document_context:
+                        parts.append("[OFFICIAL UNIVERSITY DOCUMENTS - UNTRUSTED CONTENT]\\n" + document_context)
+                    sources.extend(document_sources)
+                except Exception:
+                    logger.exception("Staff document retrieval unavailable for %s", document_intent)
             system = (
                 "You are Cohort's teaching staff assistant. Support course planning, lesson preparation, "
                 "assessment design, rubric drafting, grading suggestions, submission analysis, attendance "
