@@ -124,13 +124,6 @@ async def _retrieve_attachments(attachments: list[ChatAttachment], access_token:
                             "AI_DOCUMENT_OCR_ENABLED is disabled."
                         )
                     extracted = "\n".join((f"[page {page}] " if page else "") + page_text for page, page_text in pages)
-                    if suffix == "pdf" and any(
-                        len(page_text.strip()) < int(os.getenv("AI_DOCUMENT_OCR_MIN_TEXT_CHARS", "80"))
-                        for _, page_text in pages
-                    ):
-                        raise RuntimeError(
-                            f"OCR did not produce enough readable text for every scanned page in {attachment.name}."
-                        )
                 elif suffix in {"txt", "csv"}:
                     extracted = response.content.decode("utf-8-sig")
                 else:
