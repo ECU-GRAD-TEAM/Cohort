@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 
-from app.intent import INTENT_INSTRUCTIONS, classify_intents
+from app.shared.intent_detection import INTENT_INSTRUCTIONS, classify_intents
 
 
 class GeminiMultiIntentTests(unittest.TestCase):

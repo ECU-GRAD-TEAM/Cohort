@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from pypdf import PdfWriter
 
-from app.ingest_documents import extract_pages, split_text
+from app.shared.document_ingestion import extract_pages, split_text
 
 
 class DocumentChunkingTests(unittest.TestCase):

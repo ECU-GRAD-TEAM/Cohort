@@ -1,0 +1,101 @@
+"""The streaming chat route turns Gemini Interactions stream events into SSE text deltas."""
+import json
+import unittest
+from unittest import mock
+
+from fastapi.testclient import TestClient
+from google.genai._interactions.types.error_event import ErrorEvent
+from google.genai._interactions.types.interaction_created_event import InteractionCreatedEvent
+from google.genai._interactions.types.step_delta import StepDelta
+
+import app.main as main
+
+STUDENT_ID = "8a15e42a-7b97-4470-9a06-042b785703e9"
+HEADERS = {
+    "x-cohort-internal-key": "test-internal-key",
+    "x-cohort-student-access-token": "student-jwt",
+    "x-cohort-student-id": STUDENT_ID,
+}
+
+
+def text_delta(index, text):
+    return StepDelta.model_validate({"event_type": "step.delta", "index": index, "delta": {"type": "text", "text": text}})
+
+
+def thought_delta(index):
+    return StepDelta.model_validate({
+        "event_type": "step.delta", "index": index,
+        "delta": {"type": "thought_summary", "content": {"type": "text", "text": "private reasoning"}},
+    })
+
+
+class FakeClient:
+    """Stands in for genai.Client; replays the given stream events."""
+
+    def __init__(self, events):
+        self.events = events
+        self.aio = self
+        self.interactions = self
+
+    async def create(self, **kwargs):
+        self.kwargs = kwargs
+
+        async def stream():
+            for event in self.events:
+                yield event
+
+        return stream()
+
+    async def aclose(self):
+        pass
+
+
+def sse_events(body):
+    return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
+
+
+class ChatStreamTests(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict("os.environ", {"COHORT_AI_INTERNAL_KEY": "test-internal-key", "GEMINI_API_KEY": "test-gemini-key"})
+        env.start()
+        self.addCleanup(env.stop)
+
+        async def no_intents(_message, _model_call):
+            return []
+
+        intents = mock.patch.object(main, "classify_intents", no_intents)
+        intents.start()
+        self.addCleanup(intents.stop)
+
+    def stream(self, events):
+        with mock.patch.object(main.genai, "Client", lambda **_kwargs: FakeClient(events)):
+            response = TestClient(main.app).post("/v1/chat/stream", json={"message": "What is my GPA?"}, headers=HEADERS)
+        self.assertEqual(response.status_code, 200)
+        return sse_events(response.text)
+
+    def test_text_deltas_are_streamed_and_thoughts_are_not(self):
+        events = self.stream([
+            InteractionCreatedEvent.model_construct(event_type="interaction.created"),
+            text_delta(0, "Your GPA "),
+            thought_delta(1),
+            text_delta(2, "is 3.50."),
+        ])
+
+        self.assertEqual([e["text"] for e in events if e["type"] == "delta"], ["Your GPA ", "is 3.50."])
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertNotIn("private reasoning", json.dumps(events))
+
+    def test_a_stream_without_text_reports_an_error(self):
+        events = self.stream([InteractionCreatedEvent.model_construct(event_type="interaction.created"), thought_delta(0)])
+
+        self.assertEqual(events[-1], {"type": "error", "message": "The assistant could not complete the request."})
+
+    def test_a_gemini_error_event_reports_an_error(self):
+        events = self.stream([text_delta(0, "Partial"), ErrorEvent.model_validate({"event_type": "error", "error": {"message": "quota"}})])
+
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertNotIn("done", [e["type"] for e in events])
+
+
+if __name__ == "__main__":
+    unittest.main()
