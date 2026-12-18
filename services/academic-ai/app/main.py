@@ -249,8 +249,8 @@ def _conversation_transcript(messages: list[dict], profile: dict[str, int]) -> s
         used += cost
     selected.reverse()
     selected.extend(current)
-    return "\\n\\n".join(
-        f'{labels[item["role"]]}:\\n{item["content"]}' for item in selected
+    return "\n\n".join(
+        f'{labels[item["role"]]}:\n{item["content"]}' for item in selected
     )
 
 
@@ -261,10 +261,10 @@ def _cap_context(context: str, message: str) -> str:
         return context
     clipped = context[:limit]
     # Avoid cutting in the middle of a serialized source/record when a boundary is nearby.
-    boundary = max(clipped.rfind("\\n\\n"), clipped.rfind("\\n"))
+    boundary = max(clipped.rfind("\n\n"), clipped.rfind("\n"))
     if boundary > limit * 0.75:
         clipped = clipped[:boundary]
-    return clipped + "\\n[Additional retrieved context omitted; answer only from the evidence retained.]"
+    return clipped + "\n[Additional retrieved context omitted; answer only from the evidence retained.]"
 
 
 def _generation_config(message: str) -> dict:
@@ -669,7 +669,7 @@ async def chat_stream(
             )
             stream = await client.aio.interactions.create(
                 model=model,
-                input=_conversation_transcript(messages),
+                input=_conversation_transcript(messages, _request_profile(payload.message)),
                 system_instruction=system,
                 generation_config=generation_config,
                 store=False,
