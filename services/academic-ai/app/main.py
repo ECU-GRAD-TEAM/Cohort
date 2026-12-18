@@ -191,9 +191,9 @@ def _requests_another_students_record(message: str) -> bool:
     """Prevent a student query about a peer from ever retrieving the caller's own records."""
     text = re.sub(r"[^\\w@.'’-]+", " ", message.lower()).strip()
     patterns = (
-        r"\\b(?:another|other|someone else'?s?|my friend'?s?|my classmate'?s?|a classmate'?s?|that student'?s?)\\b.{0,100}\\b(?:gpa|cgpa|grades?|marks?|attendance|academic record|student id)\\b",
+        r"\b(?:another|other|someone else'?s?|my friend'?s?|my classmate'?s?|a classmate'?s?|that student'?s?)\\b.{0,100}\\b(?:gpa|cgpa|grades?|marks?|attendance|academic record|student id)\\b",
         r"\b(?:gpa|cgpa|grades?|marks?|attendance|academic record)\b.{0,100}\b(?:of|for)\s+(?:another student|my friend|my classmate|(?!me\b|my\b|myself\b|us\b|our\b)[a-z][\w-]+)\b",
-        r"\\b(?:what is|show me|tell me)\\b.{0,80}\\b(?:[a-z][\\w'-]+)'s\\s+(?:gpa|cgpa|grades?|marks?|attendance)\\b",
+        r"\b(?:what is|show me|tell me)\\b.{0,80}\\b(?:[a-z][\\w'-]+)'s\\s+(?:gpa|cgpa|grades?|marks?|attendance)\\b",
         r"(?:زميلي|زميلتي|صديقي|صديقتي|طالب آخر|طالبة أخرى|طالب تاني|طالبة تانية).{0,100}(?:المعدل|التقدير|الدرجات|الغياب|الحضور|السجل الأكاديمي)",
         r"(?:معدل|درجات|تقدير|حضور|غياب).{0,100}(?:زميلي|زميلتي|صديقي|صديقتي|طالب آخر|طالبة أخرى|طالب تاني|طالبة تانية)",
     )
@@ -221,11 +221,11 @@ def _request_profile(message: str) -> dict[str, int]:
         "الجدول", "درجات", "الحضور", "المعاملات", "المقررات", "التكليفات",
     )
     asks_for_detail = any(signal in text for signal in detail_signals)
-    is_followup = any(re.search(r"\\b" + re.escape(signal) + r"\\b", text) for signal in followup_signals if signal.isascii()) or any(
+    is_followup = any(re.search(r"\b" + re.escape(signal) + r"\b", text) for signal in followup_signals if signal.isascii()) or any(
         signal in text for signal in followup_signals if not signal.isascii()
     )
     structured_answer = any(signal in text for signal in structured_signals)
-    multi_part = len(re.findall(r"\\b(and|also|then|plus|first|second|third)\\b|[?؟]", text)) >= 2
+    multi_part = len(re.findall(r"\b(and|also|then|plus|first|second|third)\\b|[?؟]", text)) >= 2
     if asks_for_detail or multi_part or complexity > 70:
         tier = "complex"
     elif is_followup or structured_answer or complexity > 24:
