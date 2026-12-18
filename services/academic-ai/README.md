@@ -55,8 +55,8 @@ production address only answers requests that carry the internal key.
 
 Its Vercel environment needs `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABASE_URL`
 and `SUPABASE_PUBLISHABLE_KEY`; the other settings fall back to the defaults in
-`.env.example`. Never add `SUPABASE_SERVICE_ROLE_KEY` to it: only the ingestion worker
-uses that key. The `cohort` project (the API) points at this service with
+`.env.example`. Do not configure `SUPABASE_SERVICE_ROLE_KEY` in this Vercel chat-service
+environment; that key is reserved for a separately run ingestion worker. The `cohort` project (the API) points at this service with
 `AI_SERVICE_URL` (the production address) and `AI_INTERNAL_KEY`, which
 must hold the same value as `COHORT_AI_INTERNAL_KEY` here. Legacy `STUDENT_AI_SERVICE_URL` and
 `STUDENT_AI_INTERNAL_KEY` are accepted as fallbacks during deployment transition. Generate that key at random
