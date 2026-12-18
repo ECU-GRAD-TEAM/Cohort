@@ -276,3 +276,28 @@ The assistant supports permission-aware retrieval from published PDF and DOCX do
 Use the same `services/academic-ai/.env` file for local development. Before running the ingestion command, set `SUPABASE_SERVICE_ROLE_KEY` in that file; the chat service does not use this variable, but do not set it in the deployed chat API environment and never expose it to the browser. Upload source files to the private `university-documents` bucket, create the corresponding `documents` and `document_versions` rows through the university's authorized document workflow, and set `storage_path`, `published_at`, `effective_from`, and the document's published status. Then run `python -m app.shared.document_ingestion`. The worker extracts page-aware PDF text and DOCX paragraphs/tables, chunks content with overlap, generates 1024-dimensional retrieval-document embeddings, and writes chunk/embedding rows. It is idempotent for unchanged content hashes. For scanned PDFs or pages with fewer than `AI_DOCUMENT_OCR_MIN_TEXT_CHARS` extracted characters, it renders the page with pypdfium2 and transcribes it with Gemini Vision (`GEMINI_OCR_MODEL`, default `gemini-2.5-flash`). OCR can be disabled with `AI_DOCUMENT_OCR_ENABLED=false`. If OCR fails for a page, that document version is not marked indexed; the worker stops rather than silently indexing incomplete text. Review OCR output for critical legal/financial policy documents before publication.
 
 The bucket is private and student reads are restricted to published, effective document versions visible under the linked document's RLS policy. The ingestion worker is a privileged server-side process; isolate it from the student-facing API and do not expose its credentials.
+
+
+## Hallucination evaluation (curated offline benchmark)
+
+The shared evaluator in `app/shared/hallucination_eval.py` scores atomic factual claims
+against the exact evidence provided to the answer generator. It distinguishes supported,
+unsupported, contradicted, and not-verifiable claims. Not-verifiable claims are reported
+separately and are not silently counted as hallucinations.
+
+Definitions:
+
+- Claim hallucination rate = (unsupported + contradicted factual claims) / all classified factual claims.
+- Answer hallucination rate = answers with at least one unsupported or contradicted claim / answers containing at least one factual claim.
+- Evidence coverage = supported factual claims / all classified factual claims.
+
+Rates are micro-aggregated from counts, not averaged across per-answer percentages. Answers
+with no factual claims are excluded from the answer-level denominator. A judge's output is
+an estimate, not ground truth; manually adjudicate a stratified sample and track judge/model
+versions before using scores for release decisions.
+
+The evaluator accepts an injected independent model caller and has no database credentials
+or access to live conversations. Use a curated, de-identified benchmark containing
+question, answer, and the exact retrieved evidence. Do not export raw student chats or
+academic records into benchmark files. Production sampling, durable metrics persistence,
+and a dashboard are not enabled by this offline evaluator alone.
