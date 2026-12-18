@@ -331,7 +331,9 @@ def _stream_text(event) -> str | None:
     if getattr(event, "event_type", None) != "step.delta":
         return None
     delta = getattr(event, "delta", None)
-    return getattr(delta, "text", None) or None if getattr(delta, "type", None) == "text" else None
+    if getattr(delta, "type", None) != "text":
+        return None
+    return getattr(delta, "text", None) or None
 
 
 async def _stream_answer(model: str, messages: list[dict], plan: dict):
