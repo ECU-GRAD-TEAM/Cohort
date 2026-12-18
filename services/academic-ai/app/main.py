@@ -197,9 +197,10 @@ def _conversation_transcript(messages: list[dict], plan: dict | None = None) -> 
     selected, used = [], 0
     for item in reversed(conversation[:-1]):
         content = str(item.get("content", "")).strip()
-        if len(selected) < int(budget["history_messages"]) and used + len(content) <= int(budget["history_chars"]):
-            selected.append(item)
-            used += len(content)
+        if len(selected) >= int(budget["history_messages"]) or used + len(content) > int(budget["history_chars"]):
+            break
+        selected.append(item)
+        used += len(content)
     selected.reverse()
     selected.append(conversation[-1])
     return "\n\n".join(f'{labels[item["role"]]}:\n{item["content"]}' for item in selected)
