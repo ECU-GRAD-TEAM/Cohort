@@ -215,12 +215,20 @@ def _request_profile(message: str) -> dict[str, int]:
         "more", "elaborate", "what about", "وده", "دي", "ذلك", "هذا", "كمل",
         "وضح", "ليه", "ازاي",
     )
+    structured_signals = (
+        "timetable", "schedule", "grades", "attendance", "transactions", "roster",
+        "assessments", "assignments", "courses", "list", "history", "compare",
+        "الجدول", "درجات", "الحضور", "المعاملات", "المقررات", "التكليفات",
+    )
     asks_for_detail = any(signal in text for signal in detail_signals)
-    is_followup = any(signal in text for signal in followup_signals)
-    multi_part = len(re.findall(r"\b(and|also|then|plus|first|second|third)\b|[?؟]", text)) >= 2
+    is_followup = any(re.search(r"\\b" + re.escape(signal) + r"\\b", text) for signal in followup_signals if signal.isascii()) or any(
+        signal in text for signal in followup_signals if not signal.isascii()
+    )
+    structured_answer = any(signal in text for signal in structured_signals)
+    multi_part = len(re.findall(r"\\b(and|also|then|plus|first|second|third)\\b|[?؟]", text)) >= 2
     if asks_for_detail or multi_part or complexity > 70:
         tier = "complex"
-    elif is_followup or complexity > 24:
+    elif is_followup or structured_answer or complexity > 24:
         tier = "medium"
     else:
         tier = "simple"
@@ -288,8 +296,9 @@ def _should_classify_student_request(message: str) -> bool:
         "student id", "student number", "balance", "payment", "assignment", "submission",
         "appointment", "profile", "academic calendar", "registration deadline", "university policy",
         "tuition fee", "course catalog", "exam schedule", "office hours", "graduation audit",
+        "credits", "degree progress", "course material", "lecture", "university regulations",
         "معدلي", "درجاتي", "درجات", "الحضور", "الغياب", "جدولي", "رقمي الجامعي", "رسومي",
-        "مدفوعاتي", "موادي", "امتحاني", "التقويم الأكاديمي", "سياسة الجامعة", "المعدل", "الجدول",
+        "مدفوعاتي", "موادي", "امتحاني", "التقويم الأكاديمي", "سياسة الجامعة", "المعدل", "الجدول", "الساعات المعتمدة", "المواد",
     )
     return any(term in text for term in lookup_terms)
 
