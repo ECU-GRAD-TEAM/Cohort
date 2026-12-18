@@ -76,7 +76,10 @@ class ChatStreamTests(unittest.TestCase):
         self.addCleanup(planner.stop)
 
     def stream(self, events):
-        with mock.patch.object(main.genai, "Client", lambda **_kwargs: FakeClient(events)):
+        async def audit_identity(_model, _messages, answer, _plan):
+            return answer
+
+        with mock.patch.object(main.genai, "Client", lambda **_kwargs: FakeClient(events)), mock.patch.object(main, "_verify_and_cite_answer", audit_identity):
             response = TestClient(main.app).post("/v1/chat/stream", json={"message": "What is my GPA?"}, headers=HEADERS)
         self.assertEqual(response.status_code, 200)
         return sse_events(response.text)
@@ -89,7 +92,7 @@ class ChatStreamTests(unittest.TestCase):
             text_delta(2, "is 3.50."),
         ])
 
-        self.assertEqual([e["text"] for e in events if e["type"] == "delta"], ["Your GPA ", "is 3.50."])
+        self.assertEqual([e["text"] for e in events if e["type"] == "delta"], ["Your GPA is 3.50."])
         self.assertEqual(events[-1]["type"], "done")
         self.assertNotIn("private reasoning", json.dumps(events))
 
@@ -97,6 +100,21 @@ class ChatStreamTests(unittest.TestCase):
         events = self.stream([InteractionCreatedEvent.model_construct(event_type="interaction.created"), thought_delta(0)])
 
         self.assertEqual(events[-1], {"type": "error", "message": "The assistant could not complete the request."})
+
+
+    def test_grounding_audit_receives_context_and_returns_corrected_answer(self):
+        async def fake_call(_model, messages, _plan):
+            self.assertIn("FACTUAL GROUNDING AND CITATION REQUIREMENTS", messages[0]["content"])
+            self.assertIn("[SOURCE 1]", messages[0]["content"])
+            self.assertIn("draft answer", messages[1]["content"])
+            return "The deadline is 20 September 2026. [SOURCE 1]"
+
+        messages = [{"role": "system", "content": "Evidence: [SOURCE 1] official deadline is 20 September 2026."}]
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            result = __import__("asyncio").run(main._verify_and_cite_answer(
+                "test-model", messages, "draft answer", main.OPTIMIZATION_DEFAULTS
+            ))
+        self.assertIn("[SOURCE 1]", result)
 
     def test_a_gemini_error_event_reports_an_error(self):
         events = self.stream([text_delta(0, "Partial"), ErrorEvent.model_validate({"event_type": "error", "error": {"message": "quota"}})])

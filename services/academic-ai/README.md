@@ -315,3 +315,14 @@ include `question`, `answer`, and `evidence`; optional fields are `case_id`, `ro
 and `language`. The runner writes claim-level labels and aggregate rates to
 `hallucination-results.json` (or the path passed with `--output`). It uses the
 configured Gemini key and can select a separate judge model with `--model`.
+
+
+## Evidence-grounded answers and citations
+
+Student and teaching-staff answers now use an explicit factual-grounding policy. University-specific claims must be supported by the current authenticated retrieval context; missing, ambiguous, conflicting, or incomplete evidence must be disclosed rather than guessed. Official document passages must retain their exact `[SOURCE n]` markers. Record-backed claims must cite an exact source label from the source catalogue (for example, `[Source: student_profile]`), and uploaded-file claims must identify the filename. The model must not invent source labels, URLs, dates, policies, or record values.
+
+A second Gemini pass audits every completed answer against the same evidence context before returning it. The streaming endpoints buffer the draft and emit the audited answer as a single text delta so an unchecked draft is not shown before the audit completes. If the audit call fails, the service preserves the draft but appends an explicit warning that university-specific details could not be verified. This second pass adds provider latency and token cost; it is a mitigation, not a formal guarantee of factual correctness.
+
+The response `sources` metadata remains available to API consumers alongside inline citations. Clients should display that source list near the answer and preserve the inline source markers. General educational explanations may use general knowledge, but must be kept separate from claims about Cohort policies or individual university records.
+
+The evidence auditor does not replace retrieval authorization, Postgres RLS, manual review, or the curated hallucination benchmark. Re-run the benchmark after model/prompt changes and compare both claim-level and answer-level rates on the same fixed dataset.

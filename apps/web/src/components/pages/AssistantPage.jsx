@@ -38,6 +38,7 @@ const toTurn = (message) => ({
   filter: 'General',
   text: message.content,
   limitations: message.role === 'assistant' ? message.limitations : undefined,
+  sources: message.role === 'assistant' ? message.sources : undefined,
 });
 
 export function AssistantPage() {
@@ -491,7 +492,7 @@ export function AssistantPage() {
             }
             if (event.type === 'done') {
               finished = true;
-              update({ limitations: event.limitations });
+              update({ limitations: event.limitations || [], sources: event.sources || [] });
             }
             if (event.type === 'error') {
               finished = true;
@@ -835,6 +836,19 @@ export function AssistantPage() {
                     {note}
                   </p>
                 ))}
+                {msg.sources?.length ? (
+                  <div className="mt-2 border-t border-[#EFE7DA]/80 pt-2" aria-label={t('Answer sources', 'مصادر الإجابة')}>
+                    <p className="mb-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#6E645D]">
+                      <BookOpen className="h-3 w-3 text-[#B81104]" aria-hidden="true" />
+                      {t('Sources', 'المصادر')}
+                    </p>
+                    <ul className="space-y-0.5 text-[11px] text-[#6E645D]" dir="auto">
+                      {msg.sources.map((source, index) => (
+                        <li key={source + index}>{source}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
                 {msg.source ? (
                   <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E645D] border-t border-[#EFE7DA]/80">
                     <span className="inline-flex items-center gap-1 font-semibold">
