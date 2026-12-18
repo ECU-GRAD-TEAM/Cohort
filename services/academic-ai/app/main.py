@@ -41,14 +41,14 @@ staff_record_retriever = StaffRecordRetriever()
 document_retriever = DocumentRetriever()
 
 app = FastAPI(
-    title=os.getenv("ACADEMIC_AI_TITLE", os.getenv("STUDENT_AI_TITLE", "Cohort Academic AI")),
-    version=os.getenv("STUDENT_AI_VERSION", "0.4.0"),
+    title=os.getenv("ACADEMIC_AI_TITLE", "Cohort Academic AI"),
+    version=os.getenv("ACADEMIC_AI_VERSION", os.getenv("STUDENT_AI_VERSION", "0.4.0")),
 )
 
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=int(os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000")))
+    content: str = Field(min_length=1, max_length=int(os.getenv("ACADEMIC_AI_MAX_MESSAGE_CHARS", os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000")))))
 
 
 class ChatAttachment(BaseModel):
@@ -61,10 +61,10 @@ class ChatAttachment(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=int(os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000")))
-    history: list[ChatMessage] = Field(default_factory=list, max_length=int(os.getenv("STUDENT_AI_MAX_HISTORY_MESSAGES", "20")))
+    message: str = Field(min_length=1, max_length=int(os.getenv("ACADEMIC_AI_MAX_MESSAGE_CHARS", os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000")))))
+    history: list[ChatMessage] = Field(default_factory=list, max_length=int(os.getenv("ACADEMIC_AI_MAX_HISTORY_MESSAGES", os.getenv("STUDENT_AI_MAX_HISTORY_MESSAGES", "20")))))
     language: Literal["auto", "en", "ar"] = "auto"
-    context: list[str] = Field(default_factory=list, max_length=int(os.getenv("STUDENT_AI_MAX_CONTEXT_ITEMS", "12")))
+    context: list[str] = Field(default_factory=list, max_length=int(os.getenv("ACADEMIC_AI_MAX_CONTEXT_ITEMS", os.getenv("STUDENT_AI_MAX_CONTEXT_ITEMS", "12")))))
     memory: dict = Field(default_factory=dict)
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=5)
 
@@ -645,6 +645,6 @@ async def chat_stream(
 
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host=os.getenv("STUDENT_AI_HOST", "127.0.0.1"),
-                port=_env_int("STUDENT_AI_PORT", 8001),
-                reload=_env_bool("STUDENT_AI_RELOAD", False))
+    uvicorn.run("app.main:app", host=os.getenv("ACADEMIC_AI_HOST", "127.0.0.1"),
+                port=_env_int("ACADEMIC_AI_PORT", 8001),
+                reload=_env_bool("ACADEMIC_AI_RELOAD", False))

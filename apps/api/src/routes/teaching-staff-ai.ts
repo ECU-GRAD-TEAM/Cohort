@@ -35,8 +35,8 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
   const api = app.withTypeProvider<ZodTypeProvider>();
 
   api.post("/teaching-staff-ai/chat", { schema: { body: ChatBody } }, async (request) => {
-    const serviceUrl = process.env.STUDENT_AI_SERVICE_URL;
-    const internalKey = process.env.STUDENT_AI_INTERNAL_KEY;
+    const serviceUrl = (process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL);
+    const internalKey = (process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY);
     if (!serviceUrl || !internalKey) {
       throw new ApiError(503, "internal", "The teaching staff assistant is not configured.");
     }
@@ -91,8 +91,8 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
     return parsed.data;
   });
   api.post("/teaching-staff-ai/chat/stream", { schema: { body: ChatBody } }, async (request, reply) => {
-    const serviceUrl = process.env.STUDENT_AI_SERVICE_URL;
-    const internalKey = process.env.STUDENT_AI_INTERNAL_KEY;
+    const serviceUrl = (process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL);
+    const internalKey = (process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY);
     if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The teaching staff assistant is not configured.");
     const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
     if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");

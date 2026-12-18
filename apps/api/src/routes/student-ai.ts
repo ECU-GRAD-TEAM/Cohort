@@ -94,8 +94,8 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
 
   type ChatInput = z.infer<typeof ChatBody>;
   async function prepareChat(request: FastifyRequest<{ Body: ChatInput }>) {
-    const serviceUrl = process.env.STUDENT_AI_SERVICE_URL;
-    const internalKey = process.env.STUDENT_AI_INTERNAL_KEY;
+    const serviceUrl = (process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL);
+    const internalKey = (process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY);
     if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The student assistant is not configured.");
     const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
     if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");

@@ -27,20 +27,20 @@ cp .env.example .env
 ```
 
 Set `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABASE_URL`, and
-`SUPABASE_PUBLISHABLE_KEY` in `.env`. The Supabase key must be a publishable key
+`SUPABASE_PUBLISHABLE_KEY` in `.env`. Keep the internal key identical to the API's `AI_INTERNAL_KEY`. The Supabase key must be a publishable key
 (or legacy anon key), never a secret/service-role key.
 
 Run the service with `python -m app.main`.
 
 ## Environment configuration
 
-See `.env.example` for the complete template.
+See `.env.example` for the chat-service template and `.env.ingestion.example` for the separate privileged ingestion-worker template. The service-role key belongs only in the ingestion worker environment.
 
 - `COHORT_AI_INTERNAL_KEY`: private service-to-service secret shared with Fastify.
-- `STUDENT_AI_TITLE`, `STUDENT_AI_VERSION`: FastAPI metadata.
-- `STUDENT_AI_HOST`, `STUDENT_AI_PORT`, `STUDENT_AI_RELOAD`: server settings.
-- `STUDENT_AI_MAX_MESSAGE_CHARS`, `STUDENT_AI_MAX_HISTORY_MESSAGES`,
-  `STUDENT_AI_MAX_CONTEXT_ITEMS`: request limits.
+- `ACADEMIC_AI_TITLE`, `ACADEMIC_AI_VERSION`: FastAPI metadata.
+- `ACADEMIC_AI_HOST`, `ACADEMIC_AI_PORT`, `ACADEMIC_AI_RELOAD`: server settings.
+- `ACADEMIC_AI_MAX_MESSAGE_CHARS`, `ACADEMIC_AI_MAX_HISTORY_MESSAGES`,
+  `ACADEMIC_AI_MAX_CONTEXT_ITEMS`: request limits. Legacy `STUDENT_AI_*` fallbacks remain for metadata and request limits only.
 - `SUPABASE_URL`: Supabase project URL.
 - `SUPABASE_PUBLISHABLE_KEY`: publishable key (legacy `SUPABASE_ANON_KEY` fallback accepted).
 - `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_VERSION`: Gemini configuration.
@@ -58,8 +58,9 @@ Its Vercel environment needs `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABA
 and `SUPABASE_PUBLISHABLE_KEY`; the other settings fall back to the defaults in
 `.env.example`. Never add `SUPABASE_SERVICE_ROLE_KEY` to it: only the ingestion worker
 uses that key. The `cohort` project (the API) points at this service with
-`STUDENT_AI_SERVICE_URL` (the production address) and `STUDENT_AI_INTERNAL_KEY`, which
-must hold the same value as `COHORT_AI_INTERNAL_KEY` here. Generate that key at random
+`AI_SERVICE_URL` (the production address) and `AI_INTERNAL_KEY`, which
+must hold the same value as `COHORT_AI_INTERNAL_KEY` here. Legacy `STUDENT_AI_SERVICE_URL` and
+`STUDENT_AI_INTERNAL_KEY` are accepted as fallbacks during deployment transition. Generate that key at random
 (`openssl rand -hex 32`); after changing either side, redeploy both projects.
 
 ## Student-record retrieval and authorization
@@ -268,6 +269,6 @@ The assistant supports permission-aware retrieval from published PDF and DOCX do
 
 ### Ingestion worker
 
-Copy `.env.ingestion.example` to a separate worker-only environment and configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, and `AI_DOCUMENTS_BUCKET` there. Do not load that file into the student chat service. Never add the service-role key to the FastAPI chat service or browser. Upload source files to the private `university-documents` bucket, create the corresponding `documents` and `document_versions` rows through the university's authorized document workflow, and set `storage_path`, `published_at`, `effective_from`, and the document's published status. Then run `python -m app.shared.document_ingestion`. The worker extracts page-aware PDF text and DOCX paragraphs/tables, chunks content with overlap, generates 1024-dimensional retrieval-document embeddings, and writes chunk/embedding rows. It is idempotent for unchanged content hashes. For scanned PDFs or pages with fewer than `AI_DOCUMENT_OCR_MIN_TEXT_CHARS` extracted characters, it renders the page with PyMuPDF and transcribes it with Gemini Vision (`GEMINI_OCR_MODEL`, default `gemini-2.5-flash`). OCR can be disabled with `AI_DOCUMENT_OCR_ENABLED=false`. If OCR fails for a page, that document version is not marked indexed; the worker stops rather than silently indexing incomplete text. Review OCR output for critical legal/financial policy documents before publication.
+Copy `.env.ingestion.example` to a separate worker-only environment and configure the variables listed there, including `SUPABASE_SERVICE_ROLE_KEY`. The ingestion example is intentionally separate from `.env.example` so the privileged key is not copied into the chat runtime. Do not load that file into the student chat service. Never add the service-role key to the FastAPI chat service or browser. Upload source files to the private `university-documents` bucket, create the corresponding `documents` and `document_versions` rows through the university's authorized document workflow, and set `storage_path`, `published_at`, `effective_from`, and the document's published status. Then run `python -m app.shared.document_ingestion`. The worker extracts page-aware PDF text and DOCX paragraphs/tables, chunks content with overlap, generates 1024-dimensional retrieval-document embeddings, and writes chunk/embedding rows. It is idempotent for unchanged content hashes. For scanned PDFs or pages with fewer than `AI_DOCUMENT_OCR_MIN_TEXT_CHARS` extracted characters, it renders the page with pypdfium2 and transcribes it with Gemini Vision (`GEMINI_OCR_MODEL`, default `gemini-2.5-flash`). OCR can be disabled with `AI_DOCUMENT_OCR_ENABLED=false`. If OCR fails for a page, that document version is not marked indexed; the worker stops rather than silently indexing incomplete text. Review OCR output for critical legal/financial policy documents before publication.
 
 The bucket is private and student reads are restricted to published, effective document versions visible under the linked document's RLS policy. The ingestion worker is a privileged server-side process; isolate it from the student-facing API and do not expose its credentials.
