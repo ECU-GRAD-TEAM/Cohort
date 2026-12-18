@@ -23,6 +23,7 @@ python -m venv .venv
 .venv/Scripts/activate  # Windows
 # or: source .venv/bin/activate  # macOS/Linux and GitHub Codespaces
 pip install -e .
+pip install -e ".[dev]" # install optional dependencies
 cp .env.example .env
 ```
 
