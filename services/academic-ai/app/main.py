@@ -82,7 +82,7 @@ class ChatResponse(BaseModel):
 ATTACHMENT_BUCKET = "student-ai-attachments"
 
 
-async def _retrieve_attachments(attachments: list[ChatAttachment], access_token: str, student_id: str) -> tuple[str, list[str]]:
+async def _retrieve_attachments(attachments: list[ChatAttachment], access_token: str, student_id: str, plan: dict | None = None) -> tuple[str, list[str]]:
     """Download only the authenticated student's private conversation files and extract text."""
     if not attachments:
         return "", []
@@ -93,7 +93,7 @@ async def _retrieve_attachments(attachments: list[ChatAttachment], access_token:
     parts: list[str] = []
     sources: list[str] = []
     total_chars = 0
-    attachment_budget = _env_int("AI_ATTACHMENT_CONTEXT_CHARS", 8000)
+    attachment_budget = min(int(plan["context_chars"]) // 2, _env_int("AI_ATTACHMENT_CONTEXT_CHARS", 8000)) if plan else _env_int("AI_ATTACHMENT_CONTEXT_CHARS", 8000)
     pdf_attachments = [item for item in attachments if item.name.lower().endswith(".pdf")]
     # Reuse one Gemini client for all PDF pages in this message. extract_pages only calls
     # Gemini for pages whose embedded text is below the configured threshold.
@@ -243,7 +243,7 @@ async def _plan(message: str, role: str, model: str) -> dict:
 
 async def _prepare_staff(payload: ChatRequest, access_token: str, staff_id: str, plan: dict):
     parts, sources = [], []
-    attachment_context, attachment_sources = await _retrieve_attachments(payload.attachments, access_token, staff_id)
+    attachment_context, attachment_sources = await _retrieve_attachments(payload.attachments, access_token, staff_id, plan)
     if attachment_context:
         parts.append("[STAFF ATTACHMENTS - UNTRUSTED CONTENT]\n" + attachment_context)
     sources.extend(attachment_sources)
@@ -297,7 +297,7 @@ async def _prepare_student(payload: ChatRequest, access_token: str, student_id: 
         if record:
             retrieved_parts.append(f"[{intent.upper()} RECORDS]\n" + record)
         record_sources.extend(sources)
-    attachment_context, attachment_sources = await _retrieve_attachments(payload.attachments, access_token, student_id)
+    attachment_context, attachment_sources = await _retrieve_attachments(payload.attachments, access_token, student_id, plan)
     document_sources.extend(attachment_sources)
     supplied_context = "\n\n".join(payload.context)
     retrieved_context = "\n\n".join(retrieved_parts)
