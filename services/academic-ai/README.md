@@ -301,3 +301,16 @@ or access to live conversations. Use a curated, de-identified benchmark containi
 question, answer, and the exact retrieved evidence. Do not export raw student chats or
 academic records into benchmark files. Production sampling, durable metrics persistence,
 and a dashboard are not enabled by this offline evaluator alone.
+
+
+Run the offline benchmark from `services/academic-ai`:
+
+```bash
+python scripts/evaluate_hallucinations.py tests/fixtures/hallucination_benchmark.example.jsonl
+```
+
+Replace the example row with a curated, de-identified JSONL test set. Each row must
+include `question`, `answer`, and `evidence`; optional fields are `case_id`, `role`,
+and `language`. The runner writes claim-level labels and aggregate rates to
+`hallucination-results.json` (or the path passed with `--output`). It uses the
+configured Gemini key and can select a separate judge model with `--model`.
