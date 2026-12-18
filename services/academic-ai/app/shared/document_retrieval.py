@@ -16,7 +16,7 @@ import httpx
 from google import genai
 from google.genai import types
 
-from app.student.academic_records import RecordRetrievalError
+from app.shared.errors import RecordRetrievalError
 
 
 EMBEDDING_MODEL = "gemini-embedding-001"
