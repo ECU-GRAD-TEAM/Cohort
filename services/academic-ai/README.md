@@ -73,11 +73,14 @@ key. For each authenticated chat request:
    private service-to-service channel, protected by `COHORT_AI_INTERNAL_KEY`.
 3. FastAPI uses the publishable key plus that student's JWT to query the Supabase Data API.
    PostgreSQL grants and RLS policies remain the row-level authorization boundary.
-4. Python uses fixed, allow-listed table and column selections. Gemini classifies the
-   message into zero or more supported record intents; it never generates SQL, table names,
-   IDs, or filters.
-5. Python retrieves each selected record category and passes the resulting context to
-   Gemini to compose the answer.
+4. Gemini classifies the request into zero or more role-allow-listed record intents and
+   produces a semantic response plan. The plan adapts answer depth, output-token budget,
+   context budget, and relevant conversation history to the task; no local keyword, phrase,
+   punctuation, or message-length rules determine intent or answer length. Gemini never
+   generates SQL, table names, IDs, or filters.
+5. Python validates classifier output against student/staff intent allowlists, retrieves
+   each selected category using the authenticated caller JWT, and passes bounded context to
+   Gemini to compose the answer using the same semantic response plan.
 
 Supported personal record intents include profile (including the official institutional ID/student number), GPA/CGPA, attendance, published grades, course enrollments, the student's assigned timetable, degree progress, academic standing, exam schedule, course resources, assessment results, academic calendar, support requests, appointments, notifications, emergency alerts, events, announcements, lost-and-found listings, surveys, graduation audits, the student's officially assigned specialization with related curriculum and own elective-selection records, and the student's official course history across terms including repeated attempts, and the student's official financial summary and transaction history by academic term, and the student's assignment assessments, own submission status and released marks/feedback. Multiple categories can be retrieved
 for one message. Classification is performed by Gemini only; there is no local keyword
@@ -141,9 +144,11 @@ This does not replace a review of Google's data handling and retention terms.
 The FastAPI `/v1/chat` endpoint returns one complete JSON response. Provider requests
 are asynchronous, but token-by-token streaming is not exposed to Fastify or React.
 
-Current scope includes conversational tutoring and read-only retrieval of the supported personal record categories above. Official-document RAG citations, conversation
-persistence, selective memory, budgets, audit persistence, and provider privacy controls
-remain outside this service's current implementation.
+Current scope includes conversational tutoring, Gemini-only semantic retrieval planning,
+adaptive context/history/output budgets, and read-only retrieval of the supported personal
+record categories above. The service exposes both non-streaming and streaming chat endpoints.
+Conversation persistence, audit persistence, and provider privacy controls remain outside
+this service's current implementation.
 
 
 ## Student financial summary
