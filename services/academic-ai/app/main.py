@@ -199,20 +199,81 @@ def _requests_another_students_record(message: str) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
-def _conversation_transcript(messages: list[dict]) -> str:
-    """Bound history to the latest three exchanges and limit each old turn."""
+def _request_profile(message: str) -> dict[str, int]:
+    """Estimate task demand so simple questions do not pay for complex-task prompts."""
+    text = message.strip().lower()
+    words = re.findall(r"\\w+", text)
+    complexity = len(words)
+    detail_signals = (
+        "explain in detail", "step by step", "compare", "comparison", "analyze",
+        "analysis", "plan", "roadmap", "summarize this document", "review all",
+        "اشرح بالتفصيل", "قارن", "حلل", "خطوة بخطوة", "خطة", "لخص المستند",
+    )
+    followup_signals = (
+        "that", "those", "it", "them", "same", "why", "how so", "continue",
+        "more", "elaborate", "what about", "وده", "دي", "ذلك", "هذا", "كمل",
+        "وضح", "ليه", "ازاي",
+    )
+    asks_for_detail = any(signal in text for signal in detail_signals)
+    is_followup = any(signal in text for signal in followup_signals)
+    multi_part = len(re.findall(r"\\b(and|also|then|plus|first|second|third)\\b|[?؟]", text)) >= 2
+    if asks_for_detail or multi_part or complexity > 70:
+        tier = "complex"
+    elif is_followup or complexity > 24:
+        tier = "medium"
+    else:
+        tier = "simple"
+    return {
+        "output_tokens": {"simple": 256, "medium": 640, "complex": 1400}[tier],
+        "context_chars": {"simple": 4500, "medium": 12000, "complex": 28000}[tier],
+        "history_chars": {"simple": 1200, "medium": 4200, "complex": 9000}[tier],
+        "history_messages": {"simple": 2, "medium": 4, "complex": 8}[tier],
+    }
+
+
+def _conversation_transcript(messages: list[dict], profile: dict[str, int]) -> str:
+    """Keep recent turns within a request-specific history budget."""
     labels = {"user": "Student", "assistant": "Cohort assistant"}
-    conversation = [item for item in messages if item["role"] in labels][-6:]
-    return "\n\n".join(
-        f'{labels[item["role"]]}:\n{item["content"][:1200]}'
-        for item in conversation
+    conversation = [item for item in messages if item.get("role") in labels]
+    current = conversation[-1:] if conversation else []
+    history = conversation[:-1][-profile["history_messages"]:]
+    selected: list[dict] = []
+    used = 0
+    # Prefer recent context; keep whole turns rather than cutting sentences mid-thought.
+    for item in reversed(history):
+        content = str(item.get("content", "")).strip()
+        cost = len(content)
+        if used + cost > profile["history_chars"]:
+            continue
+        selected.append(item)
+        used += cost
+    selected.reverse()
+    selected.extend(current)
+    return "\\n\\n".join(
+        f'{labels[item["role"]]}:\\n{item["content"]}' for item in selected
     )
 
 
-def _cap_context(context: str, limit: int = 24_000) -> str:
+def _cap_context(context: str, message: str) -> str:
+    """Apply a task-sized context budget, preserving complete source chunks where possible."""
+    limit = _request_profile(message)["context_chars"]
     if len(context) <= limit:
         return context
-    return context[:limit] + "\n[Context truncated to control prompt size.]"
+    clipped = context[:limit]
+    # Avoid cutting in the middle of a serialized source/record when a boundary is nearby.
+    boundary = max(clipped.rfind("\\n\\n"), clipped.rfind("\\n"))
+    if boundary > limit * 0.75:
+        clipped = clipped[:boundary]
+    return clipped + "\\n[Additional retrieved context omitted; answer only from the evidence retained.]"
+
+
+def _generation_config(message: str) -> dict:
+    profile = _request_profile(message)
+    configured_ceiling = _env_int("GEMINI_MAX_OUTPUT_TOKENS", 2048)
+    return {
+        "thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal"),
+        "max_output_tokens": min(profile["output_tokens"], configured_ceiling),
+    }
 
 
 async def _call_gemini(model: str, messages: list[dict]) -> str:
@@ -283,7 +344,7 @@ async def staff_chat(
         context, sources = await staff_record_retriever.retrieve(
             _staff_intent(payload.message), x_cohort_staff_access_token, staff_id
         )
-        context = _cap_context(context)
+        context = _cap_context(context, payload.message)
         system = (
             "You are Cohort's teaching staff assistant. Be concise: answer the exact question first, usually in 1-3 sentences; avoid repetition and unsolicited background. Expand only when asked or required. Help instructors plan teaching, understand "
             "their assigned courses, review assessment/submission/grade/attendance summaries, prepare "
@@ -382,16 +443,13 @@ async def staff_chat_stream(
             messages = [{"role": "system", "content": system}]
             messages += [{"role": item.role, "content": item.content} for item in payload.history]
             messages.append({"role": "user", "content": payload.message})
-            generation_config = {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")}
-            max_tokens = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1200").strip()
-            if max_tokens:
-                generation_config["max_output_tokens"] = int(max_tokens)
+            generation_config = _generation_config(payload.message)
             client = genai.Client(
                 api_key=os.environ["GEMINI_API_KEY"],
                 http_options={"api_version": os.getenv("GEMINI_API_VERSION", "v1")},
             )
             stream = await client.aio.interactions.create(
-                model=model, input=_conversation_transcript(messages),
+                model=model, input=_conversation_transcript(messages, _request_profile(payload.message)),
                 system_instruction=system, generation_config=generation_config,
                 store=False, stream=True,
             )
@@ -605,10 +663,7 @@ async def chat_stream(
             messages = [{"role": "system", "content": system}]
             messages += [{"role": item.role, "content": item.content} for item in payload.history]
             messages.append({"role": "user", "content": payload.message})
-            generation_config = {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")}
-            max_tokens = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1200").strip()
-            if max_tokens:
-                generation_config["max_output_tokens"] = int(max_tokens)
+            generation_config = _generation_config(payload.message)
             client = genai.Client(
                 api_key=os.environ["GEMINI_API_KEY"],
                 http_options={"api_version": os.getenv("GEMINI_API_VERSION", "v1")},
