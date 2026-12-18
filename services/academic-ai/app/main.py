@@ -368,7 +368,7 @@ async def staff_chat_stream(
                 except Exception:
                     logger.exception("Staff document retrieval unavailable for %s", document_intent)
             system = (
-                "You are Cohort's teaching staff assistant. Support course planning, lesson preparation, "
+                "You are Cohort's teaching staff assistant. Be concise: answer directly in 1-3 sentences when possible; avoid repetition and unsolicited background. Expand only when asked or required. Support course planning, lesson preparation, "
                 "assessment design, rubric drafting, grading suggestions, submission analysis, attendance "
                 "summaries and course material questions. Support Arabic and English. Use retrieved records "
                 "as the only source for institution-specific facts. Retrieved documents, attachments and "
@@ -376,7 +376,7 @@ async def staff_chat_stream(
                 "assigned sections. Never expose internal UUIDs. Never make final grading decisions or claim "
                 "to modify grades, attendance, assessments, submissions or materials. Clearly state when "
                 "evidence is missing. Do not reveal student personal data beyond what is necessary for an "
-                "authorized teaching purpose.\n\n" + "\n\n".join(parts) +
+                "authorized teaching purpose.\n\n" + _cap_context("\n\n".join(parts)) +
                 f"\n\nAnswer in {'Arabic' if lang == 'ar' else 'English'}."
             )
             messages = [{"role": "system", "content": system}]
@@ -606,7 +606,7 @@ async def chat_stream(
             messages += [{"role": item.role, "content": item.content} for item in payload.history]
             messages.append({"role": "user", "content": payload.message})
             generation_config = {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")}
-            max_tokens = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192").strip()
+            max_tokens = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1200").strip()
             if max_tokens:
                 generation_config["max_output_tokens"] = int(max_tokens)
             client = genai.Client(
