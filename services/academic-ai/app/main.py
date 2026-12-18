@@ -25,7 +25,7 @@ from fastapi.responses import StreamingResponse
 from google import genai
 from pydantic import BaseModel, Field
 
-from app.shared.intent_detection import classify_intents
+from app.shared.intent_detection import classify_request
 from app.student.academic_records import RecordRetrievalError, StudentRecordRetriever
 from app.staff.teaching_records import StaffRecordRetrievalError, StaffRecordRetriever
 from app.shared.document_retrieval import DOCUMENT_INTENTS, DocumentRetriever
@@ -186,171 +186,55 @@ def _language(text: str, requested: str) -> str:
     return "ar" if re.search(r"[\u0600-\u06ff]", text) else "en"
 
 
-def _requests_another_students_record(message: str) -> bool:
-    """Prevent a student query about a peer from ever retrieving the caller's own records."""
-    text = re.sub(r"[^\\w@.'’-]+", " ", message.lower()).strip()
-    patterns = (
-        r"\b(?:another|other|someone else'?s?|my friend'?s?|my classmate'?s?|a classmate'?s?|that student'?s?)\\b.{0,100}\\b(?:gpa|cgpa|grades?|marks?|attendance|academic record|student id)\\b",
-        r"\b(?:gpa|cgpa|grades?|marks?|attendance|academic record)\b.{0,100}\b(?:of|for)\s+(?:another student|my friend|my classmate|(?!me\b|my\b|myself\b|us\b|our\b)[a-z][\w-]+)\b",
-        r"\b(?:what is|show me|tell me)\\b.{0,80}\\b(?:[a-z][\\w'-]+)'s\\s+(?:gpa|cgpa|grades?|marks?|attendance)\\b",
-        r"(?:زميلي|زميلتي|صديقي|صديقتي|طالب آخر|طالبة أخرى|طالب تاني|طالبة تانية).{0,100}(?:المعدل|التقدير|الدرجات|الغياب|الحضور|السجل الأكاديمي)",
-        r"(?:معدل|درجات|تقدير|حضور|غياب).{0,100}(?:زميلي|زميلتي|صديقي|صديقتي|طالب آخر|طالبة أخرى|طالب تاني|طالبة تانية)",
-    )
-    return any(re.search(pattern, text) for pattern in patterns)
+OPTIMIZATION_DEFAULTS = {"depth":"standard","format":"prose","output_tokens":1024,"context_chars":16000,"history_chars":6000,"history_messages":8}
 
-
-def _request_profile(message: str) -> dict[str, int]:
-    """Estimate task demand so simple questions do not pay for complex-task prompts."""
-    text = message.strip().lower()
-    words = re.findall(r"\w+", text)
-    complexity = len(words)
-    detail_signals = (
-        "explain in detail", "step by step", "compare", "comparison", "analyze",
-        "analysis", "plan", "roadmap", "summarize this document", "review all",
-        "اشرح بالتفصيل", "قارن", "حلل", "خطوة بخطوة", "خطة", "لخص المستند",
-    )
-    followup_signals = (
-        "that", "those", "it", "them", "same", "why", "how so", "continue",
-        "more", "elaborate", "what about", "وده", "دي", "ذلك", "هذا", "كمل",
-        "وضح", "ليه", "ازاي",
-    )
-    structured_signals = (
-        "timetable", "schedule", "grades", "attendance", "transactions", "roster",
-        "assessments", "assignments", "courses", "list", "history", "compare",
-        "الجدول", "درجات", "الحضور", "المعاملات", "المقررات", "التكليفات",
-    )
-    asks_for_detail = any(signal in text for signal in detail_signals)
-    is_followup = any(re.search(r"\b" + re.escape(signal) + r"\b", text) for signal in followup_signals if signal.isascii()) or any(
-        signal in text for signal in followup_signals if not signal.isascii()
-    )
-    structured_answer = any(signal in text for signal in structured_signals)
-    multi_part = len(re.findall(r"\b(and|also|then|plus|first|second|third)\\b|[?؟]", text)) >= 2
-    if asks_for_detail or multi_part or complexity > 70:
-        tier = "complex"
-    elif is_followup or structured_answer or complexity > 24:
-        tier = "medium"
-    else:
-        tier = "simple"
-    return {
-        "output_tokens": {"simple": 256, "medium": 640, "complex": 1400}[tier],
-        "context_chars": {"simple": 4500, "medium": 12000, "complex": 28000}[tier],
-        "history_chars": {"simple": 1200, "medium": 4200, "complex": 9000}[tier],
-        "history_messages": {"simple": 2, "medium": 4, "complex": 8}[tier],
-    }
-
-
-def _conversation_transcript(messages: list[dict], profile: dict[str, int]) -> str:
-    """Keep recent turns within a request-specific history budget."""
+def _conversation_transcript(messages: list[dict], plan: dict | None = None) -> str:
+    budget = plan or OPTIMIZATION_DEFAULTS
     labels = {"user": "Student", "assistant": "Cohort assistant"}
     conversation = [item for item in messages if item.get("role") in labels]
-    current = conversation[-1:] if conversation else []
-    history = conversation[:-1][-profile["history_messages"]:]
-    selected: list[dict] = []
-    used = 0
-    # Prefer recent context; keep whole turns rather than cutting sentences mid-thought.
-    for item in reversed(history):
+    if not conversation:
+        return ""
+    selected, used = [], 0
+    for item in reversed(conversation[:-1]):
         content = str(item.get("content", "")).strip()
-        cost = len(content)
-        if used + cost > profile["history_chars"]:
-            continue
-        selected.append(item)
-        used += cost
+        if len(selected) < int(budget["history_messages"]) and used + len(content) <= int(budget["history_chars"]):
+            selected.append(item)
+            used += len(content)
     selected.reverse()
-    selected.extend(current)
-    return "\n\n".join(
-        f'{labels[item["role"]]}:\n{item["content"]}' for item in selected
-    )
+    selected.append(conversation[-1])
+    return "\n\n".join(f'{labels[item["role"]]}:\n{item["content"]}' for item in selected)
 
-
-def _cap_context(context: str, message: str) -> str:
-    """Apply a task-sized context budget, preserving complete source chunks where possible."""
-    limit = _request_profile(message)["context_chars"]
+def _cap_context(context: str, plan: dict | None = None) -> str:
+    limit = int((plan or OPTIMIZATION_DEFAULTS)["context_chars"])
     if len(context) <= limit:
         return context
     clipped = context[:limit]
-    # Avoid cutting in the middle of a serialized source/record when a boundary is nearby.
     boundary = max(clipped.rfind("\n\n"), clipped.rfind("\n"))
     if boundary > limit * 0.75:
         clipped = clipped[:boundary]
     return clipped + "\n[Additional retrieved context omitted; answer only from the evidence retained.]"
 
+def _response_guidance(plan: dict) -> str:
+    depth = {"concise":"Be brief while fully answering the request.","standard":"Give a complete answer at the level the task requires.","detailed":"Provide thorough reasoning, steps, examples and qualifications required by the task; do not pad."}[plan["depth"]]
+    format_hint = {"prose":"Use natural prose unless a list improves clarity.","steps":"Use ordered steps for processes.","bullets":"Use compact bullets for distinct items.","table":"Use a table only when it improves comparison."}[plan["format"]]
+    return f"Gemini semantic response plan: {depth} {format_hint}"
 
-def _response_guidance(message: str) -> str:
-    profile = _request_profile(message)
-    if profile["output_tokens"] <= 256:
-        return "Response style: give the direct answer in one short sentence or a compact phrase. No introduction, recap, headings, or extra tips unless essential."
-    if profile["output_tokens"] <= 640:
-        return "Response style: answer first, then give only the key explanation or a few useful bullets. Avoid repetition and generic openings or conclusions."
-    return "Response style: organize the multi-part answer clearly, cover each requested part, and include necessary reasoning/evidence. Do not add unrelated background or repeat the conclusion."
+def _generation_config(plan: dict | None = None) -> dict:
+    budget = plan or OPTIMIZATION_DEFAULTS
+    return {"thinking_level":os.getenv("GEMINI_THINKING_LEVEL","minimal"),"max_output_tokens":min(int(budget["output_tokens"]),_env_int("GEMINI_MAX_OUTPUT_TOKENS",4096))}
 
-
-def _should_classify_student_request(message: str) -> bool:
-    """Avoid a second Gemini call for ordinary tutoring and conversational requests."""
-    text = message.lower()
-    lookup_terms = (
-        "my gpa", "my grade", "my grades", "my attendance", "my schedule", "my timetable",
-        "my enrollment", "my courses", "my student id", "my student number", "my balance",
-        "my payment", "my assignment", "my submission", "my appointment", "my profile",
-        "gpa", "cgpa", "grade", "grades", "attendance", "timetable", "schedule", "enrollment",
-        "student id", "student number", "balance", "payment", "assignment", "submission",
-        "appointment", "profile", "academic calendar", "registration deadline", "university policy",
-        "tuition fee", "course catalog", "exam schedule", "office hours", "graduation audit",
-        "credits", "degree progress", "course material", "lecture", "university regulations",
-        "معدلي", "درجاتي", "درجات", "الحضور", "الغياب", "جدولي", "رقمي الجامعي", "رسومي",
-        "مدفوعاتي", "موادي", "امتحاني", "التقويم الأكاديمي", "سياسة الجامعة", "المعدل", "الجدول", "الساعات المعتمدة", "المواد",
-    )
-    return any(term in text for term in lookup_terms)
-
-
-def _generation_config(message: str) -> dict:
-    profile = _request_profile(message)
-    configured_ceiling = _env_int("GEMINI_MAX_OUTPUT_TOKENS", 2048)
-    return {
-        "thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal"),
-        "max_output_tokens": min(profile["output_tokens"], configured_ceiling),
-    }
-
-
-async def _call_gemini(model: str, messages: list[dict]) -> str:
+async def _call_gemini(model: str, messages: list[dict], plan: dict | None = None) -> str:
     system_instruction = next((item["content"] for item in messages if item["role"] == "system"), "")
-    current_message = str(messages[-1].get("content", "")) if messages else ""
-    profile = _request_profile(current_message)
-    transcript = _conversation_transcript(messages, profile)
-    generation_config = _generation_config(current_message)
-
-    client = genai.Client(
-        api_key=os.environ["GEMINI_API_KEY"],
-        http_options={"api_version": os.getenv("GEMINI_API_VERSION", "v1")},
-    )
+    transcript = _conversation_transcript(messages, plan)
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"],http_options={"api_version":os.getenv("GEMINI_API_VERSION","v1")})
     try:
-        interaction = await client.aio.interactions.create(
-            model=model, input=transcript, system_instruction=system_instruction,
-            generation_config=generation_config, store=False,
-        )
+        interaction = await client.aio.interactions.create(model=model,input=transcript,system_instruction=system_instruction,generation_config=_generation_config(plan),store=False)
     finally:
         await client.aio.aclose()
     answer = interaction.output_text
     if not answer:
         raise ValueError("Gemini returned an empty response.")
     return answer
-
-
-
-def _staff_intent(message: str) -> str:
-    text = message.lower()
-    groups = {
-        "attendance": ("attendance", "absent", "absence", "الحضور", "الغياب"),
-        "grading": ("grade", "grading", "mark", "score", "rubric", "feedback", "درجات", "تصحيح", "تقييم"),
-        "submissions": ("submission", "submitted", "late work", "واجبات مسلمة", "التسليم"),
-        "assessments": ("assessment", "exam", "quiz", "test", "due date", "امتحان", "اختبار"),
-        "materials": ("material", "lecture note", "slides", "course file", "مادة", "محاضرة"),
-        "courses": ("course", "section", "class", "teaching", "مقرر", "شعبة", "تدريس"),
-    }
-    for intent, terms in groups.items():
-        if any(term in text for term in terms):
-            return intent
-    return "overview"
-
 
 @app.post("/v1/staff/chat", response_model=ChatResponse)
 async def staff_chat(
