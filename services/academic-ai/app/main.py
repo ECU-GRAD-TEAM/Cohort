@@ -202,7 +202,7 @@ def _requests_another_students_record(message: str) -> bool:
 def _request_profile(message: str) -> dict[str, int]:
     """Estimate task demand so simple questions do not pay for complex-task prompts."""
     text = message.strip().lower()
-    words = re.findall(r"\\w+", text)
+    words = re.findall(r"\w+", text)
     complexity = len(words)
     detail_signals = (
         "explain in detail", "step by step", "compare", "comparison", "analyze",
@@ -216,7 +216,7 @@ def _request_profile(message: str) -> dict[str, int]:
     )
     asks_for_detail = any(signal in text for signal in detail_signals)
     is_followup = any(signal in text for signal in followup_signals)
-    multi_part = len(re.findall(r"\\b(and|also|then|plus|first|second|third)\\b|[?؟]", text)) >= 2
+    multi_part = len(re.findall(r"\b(and|also|then|plus|first|second|third)\b|[?؟]", text)) >= 2
     if asks_for_detail or multi_part or complexity > 70:
         tier = "complex"
     elif is_followup or complexity > 24:
@@ -278,11 +278,10 @@ def _generation_config(message: str) -> dict:
 
 async def _call_gemini(model: str, messages: list[dict]) -> str:
     system_instruction = next((item["content"] for item in messages if item["role"] == "system"), "")
-    transcript = _conversation_transcript(messages)
-    generation_config = {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")}
-    max_output_tokens = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1200").strip()
-    if max_output_tokens:
-        generation_config["max_output_tokens"] = int(max_output_tokens)
+    current_message = str(messages[-1].get("content", "")) if messages else ""
+    profile = _request_profile(current_message)
+    transcript = _conversation_transcript(messages, profile)
+    generation_config = _generation_config(current_message)
 
     client = genai.Client(
         api_key=os.environ["GEMINI_API_KEY"],
