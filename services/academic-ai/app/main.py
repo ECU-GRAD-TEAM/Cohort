@@ -80,7 +80,6 @@ class ChatResponse(BaseModel):
 
 
 ATTACHMENT_BUCKET = "student-ai-attachments"
-MAX_ATTACHMENT_CONTEXT_CHARS = 12_000
 
 
 async def _retrieve_attachments(attachments: list[ChatAttachment], access_token: str, student_id: str, message: str = "") -> tuple[str, list[str]]:
