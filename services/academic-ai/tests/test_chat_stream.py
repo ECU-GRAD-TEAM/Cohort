@@ -60,12 +60,20 @@ class ChatStreamTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-        async def no_intents(_message, _model_call):
-            return []
+        async def no_retrieval_plan(_message, _role, _model):
+            return {
+                "intents": [],
+                "depth": "standard",
+                "format": "prose",
+                "output_tokens": 1024,
+                "context_chars": 16000,
+                "history_chars": 6000,
+                "history_messages": 8,
+            }
 
-        intents = mock.patch.object(main, "classify_intents", no_intents)
-        intents.start()
-        self.addCleanup(intents.stop)
+        planner = mock.patch.object(main, "_plan", no_retrieval_plan)
+        planner.start()
+        self.addCleanup(planner.stop)
 
     def stream(self, events):
         with mock.patch.object(main.genai, "Client", lambda **_kwargs: FakeClient(events)):

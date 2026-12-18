@@ -11,9 +11,9 @@ from app.shared.intent_detection import (
 )
 
 
-def test_parse_plan_accepts_valid_semantic_plan_and_bounds_budgets():
+def test_parse_plan_accepts_only_fully_valid_intent_lists_and_bounds_budgets():
     parsed = _parse_plan(json.dumps({
-        "intents": ["gpa", "grades", "gpa", "not_an_intent"],
+        "intents": ["gpa", "grades", "gpa"],
         "response_plan": {
             "depth": "detailed",
             "format": "table",
@@ -33,7 +33,7 @@ def test_parse_plan_accepts_valid_semantic_plan_and_bounds_budgets():
     assert parsed["history_messages"] == 4
 
 
-def test_parse_plan_rejects_mixed_role_intents_and_invalid_plan_values():
+def test_parse_plan_fails_closed_for_mixed_role_or_unknown_intents():
     parsed = _parse_plan(json.dumps({
         "intents": ["gpa", "roster"],
         "response_plan": {"depth": "verbose", "format": "xml", "output_tokens": True},
