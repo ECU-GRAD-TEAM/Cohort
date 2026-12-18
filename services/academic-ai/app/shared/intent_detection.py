@@ -5,7 +5,7 @@ import re
 from typing import Awaitable, Callable
 
 STUDENT_INTENTS = frozenset("""institutional_knowledge course_content profile gpa attendance grades enrollments timetable degree_progress academic_standing course_catalog exam_schedule course_resources assessment_results academic_calendar support_requests appointments notifications emergency_alerts student_events announcements lost_and_found surveys graduation_audit student_specialization student_course_history student_financial_summary student_financial_transactions assignments instructor_office_hours complaints_incidents""".split())
-STAFF_INTENTS = frozenset("""overview teaching courses roster students attendance grading submissions assessments materials""".split())
+STAFF_INTENTS = frozenset("""overview teaching courses roster students attendance grading submissions assessments materials office_hours appointments""".split())
 DEPTHS = frozenset({"concise", "standard", "detailed"})
 FORMATS = frozenset({"prose", "steps", "bullets", "table"})
 ModelCall = Callable[[list[dict[str, str]]], Awaitable[str]]
@@ -31,7 +31,7 @@ def _parse_plan(raw: str, role: str) -> dict:
     try:
         parsed = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
-        cleaned = re.sub(r"^\\s*```(?:json)?\\s*|\\s*```\\s*$", "", raw, flags=re.I)
+        cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw, flags=re.I)
         try:
             parsed = json.loads(cleaned)
         except (json.JSONDecodeError, TypeError):
@@ -51,5 +51,5 @@ async def classify_request(message: str, role: str, model_call: ModelCall) -> di
     """Ask Gemini to classify retrieval needs and optimize response/context budgets."""
     if role not in {"student", "staff"}:
         raise ValueError("Unsupported academic assistant role.")
-    raw = await model_call([{"role": "system", "content": PLANNING_INSTRUCTIONS + f"\\n\\nAuthenticated assistant role: {role}."}, {"role": "user", "content": message}])
+    raw = await model_call([{"role": "system", "content": PLANNING_INSTRUCTIONS + f"\n\nAuthenticated assistant role: {role}."}, {"role": "user", "content": message}])
     return _parse_plan(raw, role)
