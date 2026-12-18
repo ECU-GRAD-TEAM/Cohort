@@ -48,7 +48,7 @@ app = FastAPI(
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=int(os.getenv("ACADEMIC_AI_MAX_MESSAGE_CHARS", os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000")))))
+    content: str = Field(min_length=1, max_length=int(os.getenv("ACADEMIC_AI_MAX_MESSAGE_CHARS", os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000"))))
 
 
 class ChatAttachment(BaseModel):
@@ -61,10 +61,10 @@ class ChatAttachment(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=int(os.getenv("ACADEMIC_AI_MAX_MESSAGE_CHARS", os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000")))))
-    history: list[ChatMessage] = Field(default_factory=list, max_length=int(os.getenv("ACADEMIC_AI_MAX_HISTORY_MESSAGES", os.getenv("STUDENT_AI_MAX_HISTORY_MESSAGES", "20")))))
+    message: str = Field(min_length=1, max_length=int(os.getenv("ACADEMIC_AI_MAX_MESSAGE_CHARS", os.getenv("STUDENT_AI_MAX_MESSAGE_CHARS", "12000"))))
+    history: list[ChatMessage] = Field(default_factory=list, max_length=int(os.getenv("ACADEMIC_AI_MAX_HISTORY_MESSAGES", os.getenv("STUDENT_AI_MAX_HISTORY_MESSAGES", "20"))))
     language: Literal["auto", "en", "ar"] = "auto"
-    context: list[str] = Field(default_factory=list, max_length=int(os.getenv("ACADEMIC_AI_MAX_CONTEXT_ITEMS", os.getenv("STUDENT_AI_MAX_CONTEXT_ITEMS", "12")))))
+    context: list[str] = Field(default_factory=list, max_length=int(os.getenv("ACADEMIC_AI_MAX_CONTEXT_ITEMS", os.getenv("STUDENT_AI_MAX_CONTEXT_ITEMS", "12"))))
     memory: dict = Field(default_factory=dict)
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=5)
 
