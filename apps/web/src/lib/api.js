@@ -82,11 +82,33 @@ export function createApi(getToken, onUnauthorized) {
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
 
     // The assistant keeps each person's conversations on the server.
+    createConversation: () => request('POST', '/student-ai/conversations'),
     conversations: () => request('GET', '/student-ai/conversations'),
     conversation: (id) => request('GET', `/student-ai/conversations/${encodeURIComponent(id)}`),
     deleteConversation: (id) => request('DELETE', `/student-ai/conversations/${encodeURIComponent(id)}`),
     /** One turn: { conversationId?, message, language }. Answers with the reply and its conversationId. */
     chat: (input) => request('POST', '/student-ai/chat', null, input),
+    teachingStaffChat: (input) => request('POST', '/teaching-staff-ai/chat', null, input),
+    async teachingStaffChatStream(input, onEvent) {
+      const response = await send('POST', '/teaching-staff-ai/chat/stream', input);
+      if (!response.ok) throw await failure(response);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        const events = pending.split('\\n\\n');
+        pending = events.pop() ?? '';
+        for (const event of events) {
+          const line = event.split('\\n').find((item) => item.startsWith('data:'));
+          if (!line) continue;
+          try { onEvent(JSON.parse(line.slice(5).trim())); } catch { /* Ignore malformed event payloads. */ }
+        }
+      }
+    },
+
     /**
      * One turn, streamed. `onEvent` gets each event as it arrives: { type: 'conversation',
      * conversationId } first, then { type: 'delta', text } pieces and finally { type: 'done', ... }

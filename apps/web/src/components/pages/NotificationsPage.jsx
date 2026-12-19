@@ -46,6 +46,15 @@ export function NotificationsPage() {
       { id: 'all', label: t(`All (${activeNotifications.length})`, `الكل (${activeNotifications.length})`) },
       { id: 'unread', label: t(`Unread (${unreadCount})`, `غير مقروء (${unreadCount})`) },
     ];
+    if (role === 'Administrator') {
+      return [
+        ...base,
+        { id: 'petitions', label: t('Petitions', 'الالتماسات') },
+        { id: 'registrations', label: t('Registrations', 'التسجيل') },
+        { id: 'supportTickets', label: t('Support Tickets', 'تذاكر الدعم') },
+        { id: 'announcements', label: t('Broadcasts', 'التعميمات') },
+      ];
+    }
     if (role === 'Academic Staff') {
       return [
         ...base,
@@ -67,6 +76,11 @@ export function NotificationsPage() {
   const items = useMemo(() => {
     if (filter === 'all') return activeNotifications;
     if (filter === 'unread') return activeNotifications.filter((n) => !n.read);
+    if (filter === 'quizzes') {
+      return activeNotifications.filter(
+        (n) => ['quizzes', 'exams'].includes(n.category) || ['quizzes', 'exams'].includes(n.prefKey)
+      );
+    }
     return activeNotifications.filter((n) => n.category === filter || n.prefKey === filter);
   }, [activeNotifications, filter]);
 
@@ -83,7 +97,13 @@ export function NotificationsPage() {
           <p className="text-sm text-[#6E645D] mt-1">
             {t(
               `You have ${unreadCount} unread alert(s) synced with your ${role} notification preferences.`,
-              `لديك ${unreadCount} إشعار غير مقروء متزامن مع تفضيلات دور ${role === 'Student' ? 'الطالب' : 'هيئة التدريس'}.`
+              `لديك ${unreadCount} إشعار غير مقروء متزامن مع تفضيلات دور ${
+                role === 'Administrator'
+                  ? 'الإدارة الجامعية'
+                  : role === 'Student'
+                    ? 'الطالب'
+                    : 'هيئة التدريس'
+              }.`
             )}
           </p>
         </div>

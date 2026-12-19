@@ -250,17 +250,8 @@ safe through it.
 
 The `VITE_` values are built into the web app. If you change one, redeploy for it to take effect.
 
-## Student AI assistant (initial integration)
+## Academic AI service
 
-The student assistant is a private Python service behind the authenticated Fastify API.
+The private Python/FastAPI service at `services/academic-ai` powers both the student and teaching-staff assistants behind the authenticated Fastify API. Shared AI infrastructure is under `app/shared`; student and instructor record retrieval are separated under `app/student` and `app/staff`. Student routes remain under `/v1/chat`; teaching-staff routes remain under `/v1/staff/chat` and `/v1/staff/chat/stream`. Existing Fastify environment variables `STUDENT_AI_SERVICE_URL` and `STUDENT_AI_INTERNAL_KEY` remain supported for compatibility.
 
-1. Install and run the Python service from `services/student-ai` as described in its README.
-2. Configure `COHORT_AI_INTERNAL_KEY` and at least one model provider key in the Python service environment.
-3. Set matching `STUDENT_AI_SERVICE_URL` and `STUDENT_AI_INTERNAL_KEY` in `apps/api/.env`.
-4. Restart the API and web app, sign in as an enrolled student, and open **Student assistant**.
-
-The first slice provides conversational tutoring with Arabic/English language selection and a
-suggested-question interface. It does **not yet** retrieve student records or official university
-documents, persist conversations/memory, enforce AI budgets, or write AI usage/audit records. The
-assistant explicitly discloses that personal/official context was not retrieved. Those integrations
-must be completed before treating it as a university-record-aware production assistant.
+**Vercel action required:** update the separate Python service project's Root Directory from `services/student-ai` to `services/academic-ai` before the next deployment. The repository cannot change that dashboard setting.

@@ -37,47 +37,66 @@ export function MapPage() {
     []
   );
 
+  const peopleDirectory = useMemo(
+    () => (Array.isArray(data.directoryUsers) && data.directoryUsers.length ? data.directoryUsers : DIRECTORY_PEOPLE),
+    [data.directoryUsers]
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return CAMPUS_LOCATIONS.filter((loc) => {
       const catOk = catFilter === 'All' || loc.category === catFilter;
       if (!catOk) return false;
       if (!q) return true;
-      const peopleHere = DIRECTORY_PEOPLE.filter(
+      const peopleHere = peopleDirectory.filter(
         (p) => p.buildingId === loc.id && p.category !== 'Student'
       );
       return (
         loc.name.toLowerCase().includes(q) ||
         loc.nameAr.toLowerCase().includes(q) ||
         loc.zone.toLowerCase().includes(q) ||
+        (loc.zoneAr && loc.zoneAr.toLowerCase().includes(q)) ||
+        (loc.categoryAr && loc.categoryAr.toLowerCase().includes(q)) ||
         loc.rooms.some((rm) => rm.toLowerCase().includes(q)) ||
+        (loc.roomsAr && loc.roomsAr.some((rm) => rm.toLowerCase().includes(q))) ||
         peopleHere.some(
           (p) =>
             p.name.toLowerCase().includes(q) ||
-            p.nameAr.toLowerCase().includes(q) ||
-            p.subRole.toLowerCase().includes(q)
+            (p.nameAr && p.nameAr.toLowerCase().includes(q)) ||
+            (p.subRole && p.subRole.toLowerCase().includes(q)) ||
+            (p.subRoleAr && p.subRoleAr.toLowerCase().includes(q)) ||
+            (p.room && p.room.toLowerCase().includes(q))
         )
       );
     });
-  }, [catFilter, query]);
+  }, [catFilter, peopleDirectory, query]);
 
   const active =
     filtered.find((l) => l.id === selectedBuildingId) ||
-    CAMPUS_LOCATIONS.find((l) => l.id === selectedBuildingId) ||
     filtered[0] ||
+    CAMPUS_LOCATIONS.find((l) => l.id === selectedBuildingId) ||
     CAMPUS_LOCATIONS[0];
 
   const peopleInBuilding = useMemo(
     () =>
-      DIRECTORY_PEOPLE.filter(
+      peopleDirectory.filter(
         (p) => p.buildingId === active.id && p.category !== 'Student'
       ),
-    [active.id]
+    [active.id, peopleDirectory]
   );
 
   const classesInBuilding = useMemo(
-    () => data.schedule.filter((s) => s.buildingId === active.id),
-    [active.id, data.schedule]
+    () =>
+      data.schedule.filter(
+        (s) =>
+          s.buildingId === active.id &&
+          (role === 'Administrator'
+            ? true
+            : role === 'Academic Staff'
+              ? s.forStaff !== false
+              : s.forStudent !== false)
+      ),
+    [active.id, data.schedule, role]
   );
 
   return (
@@ -328,15 +347,17 @@ export function MapPage() {
                       {s.day} {s.start}–{s.end} · {s.location}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      navigate('courses', { courseId: s.courseCode, courseTab: 'Overview' })
-                    }
-                    className="font-bold text-[#B81104] hover:underline text-[11px]"
-                  >
-                    {t('Course →', 'المقرر ←')}
-                  </button>
+                  {data.courses.some((c) => c.id === s.courseCode) ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate('courses', { courseId: s.courseCode, courseTab: 'Overview' })
+                      }
+                      className="font-bold text-[#B81104] hover:underline text-[11px]"
+                    >
+                      {t('Course →', 'المقرر ←')}
+                    </button>
+                  ) : null}
                 </div>
               ))
             )}

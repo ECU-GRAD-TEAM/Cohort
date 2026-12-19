@@ -7,22 +7,30 @@ export function ProfileHubNav() {
 
   const tabs = [
     { id: 'profile', label: t('Profile Info', 'بيانات الملف'), Icon: User },
-    { id: 'academic-affairs', label: t('Academic Affairs (Analytics)', 'الشؤون الأكاديمية والتحليلات'), Icon: BarChart3 },
+    {
+      id: 'academic-affairs',
+      label:
+        role === 'Administrator'
+          ? t('University Analytics', 'التحليلات الجامعية')
+          : t('Academic Affairs (Analytics)', 'الشؤون الأكاديمية والتحليلات'),
+      Icon: BarChart3,
+    },
     { id: 'settings', label: t('Preferences & Notifications', 'التفضيلات والإشعارات'), Icon: SlidersHorizontal },
     {
       id: 'registration',
       label:
-        role === 'Student'
-          ? t('Course Registration', 'تسجيل المقررات')
-          : t('Advisee Approvals', 'اعتماد التسجيل'),
+        role === 'Administrator'
+          ? t('Enrolments & Overrides', 'التسجيل والاستثناءات')
+          : role === 'Student'
+            ? t('Course Registration', 'تسجيل المقررات')
+            : t('Advisee Approvals', 'اعتماد التسجيل'),
       Icon: ClipboardCheck,
     },
   ];
 
   return (
-    <div
+    <nav
       className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-[#E8E3D9] bg-white p-2"
-      role="navigation"
       aria-label={t('Profile Hub Sections', 'أقسام الملف الشخصي')}
     >
       {tabs.map((tab) => {
@@ -45,6 +53,6 @@ export function ProfileHubNav() {
           </button>
         );
       })}
-    </div>
+    </nav>
   );
 }

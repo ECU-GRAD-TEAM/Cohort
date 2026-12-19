@@ -28,7 +28,8 @@ const me = (roles, userType = 'non_staff') => ({
   roles,
 });
 
-check('students see the student workspace, other staff the staff one', () => {
+check('admins see the administrator workspace, students the student one, other staff the staff one', () => {
+  assert.equal(workspaceRole(me(['administrator'], 'staff')), 'Administrator');
   assert.equal(workspaceRole(me(['undergraduate'])), 'Student');
   assert.equal(workspaceRole(me(['postgraduate'])), 'Student');
   assert.equal(workspaceRole(me(['instructor'], 'staff')), 'Academic Staff');
@@ -148,6 +149,12 @@ check('the profile carries the real name, email and university, and nothing inve
   assert.equal(profile.programme, 'Egyptian Chinese University');
   assert.equal(profile.advisor, '');
   assert.equal(profile.phone, '');
+
+  const adminProfile = toProfile(me(['administrator'], 'staff'), 'Administrator');
+  assert.equal(adminProfile.name, 'Sara Student');
+  assert.equal(adminProfile.email, 'sara@ecu.edu.eg');
+  assert.equal(adminProfile.university, 'Egyptian Chinese University');
+  assert.equal(adminProfile.office, 'Egyptian Chinese University');
 });
 
 check('the default term is the one open for registration, else the first', () => {

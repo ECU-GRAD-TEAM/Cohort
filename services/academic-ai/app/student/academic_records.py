@@ -14,8 +14,7 @@ from urllib.parse import quote
 import httpx
 
 
-class RecordRetrievalError(RuntimeError):
-    """Raised when Cohort records cannot be safely retrieved."""
+from app.shared.errors import RecordRetrievalError
 
 
 class StudentRecordRetriever:

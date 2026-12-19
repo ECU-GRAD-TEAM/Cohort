@@ -94,8 +94,8 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
 
   type ChatInput = z.infer<typeof ChatBody>;
   async function prepareChat(request: FastifyRequest<{ Body: ChatInput }>) {
-    const serviceUrl = process.env.STUDENT_AI_SERVICE_URL;
-    const internalKey = process.env.STUDENT_AI_INTERNAL_KEY;
+    const serviceUrl = (process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL);
+    const internalKey = (process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY);
     if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The student assistant is not configured.");
     const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
     if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
@@ -131,7 +131,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[]}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:request.body.attachments}),
         signal:AbortSignal.timeout(90_000),
       });
     } catch { throw new ApiError(502,"internal","The student assistant is temporarily unavailable."); }
@@ -158,7 +158,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat/stream", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[]}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:request.body.attachments}),
         signal:abort.signal,
       });
     } catch {

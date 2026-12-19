@@ -36,9 +36,18 @@ const PAGE_NOTES = {
   map: { kind: 'preview' },
   notifications: { kind: 'preview' },
   support: { kind: 'preview' },
+  'admin-directory': { kind: 'preview' },
+  'admin-governance': { kind: 'preview' },
 };
 // Advisor approvals are still sample data; a student's registration page is live.
 const STAFF_NOTES = { registration: { kind: 'preview' } };
+// Administrator command views are sample data until administrative API endpoints are connected.
+const ADMIN_NOTES = {
+  dashboard: { kind: 'preview' },
+  courses: { kind: 'preview' },
+  schedule: { kind: 'preview' },
+  registration: { kind: 'preview' },
+};
 
 const PREVIEW_TEXT = {
   en: "Preview: this page shows sample data and isn't connected to your university yet. Nothing you do here is sent anywhere.",
@@ -48,8 +57,11 @@ const PREVIEW_TEXT = {
 /** A one-line notice above the page saying what is real and what is sample data. */
 export function PageNotice() {
   const { page, role, t, live } = useCohort();
-  const note = (role === 'Academic Staff' && STAFF_NOTES[page]) || PAGE_NOTES[page];
-  const usesLive = ['dashboard', 'courses', 'schedule'].includes(page);
+  const note =
+    (role === 'Administrator' && ADMIN_NOTES[page]) ||
+    (role === 'Academic Staff' && STAFF_NOTES[page]) ||
+    PAGE_NOTES[page];
+  const usesLive = role !== 'Administrator' && ['dashboard', 'courses', 'schedule'].includes(page);
 
   return (
     <>
