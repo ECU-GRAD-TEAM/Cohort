@@ -1,6 +1,6 @@
 """Index published PDF/DOCX versions from the private university-documents bucket.
 
-Run with: python -m app.ingest_documents
+Run with: python -m app.shared.document_ingestion
 Only the service worker uses SUPABASE_SERVICE_ROLE_KEY. Student chat never does.
 """
 from __future__ import annotations

@@ -1,34 +1,46 @@
-# Cohort Student AI service
+# Cohort Academic AI service
 
-Python/FastAPI orchestration service using Google's official `google-genai` SDK and the
-Gemini Interactions API. The service uses the configured Gemini model (Gemini 3.5 Flash-Lite by default).
+Python/FastAPI orchestration service for student and teaching-staff assistants, using Google's official `google-genai` SDK and the Gemini Interactions API. The service uses the configured Gemini model (Gemini 3.5 Flash-Lite by default).
+
+## Code layout
+
+```text
+app/
+  main.py
+  shared/    # intent detection, document retrieval and ingestion
+  student/   # student academic-record retrieval
+  staff/     # instructor teaching-record retrieval
+tests/
+```
+
+Shared AI infrastructure lives in `app/shared`; role-specific academic data access stays separated under `app/student` and `app/staff`.
 
 ## Setup
 
 ```bash
-cd services/student-ai
+cd services/academic-ai
 python -m venv .venv
 .venv/Scripts/activate  # Windows
 # or: source .venv/bin/activate  # macOS/Linux and GitHub Codespaces
 pip install -e .
+pip install -e ".[dev]" # install optional dependencies
 cp .env.example .env
 ```
 
-Set `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABASE_URL`, and
-`SUPABASE_PUBLISHABLE_KEY` in `.env`. The Supabase key must be a publishable key
-(or legacy anon key), never a secret/service-role key.
+Set the chat-service values `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABASE_URL`, and
+`SUPABASE_PUBLISHABLE_KEY` in the single `.env` file. Keep the internal key identical to the API's `AI_INTERNAL_KEY`. The chat service uses only the publishable key (or legacy anon-key fallback), never the service-role key.
 
 Run the service with `python -m app.main`.
 
 ## Environment configuration
 
-See `.env.example` for the complete template.
+All Academic AI configuration is documented in the single `.env.example` template. `SUPABASE_SERVICE_ROLE_KEY` is included there under a clearly marked ingestion-worker-only section; it is read only by the document-ingestion command and is not used by the chat request handlers. Keep it unset in the deployed chat API environment. For local ingestion, set it in the same local `.env` file before running the worker.
 
 - `COHORT_AI_INTERNAL_KEY`: private service-to-service secret shared with Fastify.
-- `STUDENT_AI_TITLE`, `STUDENT_AI_VERSION`: FastAPI metadata.
-- `STUDENT_AI_HOST`, `STUDENT_AI_PORT`, `STUDENT_AI_RELOAD`: server settings.
-- `STUDENT_AI_MAX_MESSAGE_CHARS`, `STUDENT_AI_MAX_HISTORY_MESSAGES`,
-  `STUDENT_AI_MAX_CONTEXT_ITEMS`: request limits.
+- `ACADEMIC_AI_TITLE`, `ACADEMIC_AI_VERSION`: FastAPI metadata.
+- `ACADEMIC_AI_HOST`, `ACADEMIC_AI_PORT`, `ACADEMIC_AI_RELOAD`: server settings.
+- `ACADEMIC_AI_MAX_MESSAGE_CHARS`, `ACADEMIC_AI_MAX_HISTORY_MESSAGES`,
+  `ACADEMIC_AI_MAX_CONTEXT_ITEMS`: request limits. Legacy `STUDENT_AI_*` fallbacks remain for metadata and request limits only.
 - `SUPABASE_URL`: Supabase project URL.
 - `SUPABASE_PUBLISHABLE_KEY`: publishable key (legacy `SUPABASE_ANON_KEY` fallback accepted).
 - `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_API_VERSION`: Gemini configuration.
@@ -36,18 +48,19 @@ See `.env.example` for the complete template.
 
 ## Production (Vercel)
 
-The service runs as its own Vercel project, `cohort-student-ai`, built from this folder
-(root directory `services/student-ai`, FastAPI preset, Python 3.12). `vercel.json` here
+The service runs as its own Vercel project, `cohort-academic-ai`, built from this folder
+(root directory `services/academic-ai`, FastAPI preset, Python 3.12). `vercel.json` here
 stops Vercel from falling back to the repository root's `vercel.json`, which builds the web
 app. Pushes to `main` deploy it; previews are behind Vercel Authentication, and the
 production address only answers requests that carry the internal key.
 
 Its Vercel environment needs `GEMINI_API_KEY`, `COHORT_AI_INTERNAL_KEY`, `SUPABASE_URL`
 and `SUPABASE_PUBLISHABLE_KEY`; the other settings fall back to the defaults in
-`.env.example`. Never add `SUPABASE_SERVICE_ROLE_KEY` to it: only the ingestion worker
-uses that key. The `cohort` project (the API) points at this service with
-`STUDENT_AI_SERVICE_URL` (the production address) and `STUDENT_AI_INTERNAL_KEY`, which
-must hold the same value as `COHORT_AI_INTERNAL_KEY` here. Generate that key at random
+`.env.example`. Do not configure `SUPABASE_SERVICE_ROLE_KEY` in this Vercel chat-service
+environment; that key is reserved for a separately run ingestion worker. The `cohort` project (the API) points at this service with
+`AI_SERVICE_URL` (the production address) and `AI_INTERNAL_KEY`, which
+must hold the same value as `COHORT_AI_INTERNAL_KEY` here. Legacy `STUDENT_AI_SERVICE_URL` and
+`STUDENT_AI_INTERNAL_KEY` are accepted as fallbacks during deployment transition. Generate that key at random
 (`openssl rand -hex 32`); after changing either side, redeploy both projects.
 
 ## Student-record retrieval and authorization
@@ -61,11 +74,14 @@ key. For each authenticated chat request:
    private service-to-service channel, protected by `COHORT_AI_INTERNAL_KEY`.
 3. FastAPI uses the publishable key plus that student's JWT to query the Supabase Data API.
    PostgreSQL grants and RLS policies remain the row-level authorization boundary.
-4. Python uses fixed, allow-listed table and column selections. Gemini classifies the
-   message into zero or more supported record intents; it never generates SQL, table names,
-   IDs, or filters.
-5. Python retrieves each selected record category and passes the resulting context to
-   Gemini to compose the answer.
+4. Gemini classifies the request into zero or more role-allow-listed record intents and
+   produces a semantic response plan. The plan adapts answer depth, output-token budget,
+   context budget, and relevant conversation history to the task; no local keyword, phrase,
+   punctuation, or message-length rules determine intent or answer length. Gemini never
+   generates SQL, table names, IDs, or filters.
+5. Python validates classifier output against student/staff intent allowlists, retrieves
+   each selected category using the authenticated caller JWT, and passes bounded context to
+   Gemini to compose the answer using the same semantic response plan.
 
 Supported personal record intents include profile (including the official institutional ID/student number), GPA/CGPA, attendance, published grades, course enrollments, the student's assigned timetable, degree progress, academic standing, exam schedule, course resources, assessment results, academic calendar, support requests, appointments, notifications, emergency alerts, events, announcements, lost-and-found listings, surveys, graduation audits, the student's officially assigned specialization with related curriculum and own elective-selection records, and the student's official course history across terms including repeated attempts, and the student's official financial summary and transaction history by academic term, and the student's assignment assessments, own submission status and released marks/feedback. Multiple categories can be retrieved
 for one message. Classification is performed by Gemini only; there is no local keyword
@@ -129,9 +145,11 @@ This does not replace a review of Google's data handling and retention terms.
 The FastAPI `/v1/chat` endpoint returns one complete JSON response. Provider requests
 are asynchronous, but token-by-token streaming is not exposed to Fastify or React.
 
-Current scope includes conversational tutoring and read-only retrieval of the supported personal record categories above. Official-document RAG citations, conversation
-persistence, selective memory, budgets, audit persistence, and provider privacy controls
-remain outside this service's current implementation.
+Current scope includes conversational tutoring, Gemini-only semantic retrieval planning,
+adaptive context/history/output budgets, and read-only retrieval of the supported personal
+record categories above. The service exposes both non-streaming and streaming chat endpoints.
+Conversation persistence, audit persistence, and provider privacy controls remain outside
+this service's current implementation.
 
 
 ## Student financial summary
@@ -256,6 +274,55 @@ The assistant supports permission-aware retrieval from published PDF and DOCX do
 
 ### Ingestion worker
 
-Copy `.env.ingestion.example` to a separate worker-only environment and configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, and `AI_DOCUMENTS_BUCKET` there. Do not load that file into the student chat service. Never add the service-role key to the FastAPI chat service or browser. Upload source files to the private `university-documents` bucket, create the corresponding `documents` and `document_versions` rows through the university's authorized document workflow, and set `storage_path`, `published_at`, `effective_from`, and the document's published status. Then run `python -m app.ingest_documents`. The worker extracts page-aware PDF text and DOCX paragraphs/tables, chunks content with overlap, generates 1024-dimensional retrieval-document embeddings, and writes chunk/embedding rows. It is idempotent for unchanged content hashes. For scanned PDFs or pages with fewer than `AI_DOCUMENT_OCR_MIN_TEXT_CHARS` extracted characters, it renders the page with PyMuPDF and transcribes it with Gemini Vision (`GEMINI_OCR_MODEL`, default `gemini-2.5-flash`). OCR can be disabled with `AI_DOCUMENT_OCR_ENABLED=false`. If OCR fails for a page, that document version is not marked indexed; the worker stops rather than silently indexing incomplete text. Review OCR output for critical legal/financial policy documents before publication.
+Use the same `services/academic-ai/.env` file for local development. Before running the ingestion command, set `SUPABASE_SERVICE_ROLE_KEY` in that file; the chat service does not use this variable, but do not set it in the deployed chat API environment and never expose it to the browser. Upload source files to the private `university-documents` bucket, create the corresponding `documents` and `document_versions` rows through the university's authorized document workflow, and set `storage_path`, `published_at`, `effective_from`, and the document's published status. Then run `python -m app.shared.document_ingestion`. The worker extracts page-aware PDF text and DOCX paragraphs/tables, chunks content with overlap, generates 1024-dimensional retrieval-document embeddings, and writes chunk/embedding rows. It is idempotent for unchanged content hashes. For scanned PDFs or pages with fewer than `AI_DOCUMENT_OCR_MIN_TEXT_CHARS` extracted characters, it renders the page with pypdfium2 and transcribes it with Gemini Vision (`GEMINI_OCR_MODEL`, default `gemini-2.5-flash`). OCR can be disabled with `AI_DOCUMENT_OCR_ENABLED=false`. If OCR fails for a page, that document version is not marked indexed; the worker stops rather than silently indexing incomplete text. Review OCR output for critical legal/financial policy documents before publication.
 
 The bucket is private and student reads are restricted to published, effective document versions visible under the linked document's RLS policy. The ingestion worker is a privileged server-side process; isolate it from the student-facing API and do not expose its credentials.
+
+
+## Hallucination evaluation (curated offline benchmark)
+
+The shared evaluator in `app/shared/hallucination_eval.py` scores atomic factual claims
+against the exact evidence provided to the answer generator. It distinguishes supported,
+unsupported, contradicted, and not-verifiable claims. Not-verifiable claims are reported
+separately and are not silently counted as hallucinations.
+
+Definitions:
+
+- Claim hallucination rate = (unsupported + contradicted factual claims) / all classified factual claims.
+- Answer hallucination rate = answers with at least one unsupported or contradicted claim / answers containing at least one factual claim.
+- Evidence coverage = supported factual claims / all classified factual claims.
+
+Rates are micro-aggregated from counts, not averaged across per-answer percentages. Answers
+with no factual claims are excluded from the answer-level denominator. A judge's output is
+an estimate, not ground truth; manually adjudicate a stratified sample and track judge/model
+versions before using scores for release decisions.
+
+The evaluator accepts an injected independent model caller and has no database credentials
+or access to live conversations. Use a curated, de-identified benchmark containing
+question, answer, and the exact retrieved evidence. Do not export raw student chats or
+academic records into benchmark files. Production sampling, durable metrics persistence,
+and a dashboard are not enabled by this offline evaluator alone.
+
+
+Run the offline benchmark from `services/academic-ai`:
+
+```bash
+python scripts/evaluate_hallucinations.py tests/fixtures/hallucination_benchmark.example.jsonl
+```
+
+Replace the example row with a curated, de-identified JSONL test set. Each row must
+include `question`, `answer`, and `evidence`; optional fields are `case_id`, `role`,
+and `language`. The runner writes claim-level labels and aggregate rates to
+`hallucination-results.json` (or the path passed with `--output`). It uses the
+configured Gemini key and can select a separate judge model with `--model`.
+
+
+## Evidence-grounded answers and citations
+
+Student and teaching-staff answers now use an explicit factual-grounding policy. University-specific claims must be supported by the current authenticated retrieval context; missing, ambiguous, conflicting, or incomplete evidence must be disclosed rather than guessed. Official document passages must retain their exact `[SOURCE n]` markers. Record-backed claims must cite an exact source label from the source catalogue (for example, `[Source: student_profile]`), and uploaded-file claims must identify the filename. The model must not invent source labels, URLs, dates, policies, or record values.
+
+A second Gemini pass audits every completed answer against the same evidence context before returning it. The streaming endpoints buffer the draft and emit the audited answer as a single text delta so an unchecked draft is not shown before the audit completes. If the audit call fails, the service preserves the draft but appends an explicit warning that university-specific details could not be verified. This second pass adds provider latency and token cost; it is a mitigation, not a formal guarantee of factual correctness.
+
+The response `sources` metadata remains available to API consumers alongside inline citations. Clients should display that source list near the answer and preserve the inline source markers. General educational explanations may use general knowledge, but must be kept separate from claims about Cohort policies or individual university records.
+
+The evidence auditor does not replace retrieval authorization, Postgres RLS, manual review, or the curated hallucination benchmark. Re-run the benchmark after model/prompt changes and compare both claim-level and answer-level rates on the same fixed dataset.
