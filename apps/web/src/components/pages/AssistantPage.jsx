@@ -16,6 +16,7 @@ import {
 import { useCohort } from '../../context/CohortContext';
 import { supabase } from '../../lib/supabase';
 import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
+import { MarkdownText } from '../common/MarkdownText';
 import { PreviewTag } from '../common/PreviewTag';
 
 const FILTER_MODES = [
@@ -71,7 +72,19 @@ export function AssistantPage() {
   const [conversations, setConversations] = useState([]);
   // A reply that hasn't started yet shows as "Thinking…" instead of an empty bubble.
   const messages = [greeting, ...history.filter((m) => m.text || m.failed)];
-  const chatContainerRef = useRef(null);
+
+  // The conversation stays scrolled to the newest message while the reader is at the bottom.
+  // Scrolling up to reread stops that until they scroll back down or send a message.
+  const listRef = useRef(null);
+  const followRef = useRef(true);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list && followRef.current) list.scrollTop = list.scrollHeight;
+  }, [history, busy]);
+  const handleListScroll = () => {
+    const list = listRef.current;
+    if (list) followRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  };
 
   const loadConversations = useCallback(async () => {
     try {
@@ -94,6 +107,7 @@ export function AssistantPage() {
     }
     try {
       const saved = await api.conversation(id);
+      followRef.current = true;
       setConversationId(saved.id);
       setHistory(saved.messages.map(toTurn));
     } catch (error) {
@@ -120,11 +134,6 @@ export function AssistantPage() {
   const studentAiLocked =
     role === 'Student' && (Boolean(aiGov.examWindowLock) || aiGov.studentAssistantEnabled === false);
 
-  useEffect(() => {
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-    }
-  }, [messages.length, busy]);
   const courseObj = useMemo(
     () => data.courses.find((c) => c.id === selectedCourse) || data.courses[0],
     [data.courses, selectedCourse]
@@ -640,6 +649,7 @@ export function AssistantPage() {
     const live = isStaff || forceLive || LIVE_MODES.includes(filterMode) || attachments.length > 0;
     const userTurn = { id: `u-${Date.now()}`, who: 'user', filter: filterLabel, text: clean, preview: !live };
     setInput('');
+    followRef.current = true;
 
     if (live) {
       setHistory((prev) => [...prev, userTurn]);
@@ -944,7 +954,8 @@ export function AssistantPage() {
       {/* Conversation History */}
       <div className="cohort-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div
-          ref={chatContainerRef}
+          ref={listRef}
+          onScroll={handleListScroll}
           role="log"
           aria-live="polite"
           className="space-y-3 max-h-[380px] overflow-y-auto pe-1"
@@ -978,9 +989,13 @@ export function AssistantPage() {
                     {msg.filter}
                   </span>
                 </div>
-                <p className="leading-relaxed whitespace-pre-line" dir="auto">
-                  {msg.text}
-                </p>
+                {msg.who === 'assistant' && !msg.failed ? (
+                  <MarkdownText text={msg.text} className="leading-relaxed" />
+                ) : (
+                  <p className="leading-relaxed whitespace-pre-line" dir="auto">
+                    {msg.text}
+                  </p>
+                )}
                 {msg.limitations?.map((note) => (
                   <p key={note} className="text-[11px] text-[#6E645D]" dir="auto">
                     {note}
