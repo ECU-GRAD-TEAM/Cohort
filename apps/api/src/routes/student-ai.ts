@@ -1,21 +1,18 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  AttachmentBody,
+  MAX_CONVERSATION_ATTACHMENTS,
+  mergeConversationAttachments,
+} from "../ai-attachments.ts";
 import { ApiError } from "../errors.ts";
 
-const AttachmentBody = z.object({
-  id: z.string().uuid(),
-  kind: z.enum(["image", "file", "voice"]),
-  name: z.string().trim().min(1).max(255),
-  mimeType: z.enum(["application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/plain", "text/csv", "image/jpeg", "image/png", "image/webp", "image/gif", "audio/webm", "audio/ogg", "audio/mpeg", "audio/wav", "audio/mp4"]),
-  size: z.number().int().positive().max(20 * 1024 * 1024),
-  storagePath: z.string().min(1).max(512),
-}).strict();
 const ChatBody = z.object({
   conversationId: z.string().uuid().optional(),
   message: z.string().trim().max(12_000).default(""),
   language: z.enum(["auto", "en", "ar"]).default("auto"),
-  attachments: z.array(AttachmentBody).max(5).default([]),
+  attachments: z.array(AttachmentBody).max(MAX_CONVERSATION_ATTACHMENTS).default([]),
 }).strict().refine((body) => body.message.length > 0 || body.attachments.length > 0, "A message or attachment is required.");
 const MemoryBody = z.object({
   enabled: z.boolean(),
@@ -116,10 +113,12 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
         if (!attachment.storagePath.startsWith(prefix) || attachment.storagePath.includes("..")) throw new ApiError(400,"invalid_request","Attachment path is not valid for this conversation.");
       }
       const history = await tx.$queryRaw<{role:"user"|"assistant";content:string}[]> `select role,content from public.ai_conversation_messages where conversation_id=${conversationId}::uuid order by created_at desc,id desc limit 20`;
+      const priorAttachmentRows = await tx.$queryRaw<{role:"user"|"assistant";attachments:unknown}[]> `select role,attachments from public.ai_conversation_messages where conversation_id=${conversationId}::uuid and role='user' and attachments <> '[]'::jsonb order by created_at desc,id desc limit 50`;
+      const attachments = mergeConversationAttachments(request.body.attachments, priorAttachmentRows.reverse());
       await tx.$executeRaw `insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,attachments)
         select tenant_id,${conversationId}::uuid,'user',${normalizedMessage},${JSON.stringify(request.body.attachments)}::jsonb from public.ai_conversations where id=${conversationId}::uuid`;
       const memory = await tx.$queryRaw<{enabled:boolean;memory:Record<string,unknown>}[]> `select enabled,memory from public.ai_user_memory where user_id=${request.user.sub}::uuid limit 1`;
-      return { conversationId: conversationId!, history: history.reverse(), memory: memory[0]?.enabled ? memory[0].memory : {} };
+      return { conversationId: conversationId!, history: history.reverse(), attachments, memory: memory[0]?.enabled ? memory[0].memory : {} };
     });
     return { ...prepared, normalizedMessage, serviceUrl, internalKey, accessToken };
   }
@@ -131,7 +130,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:request.body.attachments}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments}),
         signal:AbortSignal.timeout(90_000),
       });
     } catch { throw new ApiError(502,"internal","The student assistant is temporarily unavailable."); }
@@ -158,7 +157,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat/stream", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:request.body.attachments}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments}),
         signal:abort.signal,
       });
     } catch {
