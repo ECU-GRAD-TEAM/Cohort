@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   ClipboardList,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
+import { MarkdownText } from '../common/MarkdownText';
 import { PreviewTag } from '../common/PreviewTag';
 
 const FILTER_MODES = [
@@ -61,6 +62,19 @@ export function AssistantPage() {
   // A reply that hasn't started yet shows as "Thinking…" instead of an empty bubble.
   const messages = [greeting, ...history.filter((m) => m.text || m.failed)];
 
+  // The conversation stays scrolled to the newest message while the reader is at the bottom.
+  // Scrolling up to reread stops that until they scroll back down or send a message.
+  const listRef = useRef(null);
+  const followRef = useRef(true);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list && followRef.current) list.scrollTop = list.scrollHeight;
+  }, [history, busy]);
+  const handleListScroll = () => {
+    const list = listRef.current;
+    if (list) followRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  };
+
   const loadConversations = useCallback(async () => {
     try {
       setConversations(await api.conversations());
@@ -82,6 +96,7 @@ export function AssistantPage() {
     }
     try {
       const saved = await api.conversation(id);
+      followRef.current = true;
       setConversationId(saved.id);
       setHistory(saved.messages.map(toTurn));
     } catch (error) {
@@ -487,6 +502,7 @@ export function AssistantPage() {
     const live = LIVE_MODES.includes(filterMode);
     const userTurn = { id: `u-${Date.now()}`, who: 'user', filter: filterLabel, text: clean, preview: !live };
     setInput('');
+    followRef.current = true;
 
     if (live) {
       setHistory((prev) => [...prev, userTurn]);
@@ -690,7 +706,7 @@ export function AssistantPage() {
 
       {/* Conversation History */}
       <div className="cohort-card rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="space-y-3 max-h-[380px] overflow-y-auto pe-1">
+        <div ref={listRef} onScroll={handleListScroll} className="space-y-3 max-h-[380px] overflow-y-auto pe-1">
           {messages.map((msg) => (
             <div
               key={msg.id}
@@ -720,9 +736,13 @@ export function AssistantPage() {
                     {msg.filter}
                   </span>
                 </div>
-                <p className="leading-relaxed whitespace-pre-line" dir="auto">
-                  {msg.text}
-                </p>
+                {msg.who === 'assistant' && !msg.failed ? (
+                  <MarkdownText text={msg.text} className="leading-relaxed" />
+                ) : (
+                  <p className="leading-relaxed whitespace-pre-line" dir="auto">
+                    {msg.text}
+                  </p>
+                )}
                 {msg.limitations?.map((note) => (
                   <p key={note} className="text-[11px] text-[#6E645D]" dir="auto">
                     {note}
