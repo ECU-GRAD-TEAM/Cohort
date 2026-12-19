@@ -3,40 +3,60 @@ import { Lock, Save, UserCheck, Building2, Mail, Phone, Award, ArrowRight } from
 import { useCohort } from '../../context/CohortContext';
 import { ProfileHubNav } from '../profile/ProfileHubNav';
 
-export function ProfilePage() {
-  const { role, lang, t, profile, updateProfile, navigate } = useCohort();
+const PHONE_REGEX = /^\+?[0-9][0-9\s\-()]{6,24}$/;
 
-  const [name, setName] = useState(profile.name);
+export function ProfilePage() {
+  const { role, lang, t, profile, updateProfile, navigate, showToast } = useCohort();
+
+  const [name, setName] = useState(lang === 'ar' && profile.nameAr ? profile.nameAr : profile.name);
   const [phone, setPhone] = useState(profile.phone || '');
-  const [officeHoursNote, setOfficeHoursNote] = useState(profile.officeHoursNote || '');
+  const [officeHoursNote, setOfficeHoursNote] = useState(
+    lang === 'ar' && profile.officeHoursNoteAr ? profile.officeHoursNoteAr : profile.officeHoursNote || ''
+  );
 
   useEffect(() => {
-    setName(profile.name);
+    setName(lang === 'ar' && profile.nameAr ? profile.nameAr : profile.name);
     setPhone(profile.phone || '');
-    setOfficeHoursNote(profile.officeHoursNote || '');
-  }, [profile]);
+    setOfficeHoursNote(
+      lang === 'ar' && profile.officeHoursNoteAr ? profile.officeHoursNoteAr : profile.officeHoursNote || ''
+    );
+  }, [lang, profile]);
 
-  const initials = profile.name
-    .split(' ')
-    .filter(Boolean)
-    .map((p) => p[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const initials =
+    String(profile.name || 'CO')
+      .split(/\s+/)
+      .filter((p) => p && !/^(dr|mr|mrs|ms|eng|prof)\.?$/i.test(p))
+      .map((p) => p[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'CO';
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    if (role === 'Academic Staff') {
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    if (cleanName.length < 2) {
+      showToast(t('Display name must be at least 2 characters.', 'يجب أن يتكون الاسم من حرفين على الأقل.'));
+      return;
+    }
+    if (cleanPhone && !PHONE_REGEX.test(cleanPhone)) {
+      showToast(t('Please enter a valid phone number.', 'يرجى إدخال رقم هاتف صحيح.'));
+      return;
+    }
+    const namePatch = lang === 'ar' ? { nameAr: cleanName } : { name: cleanName, nameAr: cleanName };
+    if (role !== 'Student') {
+      const cleanNote = officeHoursNote.trim();
       updateProfile({
-        name: name.trim(),
-        phone: phone.trim(),
-        officeHoursNote: officeHoursNote.trim(),
+        ...namePatch,
+        phone: cleanPhone,
+        ...(lang === 'ar'
+          ? { officeHoursNoteAr: cleanNote }
+          : { officeHoursNote: cleanNote, officeHoursNoteAr: cleanNote }),
       });
     } else {
       updateProfile({
-        name: name.trim(),
-        phone: phone.trim(),
+        ...namePatch,
+        phone: cleanPhone,
       });
     }
   };
@@ -46,9 +66,11 @@ export function ProfilePage() {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-[11px] font-bold tracking-widest text-[#6E645D] uppercase">
-            {role === 'Student'
-              ? t('STUDENT PROFILE HUB', 'مركز ملف الطالب')
-              : t('ACADEMIC STAFF PROFILE HUB', 'مركز ملف هيئة التدريس')}
+            {role === 'Administrator'
+              ? t('ADMINISTRATOR PROFILE HUB', 'مركز ملف الإدارة الجامعية')
+              : role === 'Student'
+                ? t('STUDENT PROFILE HUB', 'مركز ملف الطالب')
+                : t('ACADEMIC STAFF PROFILE HUB', 'مركز ملف هيئة التدريس')}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">
             {t('Profile & Academic Identity', 'الملف الشخصي والهوية الأكاديمية')}
@@ -105,7 +127,7 @@ export function ProfilePage() {
             </div>
             <div className="flex items-center gap-2.5 text-[#6E645D]">
               <Phone className="h-4 w-4 shrink-0 text-[#B81104]" aria-hidden="true" />
-              <span className="tabular-nums">{phone || t('Not set', 'غير مسجل')}</span>
+              <span className="tabular-nums">{profile.phone || t('Not set', 'غير مسجل')}</span>
             </div>
             <div className="flex items-center gap-2.5 text-[#6E645D]">
               <Building2 className="h-4 w-4 shrink-0 text-[#B81104]" aria-hidden="true" />
@@ -188,7 +210,7 @@ export function ProfilePage() {
               />
             </div>
 
-            {role === 'Academic Staff' ? (
+            {role !== 'Student' ? (
               <div className="sm:col-span-2">
                 <label htmlFor="profile-office-hours" className="block text-xs font-semibold text-[#302521] mb-1.5">
                   {t('Office Hours & Consultation Availability', 'الساعات المكتبية ومواعيد الاستشارة')}

@@ -35,6 +35,33 @@ function computeMinutesLabel(start, end) {
   return diff > 0 ? `${diff} min` : '60 min';
 }
 
+function escapeICS(value) {
+  return String(value ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+const DAY_LABELS_AR = {
+  Sun: 'الأحد',
+  Mon: 'الإثنين',
+  Tue: 'الثلاثاء',
+  Wed: 'الأربعاء',
+  Thu: 'الخميس',
+  Fri: 'الجمعة',
+  Sat: 'السبت',
+};
+
+const TYPE_LABELS_AR = {
+  Lecture: 'محاضرة',
+  Lab: 'معمل',
+  Section: 'سكشن',
+  'Office Hours': 'ساعات مكتبية',
+  'Lab Duty': 'إشراف معملي',
+  Exam: 'امتحان',
+};
+
 function resolveAppointmentDate(apt) {
   if (apt.date) return apt.date.slice(0, 10);
   const match = String(apt.slot || '').match(/Nov\s+(\d{1,2})/i);
@@ -68,8 +95,10 @@ const EVENT_TYPE_STYLES = {
 };
 
 export function SchedulePage() {
-  const { role, lang, t, profile, data, setData, navigate, showToast } = useCohort();
+  const { role, lang, t, profile, data, setData, navigate, showToast, logAudit } = useCohort();
+  const isAdmin = role === 'Administrator';
   const isStaff = role === 'Academic Staff';
+  const canEditSchedule = isStaff || isAdmin;
 
   const [courseFilter, setCourseFilter] = useState('All');
   const [dayFilter, setDayFilter] = useState('All');
@@ -94,13 +123,17 @@ export function SchedulePage() {
   const [newBuildingId, setNewBuildingId] = useState('Engineering');
   const [formError, setFormError] = useState('');
 
-  // Role-scoped schedule: Staff only sees his own teaching classes, lab supervision & advising duties
+  // Role-scoped schedule: Admin sees master campus timetable; Staff sees duties & classes; Student sees student timetable
   const roleSchedule = useMemo(
     () =>
       data.schedule.filter((s) =>
-        isStaff ? s.forStaff === true || s.lecturer === profile.name : s.forStudent !== false
+        isAdmin
+          ? true
+          : isStaff
+            ? s.forStaff === true || s.lecturer === profile.name
+            : s.forStudent !== false
       ),
-    [data.schedule, isStaff, profile.name]
+    [data.schedule, isAdmin, isStaff, profile.name]
   );
 
   const availableTypes = useMemo(() => {
@@ -170,7 +203,15 @@ export function SchedulePage() {
     });
 
     // 4. Appointments
-    data.appointments.forEach((apt) => {
+    data.appointments
+      .filter((apt) =>
+        isAdmin
+          ? true
+          : isStaff
+            ? apt.withName === profile.name
+            : !apt.studentName || apt.studentName === profile.name
+      )
+      .forEach((apt) => {
       pushEvent(resolveAppointmentDate(apt), {
         id: `cal-apt-${apt.id}`,
         kind: 'appointment',
@@ -259,6 +300,7 @@ export function SchedulePage() {
   };
 
   const handleExportICS = () => {
+    const dtStamp = '20261115T090000Z';
     const lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -269,12 +311,13 @@ export function SchedulePage() {
         const dtEnd = `${ymd}T${row.end.replace(':', '')}00`;
         return [
           'BEGIN:VEVENT',
-          `UID:${row.id}@cohort.edu`,
+          `UID:${escapeICS(row.id)}@cohort.edu`,
+          `DTSTAMP:${dtStamp}`,
           `DTSTART:${dtStart}`,
           `DTEND:${dtEnd}`,
-          `SUMMARY:${row.courseCode} ${row.type} - ${row.courseName}`,
-          `LOCATION:${row.location}`,
-          `DESCRIPTION:${row.lecturer}`,
+          `SUMMARY:${escapeICS(`${row.courseCode} ${row.type} - ${row.courseName}`)}`,
+          `LOCATION:${escapeICS(row.location)}`,
+          `DESCRIPTION:${escapeICS(row.lecturer)}`,
           'END:VEVENT',
         ];
       }),
@@ -284,19 +327,48 @@ export function SchedulePage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = isStaff ? 'cohort-staff-schedule.ics' : 'cohort-student-schedule.ics';
+    link.download = isAdmin
+      ? 'cohort-master-schedule.ics'
+      : isStaff
+        ? 'cohort-staff-schedule.ics'
+        : 'cohort-student-schedule.ics';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(t('Exported schedule as iCalendar (.ics).', 'تم تصدير الجدول بصيغة iCalendar (.ics).'));
   };
 
+  const handleToggleExamSeats = () => {
+    const nextReleased = !data.academicCalendar?.examSeatsReleased;
+    setData((prev) => ({
+      ...prev,
+      academicCalendar: {
+        ...(prev.academicCalendar || {}),
+        examSeatsReleased: nextReleased,
+      },
+    }));
+    logAudit(
+      nextReleased ? 'Exam Seats Released' : 'Exam Seats Withheld',
+      'Fall 2026 Exams',
+      `Toggled exam seat visibility to ${nextReleased ? 'Released' : 'Hidden'}.`
+    );
+    showToast(
+      nextReleased
+        ? t('Exam seat numbers released to students.', 'تم إعلان أرقام جلوس الامتحانات للطلاب.')
+        : t('Exam seat numbers hidden until release date.', 'تم إخفاء أرقام الجلوس لحين موعد الإعلان.')
+    );
+  };
+
   const handleAddSession = (e) => {
     e.preventDefault();
-    const courseObj = data.courses.find((c) => c.id === newCourse);
+    const EXTRA_COURSES = {
+      CS345: { name: 'Operating Systems', nameAr: 'نظم التشغيل', enrolled: 36 },
+      ADV: { name: 'Academic Advising & Advisee Drop-ins', nameAr: 'الإرشاد الأكاديمي واستقبال الطلاب', enrolled: 12 },
+    };
+    const courseObj = data.courses.find((c) => c.id === newCourse) || EXTRA_COURSES[newCourse];
     const mappedDate = DAY_DATE_MAP[newDay] || '2026-11-18';
     const cleanRoom = newLocation.trim() || 'Room B-214';
 
-    const mappedSchedule = roleSchedule.map((s) => ({
+    const mappedSchedule = data.schedule.map((s) => ({
       id: s.id,
       course: s.courseCode,
       date: s.date || DAY_DATE_MAP[s.day] || '2026-11-15',
@@ -350,13 +422,19 @@ export function SchedulePage() {
       // Saved on this device only: the university's timetable comes from the registrar.
       local: true,
       forStaff: true,
-      forStudent: newType !== 'Office Hours' && newType !== 'Lab Duty',
+      forStudent:
+        newType !== 'Office Hours' &&
+        newType !== 'Lab Duty' &&
+        data.courses.some((c) => c.id === newCourse),
     };
 
     setData((prev) => ({
       ...prev,
       schedule: [...prev.schedule, newItem],
     }));
+    if (isAdmin) {
+      logAudit('Timetable Session Scheduled', `${newCourse} ${newType}`, `${newDay} ${newStart}–${newEnd} · ${cleanRoom}`);
+    }
     setFormError('');
     setAddOpen(false);
     showToast(
@@ -372,25 +450,34 @@ export function SchedulePage() {
       <div className="no-print flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div>
           <p className="text-[11px] font-bold tracking-widest text-[#6E645D] uppercase">
-            {isStaff
-              ? t('FACULTY TEACHING & DUTIES TIMETABLE', 'جدول مهام ومحاضرات عضو هيئة التدريس')
-              : t('WEEKLY TIMETABLE & MONTHLY CALENDAR', 'الجدول الأسبوعي والتقويم الشهري')}
+            {isAdmin
+              ? t('MASTER CAMPUS TIMETABLE & EXAMS', 'الجدول العام للجامعة والقاعات والامتحانات')
+              : isStaff
+                ? t('FACULTY TEACHING & DUTIES TIMETABLE', 'جدول مهام ومحاضرات عضو هيئة التدريس')
+                : t('WEEKLY TIMETABLE & MONTHLY CALENDAR', 'الجدول الأسبوعي والتقويم الشهري')}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">
-            {isStaff
-              ? t('My Teaching Classes & Assigned Duties', 'محاضراتي وساعاتي المكتبية ومهامي')
-              : t('Class Schedule & Academic Calendar', 'جدول المحاضرات والتقويم الشخصي')}
+            {isAdmin
+              ? t('Master Campus Schedule, Rooms & Exams', 'الجدول الدراسي العام والقاعات والامتحانات')
+              : isStaff
+                ? t('My Teaching Classes & Assigned Duties', 'محاضراتي وساعاتي المكتبية ومهامي')
+                : t('Class Schedule & Academic Calendar', 'جدول المحاضرات والتقويم الشخصي')}
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#6E645D]">
-            {isStaff
+            {isAdmin
               ? t(
-                  `Showing only sessions and duties assigned to ${profile.name} (${profile.id}).`,
-                  `يعرض فقط المحاضرات والمهام المسندة إلى ${profile.nameAr || profile.name}.`
+                  'Conflict-checked campus schedule across all courses, lecture halls, and exam seatings.',
+                  'جدول الجامعة الموحد مع فحص تعارض القاعات والمحاضرين وإدارة مقاعد الامتحانات.'
                 )
-              : t(
-                  'Compare your class timetable alongside the full monthly calendar and track personal reminders.',
-                  'استعرض جدولك الأسبوعي بجانب التقويم الشهري الكامل وأضف تذكيراتك الدراسية الخاصة.'
-                )}
+              : isStaff
+                ? t(
+                    `Showing only sessions and duties assigned to ${profile.name} (${profile.id}).`,
+                    `يعرض فقط المحاضرات والمهام المسندة إلى ${profile.nameAr || profile.name}.`
+                  )
+                : t(
+                    'Compare your class timetable alongside the full monthly calendar and track personal reminders.',
+                    'استعرض جدولك الأسبوعي بجانب التقويم الشهري الكامل وأضف تذكيراتك الدراسية الخاصة.'
+                  )}
           </p>
         </div>
 
@@ -444,7 +531,27 @@ export function SchedulePage() {
             <span>{t('Export .ics', 'تصدير التقويم')}</span>
           </button>
 
-          {isStaff ? (
+          {isAdmin ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(data.academicCalendar?.examSeatsReleased)}
+              onClick={handleToggleExamSeats}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                data.academicCalendar?.examSeatsReleased
+                  ? 'border-[#16845B]/40 bg-[#E8F5EC] text-[#16845B]'
+                  : 'border-[#E8E3D9] bg-white text-[#302521] hover:border-[#B81104]'
+              }`}
+            >
+              <span>
+                {data.academicCalendar?.examSeatsReleased
+                  ? t('Exam Seats: Released', 'مقاعد الامتحان: مُعلنة')
+                  : t('Exam Seats: Withheld', 'مقاعد الامتحان: مخفية')}
+              </span>
+            </button>
+          ) : null}
+
+          {canEditSchedule ? (
             <button
               type="button"
               onClick={() => {
@@ -454,7 +561,13 @@ export function SchedulePage() {
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#B81104] px-3.5 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{addOpen ? t('Close Form', 'إغلاق') : t('Add Duty / Office Hours', 'إضافة مهمة / ساعات مكتبية')}</span>
+              <span>
+                {addOpen
+                  ? t('Close Form', 'إغلاق')
+                  : isAdmin
+                    ? t('Add Campus Session / Exam', 'إضافة جلسة أو امتحان')
+                    : t('Add Duty / Office Hours', 'إضافة مهمة / ساعات مكتبية')}
+              </span>
             </button>
           ) : null}
         </div>
@@ -510,8 +623,8 @@ export function SchedulePage() {
         </div>
       </div>
 
-      {/* Staff Add Duty Form */}
-      {isStaff && addOpen ? (
+      {/* Staff / Admin Add Session Form */}
+      {canEditSchedule && addOpen ? (
         <form onSubmit={handleAddSession} className="no-print cohort-card p-5 space-y-4 border-[#B81104]/30">
           <div className="flex items-center gap-2">
             <CalendarDays className="h-5 w-5 text-[#B81104]" aria-hidden="true" />
@@ -1035,8 +1148,10 @@ export function SchedulePage() {
             </h2>
             <p className="text-xs text-[#6E645D] mt-0.5">
               {lang === 'ar' ? profile.nameAr || profile.name : profile.name} ({profile.id}) ·{' '}
-              {lang === 'ar' ? profile.programAr || profile.program : profile.program} ·{' '}
-              {t('Fall 2026', 'خريف ٢٠٢٦')}
+              {lang === 'ar'
+                ? profile.programmeAr || profile.departmentAr || profile.programme || profile.department
+                : profile.programme || profile.department}{' '}
+              · {t('Fall 2026', 'خريف ٢٠٢٦')}
             </p>
           </div>
           <div className="text-end text-[11px] text-[#6E645D]">
@@ -1044,7 +1159,7 @@ export function SchedulePage() {
               {t('Lectures · Labs · Sections', 'محاضرات · معامل · سكاشن')}
             </div>
             <p className="mt-1 tabular-nums">
-              {t('Total Weekly Sessions:', 'إجمالي الجلسات الأسبوعية:')} {roleSchedule.length}
+              {t('Total Weekly Sessions:', 'إجمالي الجلسات الأسبوعية:')} {rows.length}
             </p>
           </div>
         </div>
@@ -1062,13 +1177,13 @@ export function SchedulePage() {
           </thead>
           <tbody>
             {DAYS.map((day) => {
-              const daySlots = roleSchedule
+              const daySlots = rows
                 .filter((s) => s.day === day)
                 .sort((a, b) => a.start.localeCompare(b.start));
               return (
                 <tr key={`print-${day}`} className="align-top even:bg-[#FCFBF6]">
                   <td className="border border-[#E8E3D9] px-3 py-2.5 font-extrabold text-[#960D03] bg-[#FFFACD]/45">
-                    {day}
+                    {lang === 'ar' ? DAY_LABELS_AR[day] || day : day}
                   </td>
                   <td className="border border-[#E8E3D9] p-2">
                     {daySlots.length === 0 ? (
@@ -1083,7 +1198,7 @@ export function SchedulePage() {
                               ? 'bg-[#FFF0ED] border-[#B81104]/30 text-[#960D03]'
                               : slot.type === 'Lab'
                                 ? 'bg-[#FFFACD] border-[#E9DBA9] text-[#960D03]'
-                                : 'bg-[#ECFDF5] border-[#16845B]/30 text-[#16845B]';
+                                : 'bg-[#E8F5EC] border-[#16845B]/30 text-[#16845B]';
                           return (
                             <div
                               key={`print-slot-${slot.id}`}
@@ -1094,7 +1209,7 @@ export function SchedulePage() {
                                 <span
                                   className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${badgeClass}`}
                                 >
-                                  {slot.type}
+                                  {lang === 'ar' ? TYPE_LABELS_AR[slot.type] || slot.type : slot.type}
                                 </span>
                               </div>
                               <p className="font-bold text-[#302521] leading-snug">

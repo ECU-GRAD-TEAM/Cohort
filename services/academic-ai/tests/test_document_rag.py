@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from pypdf import PdfWriter
 
-from app.ingest_documents import extract_pages, split_text
+from app.shared.document_ingestion import extract_pages, split_text
 
 
 class DocumentChunkingTests(unittest.TestCase):
@@ -20,24 +20,23 @@ class DocumentChunkingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             extract_pages("notes.txt", b"plain text")
 
-    def test_scanned_pdf_page_is_ocr_transcribed(self):
+    def _blank_pdf(self):
         writer = PdfWriter()
         writer.add_blank_page(width=300, height=300)
         output = __import__("io").BytesIO()
         writer.write(output)
-        payload = output.getvalue()
-        with patch("app.ingest_documents._ocr_pdf_page", return_value="Scanned policy text") as ocr:
+        return output.getvalue()
+
+    def test_scanned_pdf_page_is_ocr_transcribed(self):
+        payload = self._blank_pdf()
+        with patch("app.shared.document_ingestion._ocr_pdf_page", return_value="Scanned policy text") as ocr:
             pages = extract_pages("scanned.pdf", payload, ocr_client=object())
         self.assertEqual(pages, [(1, "Scanned policy text")])
         ocr.assert_called_once()
 
     def test_scanned_pdf_ocr_failure_stops_ingestion(self):
-        writer = PdfWriter()
-        writer.add_blank_page(width=300, height=300)
-        output = __import__("io").BytesIO()
-        writer.write(output)
-        payload = output.getvalue()
-        with patch("app.ingest_documents._ocr_pdf_page", side_effect=RuntimeError("provider unavailable")):
+        payload = self._blank_pdf()
+        with patch("app.shared.document_ingestion._ocr_pdf_page", side_effect=RuntimeError("provider unavailable")):
             with self.assertRaisesRegex(RuntimeError, "OCR failed for PDF page 1"):
                 extract_pages("scanned.pdf", payload, ocr_client=object())
 

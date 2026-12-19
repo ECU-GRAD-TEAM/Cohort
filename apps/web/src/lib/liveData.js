@@ -8,11 +8,15 @@ const ACCENTS = ['#FFF2B5', '#DDEBFF', '#E3F4E8', '#FCE4EC', '#EDE7F6', '#FFE9D6
 /** Role keys a university gives its students. */
 export const STUDENT_ROLES = ['undergraduate', 'postgraduate'];
 
+/** Role keys a university gives its administrators. */
+export const ADMIN_ROLES = ['administrator', 'university_admin', 'tenant_admin', 'super_admin'];
+
 /**
- * Which workspace a person sees: Student with a student role, Academic Staff for any other staff
- * account. A non-staff account without a student role sees the student workspace, empty.
+ * Which workspace a person sees: Administrator for administrator roles, Student with a student role,
+ * Academic Staff for any other staff account. A non-staff account without a student role sees the student workspace, empty.
  */
 export function workspaceRole(me) {
+  if (me.roles.some((role) => ADMIN_ROLES.includes(role))) return 'Administrator';
   if (me.roles.some((role) => STUDENT_ROLES.includes(role))) return 'Student';
   return me.userType === 'staff' ? 'Academic Staff' : 'Student';
 }
@@ -146,6 +150,23 @@ export function toProfile(me, role) {
     phone: '',
     university: me.tenant.name,
   };
+  if (role === 'Administrator') {
+    return {
+      ...base,
+      office: me.tenant.name,
+      officeAr: me.tenant.name,
+      title: '',
+      titleAr: '',
+      department: me.tenant.name,
+      departmentAr: me.tenant.name,
+      campusScope: me.tenant.name,
+      campusScopeAr: me.tenant.name,
+      officeRoom: '',
+      officeRoomAr: '',
+      officeHoursNote: '',
+      officeHoursNoteAr: '',
+    };
+  }
   if (role === 'Academic Staff') {
     return { ...base, department: me.tenant.name, departmentAr: me.tenant.name, rank: '', rankAr: '', officeRoom: '', officeRoomAr: '', officeHoursNote: '', officeHoursNoteAr: '', advisorRole: '', advisorRoleAr: '' };
   }
