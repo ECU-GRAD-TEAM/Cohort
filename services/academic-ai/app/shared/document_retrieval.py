@@ -1,7 +1,7 @@
 """Permission-aware hybrid retrieval over published university documents.
 
 Query embeddings are generated with the same 1024-dimensional Gemini model used by
-the ingestion worker. Search runs through match_chunks() with the student's JWT so
+the ingestion worker. Search runs through match_chunks() with the caller's JWT so
 Postgres RLS filters tenant, department, role, and enrolled-offering scope.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ import httpx
 from google import genai
 from google.genai import types
 
-from app.records import RecordRetrievalError
+from app.shared.errors import RecordRetrievalError
 
 
 EMBEDDING_MODEL = "gemini-embedding-001"

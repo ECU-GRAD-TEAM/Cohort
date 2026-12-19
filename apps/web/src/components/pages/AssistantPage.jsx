@@ -39,6 +39,7 @@ const toTurn = (message) => ({
   filter: 'General',
   text: message.content,
   limitations: message.role === 'assistant' ? message.limitations : undefined,
+  sources: message.role === 'assistant' ? message.sources : undefined,
 });
 
 export function AssistantPage() {
@@ -562,28 +563,55 @@ export function AssistantPage() {
     let text = '';
     let finished = false;
     try {
-      await api.chatStream(
-        { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
-        (event) => {
-          if (event.type === 'conversation') setConversationId(event.conversationId);
-          if (event.type === 'delta' && event.text) {
-            text += event.text;
-            update({ text });
+      if (isStaff) {
+        const staffHistory = history
+          .filter((turn) => (turn.who === 'user' || turn.who === 'assistant') && turn.text)
+          .slice(-20)
+          .map((turn) => ({ role: turn.who, content: turn.text }));
+        await api.teachingStaffChatStream(
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', history: staffHistory, attachments: chatAttachments },
+          (event) => {
+            if (event.type === 'conversation' && event.conversationId) setConversationId(event.conversationId);
+            if (event.type === 'delta' && event.text) {
+              text += event.text;
+              update({ text });
+            }
+            if (event.type === 'done') {
+              finished = true;
+              update({ limitations: event.limitations || [], sources: event.sources || [] });
+            }
+            if (event.type === 'error') {
+              finished = true;
+              update({ text: event.message || t('The assistant could not answer.', 'تعذّر على المساعد الإجابة.'), failed: true });
+            }
           }
-          if (event.type === 'done') {
-            finished = true;
-            update({ limitations: event.limitations });
+        );
+        if (!finished) update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
+        loadConversations();
+      } else {
+        await api.chatStream(
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
+          (event) => {
+            if (event.type === 'conversation') setConversationId(event.conversationId);
+            if (event.type === 'delta' && event.text) {
+              text += event.text;
+              update({ text });
+            }
+            if (event.type === 'done') {
+              finished = true;
+              update({ limitations: event.limitations || [], sources: event.sources || [] });
+            }
+            if (event.type === 'error') {
+              finished = true;
+              update({ text: event.message || t('The assistant could not answer.', 'تعذّر على المساعد الإجابة.'), failed: true });
+            }
           }
-          if (event.type === 'error') {
-            finished = true;
-            update({ text: event.message || t('The assistant could not answer.', 'تعذّر على المساعد الإجابة.'), failed: true });
-          }
+        );
+        if (!finished) {
+          update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
         }
-      );
-      if (!finished) {
-        update({ text: text || t('The answer was cut off. Please try again.', 'انقطعت الإجابة. حاول مرة أخرى.'), failed: !text });
+        loadConversations();
       }
-      loadConversations();
     } catch (error) {
       update({ text: error.message, failed: true });
     } finally {
@@ -609,7 +637,7 @@ export function AssistantPage() {
       scopeParts.push(lang === 'ar' && focusedSpecificItem.titleAr ? focusedSpecificItem.titleAr : focusedSpecificItem.title);
     }
     const filterLabel = scopeParts.join(' · ');
-    const live = forceLive || LIVE_MODES.includes(filterMode) || attachments.length > 0;
+    const live = isStaff || forceLive || LIVE_MODES.includes(filterMode) || attachments.length > 0;
     const userTurn = { id: `u-${Date.now()}`, who: 'user', filter: filterLabel, text: clean, preview: !live };
     setInput('');
 
@@ -958,6 +986,19 @@ export function AssistantPage() {
                     {note}
                   </p>
                 ))}
+                {msg.sources?.length ? (
+                  <div className="mt-2 border-t border-[#EFE7DA]/80 pt-2" aria-label={t('Answer sources', 'مصادر الإجابة')}>
+                    <p className="mb-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#6E645D]">
+                      <BookOpen className="h-3 w-3 text-[#B81104]" aria-hidden="true" />
+                      {t('Sources', 'المصادر')}
+                    </p>
+                    <ul className="space-y-0.5 text-[11px] text-[#6E645D]" dir="auto">
+                      {msg.sources.map((source, index) => (
+                        <li key={source + index}>{source}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
                 {msg.source ? (
                   <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E645D] border-t border-[#EFE7DA]/80">
                     <span className="inline-flex items-center gap-1 font-semibold">
@@ -994,6 +1035,27 @@ export function AssistantPage() {
             </p>
           ) : null}
         </div>
+
+        {isStaff ? (
+          <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-xs font-extrabold text-[#302521]">{t('Teaching Tools', 'أدوات التدريس')}</strong>
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-[#6E645D]">{t('Question count', 'عدد الأسئلة')}
+                <select value={quizLength} onChange={(e) => setQuizLength(Number(e.target.value))} className="rounded-lg border border-[#E5DCCF] bg-white px-2 py-1">
+                  {[5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Draft a structured lesson plan for ${selectedCourse || 'my assigned course'} with learning outcomes, a timed teaching sequence, active-learning activities, formative checks, required materials and accessibility considerations. Clearly label assumptions.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Lesson plan', 'خطة درس')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Create a ${quizLength}-question assessment blueprint for ${selectedCourse || 'my assigned course'} with balanced difficulty, learning-outcome mapping, varied question types, answer key and rationales. Mark it as a draft for instructor review, not a published exam.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Assessment builder', 'إعداد اختبار')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Draft a transparent analytic grading rubric for ${selectedCourse || 'my assigned course'}. Include criteria, performance levels, point ranges and observable descriptors. Do not invent an official university grading policy.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Rubric builder', 'إنشاء معيار تقييم')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Analyze available submissions and grade-review records for ${selectedCourse || 'my assigned courses'}. Summarize workload, overdue/ungraded work and pending reviews without exposing student UUIDs or making final grading decisions.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Grading overview', 'ملخص التصحيح')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Summarize attendance patterns for my assigned sections using recorded attendance sessions and records. Highlight aggregate trends and data gaps; do not infer reasons for absence.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Attendance insights', 'تحليل الحضور')}</button>
+              <button type="button" disabled={busy} onClick={() => submitPrompt(`Summarize my upcoming office hours and appointments from the records available to me. Do not change bookings or disclose unnecessary requester details.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Office hours', 'الساعات المكتبية')}</button>
+            </div>
+          </div>
+        ) : null}
 
         {!isStaff ? (
           <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-2">
