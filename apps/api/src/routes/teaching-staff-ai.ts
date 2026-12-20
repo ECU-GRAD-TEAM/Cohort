@@ -297,4 +297,96 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
+
+  const ModelAnswerParams = z.object({ id: z.string().uuid() }).strict();
+  const ModelAnswerBody = z.object({ assessmentId: z.string().uuid(), language: z.enum(["en", "ar"]).default("en") }).strict();
+  const ModelAnswerResponse = z.object({ answers: z.array(z.object({ question_id: z.string().uuid(), body: z.string().min(20).max(12000) }).strict()).min(1).max(80) }).strict();
+
+  api.post("/teaching-staff-ai/model-answers/generate", { schema: { body: ModelAnswerBody } }, async (request) => {
+    const serviceUrl = process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL;
+    const internalKey = process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY;
+    if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The teaching staff AI service is not configured.");
+    const accessToken = request.headers.authorization?.startsWith("Bearer ") ? request.headers.authorization.slice(7).trim() : undefined;
+    if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
+    const prepared = await request.withDb(async (tx) => {
+      const rows = await tx.$queryRaw<{ tenant_id: string; offering_id: string; title: string; instructions: string | null; questions: unknown; model_name: string }[]>`select
+        a.tenant_id::text as tenant_id, a.offering_id::text as offering_id, a.title, a.instructions,
+        coalesce((select jsonb_agg(jsonb_build_object('question_id',q.id::text,'stem',q.stem,'type',q.type::text,
+          'content',q.content,'points',aq.points::float8,'rubric',coalesce((select jsonb_agg(jsonb_build_object(
+            'title',rc.title,'description',rc.description,'max_points',rc.max_points) order by rc.position)
+            from public.rubric_criteria rc where rc.rubric_id=coalesce(aq.rubric_id,a.rubric_id) and rc.tenant_id=a.tenant_id),'[]'::jsonb)) order by aq.position)
+          from public.assessment_questions aq join public.questions q on q.id=aq.question_id and q.tenant_id=aq.tenant_id
+          where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id), '[]'::jsonb) as questions,
+        (select mv.model_name from public.model_versions mv where mv.tenant_id=a.tenant_id and mv.provider='google'
+          and mv.purpose='grading' and mv.status='active' order by mv.created_at desc limit 1) as model_name
+        from public.assessments a where a.id=${request.body.assessmentId}::uuid
+          and exists (select 1 from public.section_instructors si join public.sections s
+            on s.id=si.section_id and s.tenant_id=si.tenant_id
+            where si.user_id=${request.user.sub}::uuid and si.tenant_id=a.tenant_id
+              and s.offering_id=a.offering_id and (a.section_id is null or a.section_id=s.id)) limit 1`;
+      if (!rows[0]) throw new ApiError(404, "not_found", "Assessment not found in your assigned teaching sections.");
+      if (!rows[0].model_name) throw new ApiError(503, "internal", "No active Google grading model is configured for this university.");
+      const questions = Array.isArray(rows[0].questions) ? rows[0].questions as { question_id: string; stem: string; type: string; content: unknown; points: number; rubric: unknown[] }[] : [];
+      if (!questions.length) throw new ApiError(400, "invalid_request", "Add at least one question before generating model answers.");
+      return { ...rows[0], questions };
+    });
+    const payload = { assessment_id: request.body.assessmentId, title: prepared.title, instructions: prepared.instructions,
+      questions: prepared.questions, language: request.body.language, model: prepared.model_name };
+    if (JSON.stringify(payload).length > 80_000) throw new ApiError(413, "invalid_request", "This assessment is too large for model-answer generation.");
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/staff/model-answers", serviceUrl), { method: "POST",
+        headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
+          "x-cohort-staff-access-token": accessToken, "x-cohort-staff-id": request.user.sub },
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(90_000) });
+    } catch { throw new ApiError(502, "internal", "The model-answer service is temporarily unavailable."); }
+    if (!upstream.ok) throw new ApiError(502, "internal", "The model-answer service could not generate drafts.");
+    const parsed = ModelAnswerResponse.safeParse(await upstream.json());
+    if (!parsed.success) throw new ApiError(502, "internal", "The model-answer service returned an invalid response.");
+    const allowed = new Set(prepared.questions.map((item) => item.question_id));
+    if (parsed.data.answers.length !== prepared.questions.length ||
+      new Set(parsed.data.answers.map((item) => item.question_id)).size !== allowed.size ||
+      parsed.data.answers.some((item) => !allowed.has(item.question_id))) {
+      throw new ApiError(502, "internal", "Generated answers did not cover the assessment questions exactly.");
+    }
+    const saved = await request.withDb(async (tx) => {
+      const result = [];
+      for (const answer of parsed.data.answers) {
+        const existing = await tx.$queryRaw<{ id: string }[]>`select id::text as id from public.model_answers
+          where tenant_id=${prepared.tenant_id}::uuid and assessment_id=${request.body.assessmentId}::uuid
+            and question_id=${answer.question_id}::uuid and origin='ai' and approved_at is null
+          order by created_at desc limit 1`;
+        if (existing[0]) {
+          const updated = await tx.$queryRaw<{ id: string }[]>`update public.model_answers set body=${answer.body}
+            where id=${existing[0].id}::uuid and tenant_id=${prepared.tenant_id}::uuid and approved_at is null returning id::text as id`;
+          if (!updated[0]) throw new ApiError(409, "conflict", "An answer draft changed while generation was running.");
+          result.push({ id: updated[0].id, question_id: answer.question_id, body: answer.body });
+        } else {
+          const inserted = await tx.$queryRaw<{ id: string }[]>`insert into public.model_answers
+            (tenant_id,assessment_id,question_id,body,origin,created_by)
+            values (${prepared.tenant_id}::uuid,${request.body.assessmentId}::uuid,${answer.question_id}::uuid,${answer.body},'ai',${request.user.sub}::uuid)
+            returning id::text as id`;
+          if (!inserted[0]) throw new ApiError(500, "internal", "A model-answer draft could not be saved.");
+          result.push({ id: inserted[0].id, question_id: answer.question_id, body: answer.body });
+        }
+      }
+      return result;
+    });
+    return { answers: saved };
+  });
+
+  const ModelAnswerEditBody = z.object({ body: z.string().trim().min(20).max(12000) }).strict();
+  api.patch("/teaching-staff-ai/model-answers/:id", { schema: { params: ModelAnswerParams, body: ModelAnswerEditBody } }, async (request) => {
+    const rows = await request.withDb(async (tx) => tx.$queryRaw<{ id: string; approved_at: Date | null }[]>`update public.model_answers ma
+      set body=${request.body.body}, approved_by=null, approved_at=null
+      where ma.id=${request.params.id}::uuid and ma.approved_at is null
+        and exists (select 1 from public.assessments a where a.id=ma.assessment_id and a.tenant_id=ma.tenant_id
+          and exists (select 1 from public.section_instructors si join public.sections s
+            on s.id=si.section_id and s.tenant_id=si.tenant_id
+            where si.user_id=${request.user.sub}::uuid and si.tenant_id=a.tenant_id and s.offering_id=a.offering_id
+              and (a.section_id is null or a.section_id=s.id))) returning ma.id::text as id, ma.approved_at`);
+    if (!rows[0]) throw new ApiError(404, "not_found", "An editable model-answer draft was not found in your assigned sections.");
+    return { id: rows[0].id, approved: false };
+  });
+
 };

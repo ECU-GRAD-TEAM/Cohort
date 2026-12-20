@@ -101,6 +101,8 @@ export function createApi(getToken, onUnauthorized) {
     teachingStaffChat: (input) => request('POST', '/teaching-staff-ai/chat', null, input),
     teachingStaffGradeSuggestion: (submissionId) => request('POST', `/teaching-staff-ai/submissions/${encodeURIComponent(submissionId)}/grade-suggestion`, null, {}),
     teachingStaffPerformanceAnalysis: (input = {}) => request('POST', '/teaching-staff-ai/performance-analysis', null, input),
+    teachingStaffGenerateModelAnswers: (input) => request('POST', '/teaching-staff-ai/model-answers/generate', null, input),
+    teachingStaffUpdateModelAnswer: (id, body) => request('PATCH', `/teaching-staff-ai/model-answers/${encodeURIComponent(id)}`, null, { body }),
     async teachingStaffChatStream(input, onEvent) {
       const response = await send('POST', '/teaching-staff-ai/chat/stream', input);
       if (!response.ok) throw await failure(response);
