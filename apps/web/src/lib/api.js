@@ -80,6 +80,8 @@ export function createApi(getToken, onUnauthorized) {
     teaching: () => request('GET', '/me/teaching', TeachingResponse),
     gpa: () => request('GET', '/me/gpa', StudentGpaResponse),
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
+    announcements: () => request('GET', '/announcements'),
+    publishAnnouncement: (input) => request('POST', '/announcements', null, input),
 
     // The assistant keeps each person's conversations on the server.
     createConversation: () => request('POST', '/student-ai/conversations'),

@@ -20,7 +20,7 @@ import { downloadSafeCsv } from '../../utils/exportCsv';
 const ADMIN_ASSIGNEES = ['Dr. Elena Vance', 'Mr. Tarek Mansour', 'Dr. Leila Hassan'];
 
 export function AdminGovernancePage() {
-  const { lang, t, data, setData, showToast, logAudit, updatePetitionStatus } = useCohort();
+  const { lang, t, data, setData, showToast, logAudit, updatePetitionStatus, api } = useCohort();
   const [activeTab, setActiveTab] = useState('requests');
 
   // Tab 1: Requests & Petitions Queue
@@ -173,56 +173,25 @@ export function AdminGovernancePage() {
     setPendingAction(null);
   };
 
-  const handlePublishAnnouncement = (e) => {
+  const handlePublishAnnouncement = async (e) => {
     e.preventDefault();
     if (!annTitle.trim() || !annBody.trim()) {
-      showToast(t('Enter headline and message body.', 'أدخل عنوان التعميم ونص الرسالة.'));
+      showToast(t('Enter headline and message body.', 'Enter headline and message body.'));
       return;
     }
     const headline = annEmergency ? `[EMERGENCY] ${annTitle.trim()}` : annTitle.trim();
-    const headlineAr = annEmergency
-      ? `[عاجل] ${annTitleAr.trim() || annTitle.trim()}`
-      : annTitleAr.trim() || annTitle.trim();
-    const annItem = {
-      id: `ann-${Date.now()}`,
-      title: headline,
-      titleAr: headlineAr,
-      audience: annAudience,
-      course: annAudience === 'All Campus' ? 'Academic Affairs & Registrar' : annAudience,
-      date: new Date().toISOString().slice(0, 10),
-      body: annBody.trim(),
-    };
-    const forRole =
-      annAudience === 'Student'
-        ? 'Student'
-        : annAudience === 'Academic Staff'
-          ? 'Academic Staff'
-          : 'All';
-    const notifItem = {
-      id: `not-${Date.now()}`,
-      forRole,
-      prefKey: 'announcements',
-      category: 'announcements',
-      title: headline,
-      titleAr: headlineAr,
-      detail: `${annAudience} · ${annBody.trim().slice(0, 100)}`,
-      detailAr: `${annAudience} · ${annBody.trim().slice(0, 100)}`,
-      page: 'dashboard',
-      read: false,
-      time: 'Just now',
-      timeAr: 'الآن',
-    };
-    setData((prev) => ({
-      ...prev,
-      announcements: [annItem, ...(prev.announcements || [])],
-      notifications: [notifItem, ...(prev.notifications || [])],
-    }));
-    logAudit(annEmergency ? 'Emergency Alert Issued' : 'Broadcast Published', annAudience, headline);
-    setAnnTitle('');
-    setAnnTitleAr('');
-    setAnnBody('');
-    setAnnEmergency(false);
-    showToast(t('Announcement published to targeted feeds.', 'تم نشر التعميم للإشعارات المستهدفة.'));
+    const audience = annAudience === 'All Campus' ? 'tenant' : 'role';
+    const roleKey = annAudience === 'Student' ? 'student' : annAudience === 'Academic Staff' ? 'instructor' : undefined;
+    try {
+      const published = await api.publishAnnouncement({ title: headline, body: annBody.trim(), audience, ...(roleKey ? { roleKey } : {}), priority: annEmergency ? 'important' : 'normal' });
+      const annItem = { id: published.id, title: published.title, titleAr: published.title, audience: annAudience, course: annAudience === 'All Campus' ? 'Academic Affairs & Registrar' : annAudience, date: new Date(published.publish_at).toISOString().slice(0, 10), body: published.body };
+      setData((prev) => ({ ...prev, announcements: [annItem, ...(prev.announcements || [])] }));
+      logAudit(annEmergency ? 'Emergency Alert Issued' : 'Broadcast Published', annAudience, headline);
+      setAnnTitle(''); setAnnTitleAr(''); setAnnBody(''); setAnnEmergency(false);
+      showToast(t('Announcement published to the university feed.', 'Announcement published to the university feed.'));
+    } catch (error) {
+      showToast(error?.message || t('Announcement could not be published.', 'Announcement could not be published.'));
+    }
   };
 
   const handleToggleRagIndex = (regId) => {
@@ -462,7 +431,7 @@ export function AdminGovernancePage() {
               >
                 <option value="All Campus">{t('All Campus (Students & Staff)', 'جميع منسوبي الجامعة')}</option>
                 <option value="Student">{t('Students Only', 'الطلاب فقط')}</option>
-                <option value="Academic Staff">{t('Academic Staff Only', 'هيئة التدريس فقط')}</option>
+                <option value="Academic Staff">{t('Instructor role only', 'هيئة التدريس فقط')}</option>
               </select>
             </div>
             <input

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BarChart3,
@@ -37,12 +37,23 @@ const STAFF_APPOINTMENT_TARGETS = [
   { name: 'Eng. Kareem Adel', roleLabel: 'CS201 Teaching Assistant', location: 'TA Wing · Room C-108' },
 ];
 
+function AnnouncementFeedLoader() {
+  const { api, setData } = useCohort();
+  useEffect(() => {
+    let active = true;
+    api.announcements().then((rows) => {
+      if (!active) return;
+      setData((prev) => ({ ...prev, announcements: rows.map((row) => ({ id: row.id, title: row.title, titleAr: row.title, body: row.body, audience: row.audience, course: row.audience === 'tenant' ? 'All Campus' : (row.role_key === 'student' ? 'Students' : row.role_key === 'instructor' ? 'Instructor role' : row.role_key), date: new Date(row.publish_at).toISOString().slice(0, 10) })) }));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [api, setData]);
+  return null;
+}
+
 function AdminDashboardView() {
-  const { lang, t, profile, data, setData, navigate, showToast, logAudit, updatePetitionStatus } =
+  const { lang, t, profile, data, setData, navigate, showToast, logAudit, updatePetitionStatus, api } =
     useCohort();
-  const firstName = (lang === 'ar' && profile?.nameAr ? profile.nameAr : profile?.name || 'Elena').split(
-    ' '
-  )[0];
+  const firstName = (lang === 'ar' && profile?.nameAr ? profile.nameAr : profile?.name || 'Elena').split(' ')[0];
 
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [noticeTitle, setNoticeTitle] = useState('');
@@ -95,63 +106,29 @@ function AdminDashboardView() {
     );
   };
 
-  const handleQuickBroadcast = (e) => {
+  const handleQuickBroadcast = async (e) => {
     e.preventDefault();
     if (!noticeTitle.trim() || !noticeBody.trim()) {
-      showToast(t('Enter broadcast title and message.', 'أدخل عنوان الإعلان ونصه.'));
+      showToast(t('Enter broadcast title and message.', 'Enter broadcast title and message.'));
       return;
     }
-    const nowDate = new Date().toISOString().slice(0, 10);
-    const annItem = {
-      id: `ann-${Date.now()}`,
-      title: isEmergency ? `[PRIORITY] ${noticeTitle.trim()}` : noticeTitle.trim(),
-      titleAr: isEmergency ? `[عاجل] ${noticeTitle.trim()}` : noticeTitle.trim(),
-      audience: noticeAudience,
-      course: noticeAudience === 'All Campus' ? 'Academic Affairs & Registrar' : noticeAudience,
-      date: nowDate,
-      body: noticeBody.trim(),
-    };
-    const forRole =
-      noticeAudience === 'Student'
-        ? 'Student'
-        : noticeAudience === 'Academic Staff'
-          ? 'Academic Staff'
-          : 'All';
-    const notifItem = {
-      id: `not-${Date.now()}`,
-      forRole,
-      prefKey: 'announcements',
-      category: 'announcements',
-      title: annItem.title,
-      titleAr: annItem.titleAr,
-      detail: `${noticeAudience} · ${noticeBody.trim().slice(0, 90)}`,
-      detailAr: `${noticeAudience} · ${noticeBody.trim().slice(0, 90)}`,
-      page: 'dashboard',
-      read: false,
-      time: 'Just now',
-      timeAr: 'الآن',
-    };
-    setData((prev) => ({
-      ...prev,
-      announcements: [annItem, ...(prev.announcements || [])],
-      notifications: [notifItem, ...(prev.notifications || [])],
-    }));
-    logAudit(
-      isEmergency ? 'Emergency Broadcast' : 'Campus Announcement',
-      noticeAudience,
-      noticeTitle.trim()
-    );
-    setNoticeTitle('');
-    setNoticeBody('');
-    setIsEmergency(false);
-    setBroadcastOpen(false);
-    showToast(t('Institutional notice published across Cohort.', 'تم نشر التعميم الجامعي لجميع الفئات المستهدفة.'));
+    try {
+      const published = await api.publishAnnouncement({ title: isEmergency ? `[PRIORITY] ${noticeTitle.trim()}` : noticeTitle.trim(), body: noticeBody.trim(), audience: noticeAudience === 'All Campus' ? 'tenant' : 'role', ...(noticeAudience === 'All Campus' ? {} : { roleKey: noticeAudience === 'Student' ? 'student' : 'instructor' }), priority: isEmergency ? 'important' : 'normal' });
+      const annItem = { id: published.id, title: published.title, titleAr: published.title, audience: noticeAudience, course: 'All Campus', date: new Date(published.publish_at).toISOString().slice(0, 10), body: published.body };
+      setData((prev) => ({ ...prev, announcements: [annItem, ...(prev.announcements || [])] }));
+      logAudit(isEmergency ? 'Emergency Broadcast' : 'Campus Announcement', noticeAudience, noticeTitle.trim());
+      setNoticeTitle(''); setNoticeBody(''); setIsEmergency(false); setBroadcastOpen(false);
+      showToast(t('Institutional notice published across Cohort.', 'Institutional notice published across Cohort.'));
+    } catch (error) {
+      showToast(error?.message || t('Announcement could not be published.', 'Announcement could not be published.'));
+    }
   };
 
   const milestones = data.academicCalendar?.milestones || [];
 
   return (
     <section className="page-enter space-y-6">
+      <AnnouncementFeedLoader />
       {/* Header Banner */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
@@ -284,7 +261,7 @@ function AdminDashboardView() {
             >
               <option value="All Campus">{t('All Campus', 'الجميع')}</option>
               <option value="Student">{t('Students Only', 'الطلاب فقط')}</option>
-              <option value="Academic Staff">{t('Academic Staff Only', 'هيئة التدريس فقط')}</option>
+              <option value="Academic Staff">{t('Instructor role only', 'هيئة التدريس فقط')}</option>
             </select>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -826,6 +803,7 @@ export function DashboardPage() {
 
   return (
     <section className="page-enter space-y-6">
+      <AnnouncementFeedLoader />
       {/* Header Banner */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
