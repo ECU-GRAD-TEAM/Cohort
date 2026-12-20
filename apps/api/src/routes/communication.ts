@@ -6,6 +6,11 @@ import { ApiError } from "../errors.ts";
 const ChannelParams = z.object({ id: z.string().uuid() });
 const PersonParams = z.object({ userId: z.string().uuid() });
 const MessageBody = z.object({ body: z.string().trim().min(1).max(10000), contextTag: z.string().trim().max(180).optional() }).strict();
+const MessageParams = z.object({ id: z.string().uuid() });
+const ReportParams = z.object({ id: z.string().uuid() });
+const ReportBody = z.object({ reason: z.enum(["Harassment", "Spam", "Threats", "Privacy", "Other"]) }).strict();
+const ReportResolution = z.object({ status: z.enum(["actioned", "dismissed"]), hideMessage: z.boolean().default(false) }).strict();
+type ReportRow = { id: string; message_id: string; reason: string; status: string; created_at: Date; message_body: string; sender_name: string; channel_id: string; channel_name: string | null; reporter_name: string };
 type ChannelRow = { id: string; kind: "course" | "direct" | "group"; name: string | null; created_at: Date; other_user_id: string | null; other_name: string | null; other_user_type: string | null; last_body: string | null; last_created_at: Date | null; unread_count: number };
 type PersonRow = { id: string; display_name: string; user_type: string };
 type MessageRow = { id: string; sender_id: string; sender_name: string; sender_type: string; body: string; attachments: unknown[]; created_at: Date };
@@ -65,4 +70,53 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
     if (!rows[0]) throw new ApiError(403, "forbidden", "You cannot send a message to this channel.");
     return rows[0];
   }));
+  api.post("/communication/messages/:id/reports", { schema: { params: MessageParams, body: ReportBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`insert into public.message_reports (tenant_id,message_id,reporter_id,reason)
+      select m.tenant_id,m.id,${request.user.sub}::uuid,${request.body.reason}
+      from public.messages m where m.id=${request.params.id}::uuid and m.deleted_at is null
+        and not m.is_hidden and m.sender_id<>${request.user.sub}::uuid
+      returning id`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "This message cannot be reported.");
+    return rows[0];
+  }));
+
+  api.get("/communication/reports", async (request) => request.withDb(async (tx) => {
+    const access = await tx.$queryRaw<{ can_moderate: boolean }[]>`select exists (
+      select 1 from public.channel_members cm where cm.user_id=${request.user.sub}::uuid
+        and cm.role in ('owner','moderator')
+    ) as can_moderate`;
+    const canModerate = Boolean(access[0]?.can_moderate);
+    if (!canModerate) return { canModerate: false, reports: [] as ReportRow[] };
+    const reports = await tx.$queryRaw<ReportRow[]>`with directory as (
+      select d.user_id,d.display_name from public.directory_search(null,200) d
+    )
+    select r.id,r.message_id,r.reason,r.status::text,r.created_at,m.body as message_body,
+      sender.display_name as sender_name,m.channel_id,c.name as channel_name,reporter.display_name as reporter_name
+    from public.message_reports r
+    join public.messages m on m.id=r.message_id and m.tenant_id=r.tenant_id
+    join public.channels c on c.id=m.channel_id and c.tenant_id=m.tenant_id
+    left join directory sender on sender.user_id=m.sender_id
+    left join directory reporter on reporter.user_id=r.reporter_id
+    where r.status='open' and exists (
+      select 1 from public.channel_members cm where cm.channel_id=m.channel_id
+        and cm.user_id=${request.user.sub}::uuid and cm.role in ('owner','moderator')
+    )
+    order by r.created_at asc limit 100`;
+    return { canModerate: true, reports };
+  }));
+
+  api.patch("/communication/reports/:id", { schema: { params: ReportParams, body: ReportResolution } }, async (request) => request.withDb(async (tx) => {
+    const report = await tx.$queryRaw<{ message_id: string }[]>`select message_id from public.message_reports
+      where id=${request.params.id}::uuid and status='open'`;
+    if (!report[0]) throw new ApiError(404, "not_found", "This open report was not found.");
+    if (request.body.hideMessage) {
+      await tx.$executeRaw`update public.messages set is_hidden=true where id=${report[0].message_id}::uuid`;
+    }
+    const updated = await tx.$queryRaw<{ id: string; status: string }[]>`update public.message_reports
+      set status=${request.body.status}::public.report_status,handled_by=${request.user.sub}::uuid,handled_at=now()
+      where id=${request.params.id}::uuid and status='open' returning id,status::text`;
+    if (!updated[0]) throw new ApiError(403, "forbidden", "You cannot resolve this report.");
+    return updated[0];
+  }));
+
 };

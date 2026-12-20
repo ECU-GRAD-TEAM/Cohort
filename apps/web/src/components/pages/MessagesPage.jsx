@@ -48,6 +48,13 @@ export function MessagesPage() {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState('');
   const [sending, setSending] = useState(false);
+  const [reportingMessage, setReportingMessage] = useState(null);
+  const [reportReason, setReportReason] = useState('Harassment');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [canModerate, setCanModerate] = useState(false);
+  const [moderationReports, setModerationReports] = useState([]);
+  const [showModeration, setShowModeration] = useState(false);
+  const [resolvingReport, setResolvingReport] = useState(null);
 
   useEffect(() => {
     setChannelCategory('All');
@@ -86,6 +93,43 @@ export function MessagesPage() {
     });
     return () => { active = false; };
   }, [api, setActiveChatThread]);
+
+  useEffect(() => {
+    if (!communicationLoaded) return;
+    let active = true;
+    const loadReports = () => api.communicationReports().then((result) => {
+      if (!active) return;
+      setCanModerate(Boolean(result.canModerate));
+      setModerationReports(result.reports || []);
+    }).catch(() => {});
+    loadReports();
+    const refresh = window.setInterval(loadReports, 30000);
+    return () => { active = false; window.clearInterval(refresh); };
+  }, [api, communicationLoaded]);
+
+  const submitMessageReport = async (messageId) => {
+    setReportSubmitting(true);
+    try {
+      await api.reportCommunicationMessage(messageId, { reason: reportReason });
+      setReportingMessage(null);
+      showToast(t('Message reported. A channel moderator will review it.', 'Message reported. A channel moderator will review it.'));
+    } catch (error) {
+      showToast(error?.message || t('Could not report this message.', 'Could not report this message.'));
+    } finally { setReportSubmitting(false); }
+  };
+
+  const handleReportResolution = async (reportId, status, hideMessage) => {
+    setResolvingReport(reportId);
+    try {
+      await api.resolveCommunicationReport(reportId, { status, hideMessage });
+      setModerationReports((previous) => previous.filter((report) => report.id !== reportId));
+      if (hideMessage) {
+        setServerMessages((previous) => Object.fromEntries(Object.entries(previous).map(([channelId, rows]) => [channelId, rows.filter((message) => !moderationReports.find((report) => report.id === reportId && report.message_id === message.id))])));
+      }
+      showToast(status === 'dismissed' ? t('Report dismissed.', 'Report dismissed.') : t('Report resolved.', 'Report resolved.'));
+    } catch (error) { showToast(error?.message || t('Could not resolve this report.', 'Could not resolve this report.')); }
+    finally { setResolvingReport(null); }
+  };
 
   const filterTabs = useMemo(() => {
     if (isAdmin) {
@@ -679,11 +723,40 @@ export function MessagesPage() {
                     <span>{t('Open Course', 'فتح المقرر')}</span>
                   </button>
                 ) : null}
+                {canModerate ? (
+                  <button type="button" onClick={() => setShowModeration((value) => !value)} className="inline-flex items-center gap-1 rounded-lg border border-[#E5DCCF] bg-white px-2.5 py-1 text-[11px] font-bold text-[#302521] hover:border-[#B81104]">
+                    <span>{t('Moderation', 'Moderation')}</span>
+                    {moderationReports.length ? <span className="rounded-full bg-[#B81104] px-1.5 text-white">{moderationReports.length}</span> : null}
+                  </button>
+                ) : null}
                 <span className="px-2.5 py-1 rounded-full bg-[#FFFACD] text-[#960D03] text-xs font-bold">
                   {currentChannel?.badge}
                 </span>
               </div>
             </div>
+
+            {showModeration && canModerate ? (
+              <section aria-label={t('Open message reports', 'Open message reports')} className="rounded-xl border border-[#E9DBA9] bg-[#FFFACD]/50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-extrabold text-[#302521]">{t('Open message reports', 'Open message reports')}</h3>
+                  <span className="text-[11px] text-[#6E645D]">{moderationReports.length}</span>
+                </div>
+                {moderationReports.length === 0 ? <p className="text-xs text-[#6E645D]">{t('No open reports in your moderated channels.', 'No open reports in your moderated channels.')}</p> : moderationReports.map((report) => (
+                  <article key={report.id} className="rounded-lg border border-[#E5DCCF] bg-white p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <strong className="text-[#302521]">{report.channel_name || t('Channel', 'Channel')}</strong>
+                      <span className="text-[#6E645D]">{report.reason} ? {report.reporter_name || t('University member', 'University member')}</span>
+                    </div>
+                    <p className="text-xs text-[#302521]">{report.message_body}</p>
+                    <p className="text-[10px] text-[#6E645D]">{t('Sent by', 'Sent by')}: {report.sender_name || t('University member', 'University member')}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" disabled={resolvingReport === report.id} onClick={() => handleReportResolution(report.id, 'actioned', true)} className="rounded-lg bg-[#B81104] px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50">{t('Hide message & resolve', 'Hide message & resolve')}</button>
+                      <button type="button" disabled={resolvingReport === report.id} onClick={() => handleReportResolution(report.id, 'dismissed', false)} className="rounded-lg border border-[#E5DCCF] px-3 py-1.5 text-[11px] font-bold text-[#302521] disabled:opacity-50">{t('Dismiss report', 'Dismiss report')}</button>
+                    </div>
+                  </article>
+                ))}
+              </section>
+            ) : null}
 
             {/* Advisor Context Bar when Staff views an Advisee */}
             {isStaff && currentChannel?.group === 'Advisees' && currentChannel.studentMeta ? (
@@ -769,6 +842,28 @@ export function MessagesPage() {
                       </div>
                     ) : null}
                     <p className="leading-relaxed">{m.text}</p>
+                    {!isMine && communicationLoaded ? (
+                      <div className="pt-1">
+                        {reportingMessage === m.id ? (
+                          <form onSubmit={(event) => { event.preventDefault(); submitMessageReport(m.id); }} className="space-y-2">
+                            <label className="block text-[10px] font-bold">{t('Reason for report', 'Reason for report')}</label>
+                            <select value={reportReason} onChange={(event) => setReportReason(event.target.value)} className="w-full rounded-lg border border-[#E5DCCF] bg-white px-2 py-1.5 text-xs text-[#302521]">
+                              <option value="Harassment">{t('Harassment or bullying', 'Harassment or bullying')}</option>
+                              <option value="Spam">{t('Spam or unwanted content', 'Spam or unwanted content')}</option>
+                              <option value="Threats">{t('Threats or unsafe content', 'Threats or unsafe content')}</option>
+                              <option value="Privacy">{t('Privacy concern', 'Privacy concern')}</option>
+                              <option value="Other">{t('Other', 'Other')}</option>
+                            </select>
+                            <div className="flex gap-2">
+                              <button type="submit" disabled={reportSubmitting} className="rounded-lg bg-[#B81104] px-2.5 py-1 text-[10px] font-bold text-white disabled:opacity-50">{reportSubmitting ? t('Submitting?', 'Submitting?') : t('Submit report', 'Submit report')}</button>
+                              <button type="button" onClick={() => setReportingMessage(null)} className="rounded-lg border border-[#E5DCCF] px-2.5 py-1 text-[10px] font-bold">{t('Cancel', 'Cancel')}</button>
+                            </div>
+                          </form>
+                        ) : (
+                          <button type="button" onClick={() => { setReportingMessage(m.id); setReportReason('Harassment'); }} className={`text-[10px] font-semibold underline underline-offset-2 ${isMine ? 'text-[#FFFACD]/80' : 'text-[#6E645D]'}`}>{t('Report message', 'Report message')}</button>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               );
