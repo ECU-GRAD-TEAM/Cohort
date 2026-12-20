@@ -66,6 +66,8 @@ export function MessagesPage() {
   const [groupMembersLoading, setGroupMembersLoading] = useState(false);
   const [groupActionUser, setGroupActionUser] = useState(null);
   const [pinningMessage, setPinningMessage] = useState(null);
+  const [groupNotificationDuration, setGroupNotificationDuration] = useState('8h');
+  const [savingGroupNotifications, setSavingGroupNotifications] = useState(false);
 
   useEffect(() => {
     setChannelCategory('All');
@@ -177,6 +179,20 @@ export function MessagesPage() {
       showToast(t('Member added.', 'Member added.'));
     } catch (error) { showToast(error?.message || t('Could not add this member.', 'Could not add this member.')); }
     finally { setGroupActionUser(null); }
+  };
+
+  const setGroupNotificationPreference = async () => {
+    if (!currentChannel || currentChannel.kind !== 'group') return;
+    const durations = { '1h': 60 * 60 * 1000, '8h': 8 * 60 * 60 * 1000, '1w': 7 * 24 * 60 * 60 * 1000 };
+    const mutedUntil = groupNotificationDuration === 'unmute' ? null : new Date(Date.now() + durations[groupNotificationDuration]).toISOString();
+    setSavingGroupNotifications(true);
+    try {
+      await api.setCommunicationGroupNotifications(currentChannel.id, mutedUntil);
+      await refreshGroupMembers(currentChannel.id);
+      showToast(mutedUntil ? t('Group notifications paused.', 'Group notifications paused.') : t('Group notifications restored.', 'Group notifications restored.'));
+    } catch (error) {
+      showToast(error?.message || t('Could not update notification preferences.', 'Could not update notification preferences.'));
+    } finally { setSavingGroupNotifications(false); }
   };
 
   const setPinnedAnnouncement = async (messageId) => {
@@ -872,6 +888,29 @@ export function MessagesPage() {
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-extrabold text-[#302521]">{t('Group members', 'Group members')} ({groupMembers.length})</h3>
                   <span className="text-[10px] text-[#6E645D]">{groupMembers.some((member) => member.user_id === account.id && member.role === 'owner') ? t('Owner', 'Owner') : groupModerator ? t('Moderator', 'Moderator') : t('Member', 'Member')}</span>
+                </div>
+                <div className="rounded-lg border border-[#E9DBA9] bg-[#FFFACD]/40 p-2.5 space-y-2">
+                  <div>
+                    <p className="text-[11px] font-extrabold text-[#302521]">{t('Your group notifications', 'Your group notifications')}</p>
+                    <p className="text-[10px] text-[#6E645D]">{t('Choose how long to pause message and announcement alerts for this group.', 'Choose how long to pause message and announcement alerts for this group.')}</p>
+                  </div>
+                  {(() => {
+                    const ownMembership = groupMembers.find((member) => member.user_id === account.id);
+                    const mutedUntil = ownMembership?.notifications_muted_until ? new Date(ownMembership.notifications_muted_until) : null;
+                    const isMuted = mutedUntil && mutedUntil > new Date();
+                    return <>
+                      <p className="text-[10px] font-semibold text-[#6E645D]">{isMuted ? `${t('Muted until', 'Muted until')} ${mutedUntil.toLocaleString()}` : t('Notifications are on.', 'Notifications are on.')}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <select value={groupNotificationDuration} onChange={(event) => setGroupNotificationDuration(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-[#E5DCCF] bg-white px-2 py-1.5 text-xs">
+                          <option value="unmute">{t('Turn notifications on', 'Turn notifications on')}</option>
+                          <option value="1h">{t('Mute for 1 hour', 'Mute for 1 hour')}</option>
+                          <option value="8h">{t('Mute for 8 hours', 'Mute for 8 hours')}</option>
+                          <option value="1w">{t('Mute for 1 week', 'Mute for 1 week')}</option>
+                        </select>
+                        <button type="button" disabled={savingGroupNotifications || !ownMembership} onClick={setGroupNotificationPreference} className="rounded-lg bg-[#302521] px-3 py-1.5 text-[10px] font-bold text-white disabled:opacity-50">{savingGroupNotifications ? t('Saving…', 'Saving…') : t('Save preference', 'Save preference')}</button>
+                      </div>
+                    </>;
+                  })()}
                 </div>
                 {groupMembersLoading ? <p className="text-xs text-[#6E645D]">{t('Loading members?', 'Loading members?')}</p> : groupMembers.map((member) => (
                   <div key={member.user_id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFE7DA] pt-2">

@@ -16,7 +16,8 @@ const GroupMemberBody = z.object({ userId: z.string().uuid() }).strict();
 const PostingPermissionBody = z.object({ blocked: z.boolean() }).strict();
 const GroupRoleBody = z.object({ role: z.enum(["moderator", "member"]) }).strict();
 const PinnedMessageBody = z.object({ messageId: z.string().uuid().nullable() }).strict();
-type GroupMemberRow = { user_id: string; display_name: string; role: string; posting_blocked_until: Date | null };
+const GroupNotificationBody = z.object({ mutedUntil: z.string().datetime({ offset: true }).nullable() }).strict();
+type GroupMemberRow = { user_id: string; display_name: string; role: string; posting_blocked_until: Date | null; notifications_muted_until: Date | null };
 type ReportRow = { id: string; message_id: string; reason: string; status: string; created_at: Date; message_body: string; sender_name: string; channel_id: string; channel_name: string | null; reporter_name: string };
 type ChannelRow = { id: string; kind: "course" | "direct" | "group"; name: string | null; created_at: Date; other_user_id: string | null; other_name: string | null; other_user_type: string | null; last_body: string | null; last_created_at: Date | null; unread_count: number; pinned_message_id: string | null; pinned_body: string | null; pinned_sender_name: string | null; pinned_created_at: Date | null };
 type PersonRow = { id: string; display_name: string; user_type: string };
@@ -109,7 +110,8 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
   }));
 
   api.get("/communication/groups/:id/members", { schema: { params: ChannelParams } }, async (request) => request.withDb(async (tx) => {
-    const rows = await tx.$queryRaw<GroupMemberRow[]>`select cm.user_id,d.display_name,cm.role::text,cm.posting_blocked_until
+    const rows = await tx.$queryRaw<GroupMemberRow[]>`select cm.user_id,d.display_name,cm.role::text,cm.posting_blocked_until,
+        case when cm.user_id=${request.user.sub}::uuid then cm.notifications_muted_until else null end as notifications_muted_until
       from public.channel_members cm
       left join public.directory_search(null,200) d on d.user_id=cm.user_id
       where cm.channel_id=${request.params.id}::uuid and exists (
@@ -133,6 +135,18 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
         and c.kind='group' and cm.role<>'owner' returning cm.user_id`;
     if (!rows[0]) throw new ApiError(404, "not_found", "The group member was not found or cannot be removed.");
     return rows[0];
+  }));
+
+  api.patch("/communication/groups/:id/notifications", { schema: { params: ChannelParams, body: GroupNotificationBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ notifications_muted_until: Date | null }[]>`update public.channel_members cm
+      set notifications_muted_until=${request.body.mutedUntil}::timestamptz
+      from public.channels c
+      where cm.channel_id=c.id and cm.tenant_id=c.tenant_id
+        and cm.channel_id=${request.params.id}::uuid and cm.user_id=${request.user.sub}::uuid
+        and c.kind='group' and c.archived_at is null
+      returning cm.notifications_muted_until`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "The group membership was not found.");
+    return { muted_until: rows[0].notifications_muted_until };
   }));
 
   api.patch("/communication/groups/:id/pinned", { schema: { params: ChannelParams, body: PinnedMessageBody } }, async (request) => request.withDb(async (tx) => {

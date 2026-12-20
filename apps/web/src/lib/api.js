@@ -93,6 +93,7 @@ export function createApi(getToken, onUnauthorized) {
     resolveCommunicationReport: (reportId, input) => request('PATCH', `/communication/reports/${encodeURIComponent(reportId)}`, null, input),
     createCommunicationGroup: (input) => request('POST', '/communication/groups', null, input),
     communicationGroupMembers: (channelId) => request('GET', `/communication/groups/${encodeURIComponent(channelId)}/members`),
+    setCommunicationGroupNotifications: (channelId, mutedUntil) => request('PATCH', `/communication/groups/${encodeURIComponent(channelId)}/notifications`, null, { mutedUntil }),
     setCommunicationGroupPinned: (channelId, messageId) => request('PATCH', `/communication/groups/${encodeURIComponent(channelId)}/pinned`, null, { messageId }),
     communicationNotifications: () => request('GET', '/communication/notifications'),
     markCommunicationNotificationRead: (id) => request('PATCH', `/communication/notifications/${encodeURIComponent(id)}/read`),
