@@ -48,6 +48,11 @@ export function MessagesPage() {
   const [serverMessages, setServerMessages] = useState({});
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState('');
+  const [messageSearch, setMessageSearch] = useState('');
+  const [searchResults, setSearchResults] = useState(null);
+  const [searchingMessages, setSearchingMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [sending, setSending] = useState(false);
   const [reportingMessage, setReportingMessage] = useState(null);
   const [reportReason, setReportReason] = useState('Harassment');
@@ -483,7 +488,7 @@ export function MessagesPage() {
 
   const messages = useMemo(() => {
     if (!communicationLoaded) return [];
-    if (communicationLoaded) return serverMessages[currentChannel?.id] || [];
+    if (communicationLoaded) return searchResults ?? serverMessages[currentChannel?.id] ?? [];
     const existing = data.chatThreads[currentChannel?.id];
     if (existing && existing.length > 0) return existing;
     return [
@@ -499,7 +504,7 @@ export function MessagesPage() {
         time: 'Now',
       },
     ];
-  }, [communicationLoaded, currentChannel, data.chatThreads, serverMessages, t]);
+  }, [communicationLoaded, currentChannel, data.chatThreads, searchResults, serverMessages, t]);
 
   useEffect(() => {
     if (!communicationLoaded || !currentChannel) return;
@@ -510,11 +515,16 @@ export function MessagesPage() {
       if (firstLoad) setMessagesLoading(true);
       api.communicationMessages(currentChannel.id).then((rows) => {
         if (!active) return;
-        setServerMessages((previous) => ({ ...previous, [currentChannel.id]: rows.map((row) => ({
+        setHasMoreHistory(rows.length === 50);
+        const latestMessages = rows.map((row) => ({
           id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
-          senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'), text: row.body, time: new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'), text: row.body, createdAt: row.created_at, time: new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
-        })) }));
+        }));
+        setServerMessages((previous) => {
+          const merged = new Map([...(previous[currentChannel.id] || []), ...latestMessages].map((message) => [message.id, message]));
+          return { ...previous, [currentChannel.id]: [...merged.values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) };
+        });
         setCommunicationChannels((previous) => previous.map((channel) => channel.id === currentChannel.id ? { ...channel, unread_count: 0 } : channel));
         setMessagesError('');
       }).catch((error) => { if (active) setMessagesError(error?.message || t('Could not load messages.', 'Could not load messages.')); })
@@ -529,10 +539,61 @@ export function MessagesPage() {
   }, [api, communicationLoaded, currentChannel?.id, currentChannel?.isNewDirect, t]);
 
   useEffect(() => {
+    setSearchResults(null);
+    setMessageSearch('');
+    setHasMoreHistory(false);
+  }, [currentChannel?.id]);
+
+  const searchChannelMessages = async (event) => {
+    event.preventDefault();
+    if (!currentChannel || currentChannel.isNewDirect) return;
+    const term = messageSearch.trim();
+    setSearchingMessages(true);
+    try {
+      if (!term) {
+        setSearchResults(null);
+        return;
+      }
+      const rows = await api.communicationMessages(currentChannel.id, { search: term, limit: 100 });
+      setSearchResults(rows.map((row) => ({
+        id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
+        senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'),
+        text: row.body, createdAt: row.created_at,
+        time: new Date(row.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
+        contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
+      })));
+    } catch (error) {
+      showToast(error?.message || t('Could not search this conversation.', 'Could not search this conversation.'));
+    } finally { setSearchingMessages(false); }
+  };
+
+  const loadOlderMessages = async () => {
+    const existing = serverMessages[currentChannel?.id] || [];
+    const before = existing[0]?.createdAt;
+    if (!currentChannel || !before || loadingOlderMessages || !hasMoreHistory) return;
+    setLoadingOlderMessages(true);
+    try {
+      const rows = await api.communicationMessages(currentChannel.id, { before, limit: 50 });
+      const older = rows.map((row) => ({
+        id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
+        senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'),
+        text: row.body, createdAt: row.created_at,
+        time: new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
+      }));
+      setServerMessages((previous) => ({ ...previous, [currentChannel.id]: [...older, ...(previous[currentChannel.id] || [])] }));
+      setHasMoreHistory(rows.length === 50);
+    } catch (error) {
+      showToast(error?.message || t('Could not load older messages.', 'Could not load older messages.'));
+    } finally { setLoadingOlderMessages(false); }
+  };
+
+  const newestMessageId = messages[messages.length - 1]?.id;
+  useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [messages.length, currentChannel?.id]);
+  }, [newestMessageId, currentChannel?.id]);
 
   const quickReplies = useMemo(
     () =>
@@ -971,12 +1032,23 @@ export function MessagesPage() {
             ) : null}
           </div>
 
+          {communicationLoaded && currentChannel && !currentChannel.isNewDirect ? (
+            <form onSubmit={searchChannelMessages} className="flex flex-wrap gap-2 border-t border-[#EFE7DA] pt-3">
+              <label className="sr-only" htmlFor="message-history-search">{t('Search messages in this conversation', 'Search messages in this conversation')}</label>
+              <input id="message-history-search" value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} placeholder={t('Search messages in this conversation…', 'Search messages in this conversation…')} className="min-w-0 flex-1 rounded-lg border border-[#E5DCCF] bg-white px-3 py-2 text-xs text-[#302521]" maxLength={120} />
+              <button type="submit" disabled={searchingMessages} className="inline-flex items-center gap-1.5 rounded-lg bg-[#302521] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"><Search className="h-3.5 w-3.5" />{searchingMessages ? t('Searching…', 'Searching…') : t('Search', 'Search')}</button>
+              {searchResults !== null ? <button type="button" onClick={() => { setMessageSearch(''); setSearchResults(null); }} className="rounded-lg border border-[#E5DCCF] px-3 py-2 text-xs font-bold text-[#302521]">{t('Clear', 'Clear')}</button> : null}
+            </form>
+          ) : null}
+
           <div
             ref={chatScrollRef}
             role="log"
             aria-live="polite"
             className="flex-1 py-4 space-y-3 overflow-y-auto max-h-[320px] pe-1"
           >
+            {searchResults === null && hasMoreHistory && !messagesLoading ? <div className="text-center"><button type="button" onClick={loadOlderMessages} disabled={loadingOlderMessages} className="rounded-lg border border-[#E5DCCF] bg-white px-3 py-1.5 text-[11px] font-bold text-[#302521] disabled:opacity-50">{loadingOlderMessages ? t('Loading older messages…', 'Loading older messages…') : t('Load older messages', 'Load older messages')}</button></div> : null}
+            {searchResults !== null ? <p className="text-center text-[10px] text-[#6E645D]">{t('Search results in this conversation', 'Search results in this conversation')} · {messages.length}</p> : null}
             {!communicationLoaded || messagesLoading ? <p className="py-6 text-center text-xs text-[#6E645D]">{t('Loading conversation...', 'Loading conversation...')}</p> : null}
             {messagesError ? <p role="alert" className="py-3 text-center text-xs text-[#B81104]">{messagesError}</p> : null}
             {communicationLoaded && !messagesLoading && !messagesError && messages.length === 0 ? <p className="py-6 text-center text-xs text-[#6E645D]">{t('No messages yet. Start the conversation below.', 'No messages yet. Start the conversation below.')}</p> : null}

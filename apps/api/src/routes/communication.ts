@@ -17,6 +17,7 @@ const PostingPermissionBody = z.object({ blocked: z.boolean() }).strict();
 const GroupRoleBody = z.object({ role: z.enum(["moderator", "member"]) }).strict();
 const PinnedMessageBody = z.object({ messageId: z.string().uuid().nullable() }).strict();
 const GroupNotificationBody = z.object({ mutedUntil: z.string().datetime({ offset: true }).nullable() }).strict();
+const MessageHistoryQuery = z.object({ before: z.string().datetime({ offset: true }).optional(), search: z.string().trim().max(120).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).strict();
 type GroupMemberRow = { user_id: string; display_name: string; role: string; posting_blocked_until: Date | null; notifications_muted_until: Date | null };
 type ReportRow = { id: string; message_id: string; reason: string; status: string; created_at: Date; message_body: string; sender_name: string; channel_id: string; channel_name: string | null; reporter_name: string };
 type ChannelRow = { id: string; kind: "course" | "direct" | "group"; name: string | null; created_at: Date; other_user_id: string | null; other_name: string | null; other_user_type: string | null; last_body: string | null; last_created_at: Date | null; unread_count: number; pinned_message_id: string | null; pinned_body: string | null; pinned_sender_name: string | null; pinned_created_at: Date | null };
@@ -65,14 +66,25 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
     return rows[0];
   }));
 
-  api.get("/communication/channels/:id/messages", { schema: { params: ChannelParams } }, async (request) => request.withDb(async (tx) => {
-    const rows = await tx.$queryRaw<MessageRow[]>`with directory as (select d.user_id,d.display_name,d.user_type::text as user_type from public.directory_search(null,200) d)
-      select m.id,m.sender_id,p.display_name as sender_name,p.user_type as sender_type,
-      m.body,m.attachments,m.created_at from public.messages m
-      left join directory p on p.user_id=m.sender_id
-      where m.channel_id=${request.params.id}::uuid and m.deleted_at is null and not m.is_hidden
-      order by m.created_at asc limit 500`;
-    await tx.$executeRaw`update public.channel_members set last_read_at=now()
+  api.get("/communication/channels/:id/messages", { schema: { params: ChannelParams, querystring: MessageHistoryQuery } }, async (request) => request.withDb(async (tx) => {
+    const { before, search, limit } = request.query;
+    const needle = search?.trim() || null;
+    const rows = await tx.$queryRaw<MessageRow[]>`with directory as (
+        select d.user_id,d.display_name,d.user_type::text as user_type from public.directory_search(null,200) d
+      ), page as (
+        select m.id,m.sender_id,m.body,m.attachments,m.created_at
+        from public.messages m
+        where m.channel_id=${request.params.id}::uuid and m.deleted_at is null and not m.is_hidden
+          and exists (select 1 from public.channel_members mine where mine.channel_id=m.channel_id and mine.user_id=${request.user.sub}::uuid)
+          and (${before ?? null}::timestamptz is null or m.created_at<${before ?? null}::timestamptz)
+          and (${needle}::text is null or m.body ilike ('%' || ${needle}::text || '%'))
+        order by m.created_at desc limit ${limit}
+      )
+      select page.id,page.sender_id,p.display_name as sender_name,p.user_type as sender_type,
+        page.body,page.attachments,page.created_at
+      from page left join directory p on p.user_id=page.sender_id
+      order by page.created_at asc`;
+    if (!needle && !before) await tx.$executeRaw`update public.channel_members set last_read_at=now()
       where channel_id=${request.params.id}::uuid and user_id=${request.user.sub}::uuid`;
     return rows;
   }));

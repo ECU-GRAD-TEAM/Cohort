@@ -86,7 +86,14 @@ export function createApi(getToken, onUnauthorized) {
     communicationPeople: () => request('GET', '/communication/people'),
     communicationGroupPeople: () => request('GET', '/communication/group-people'),
     startDirectChannel: (userId) => request('POST', `/communication/direct/${encodeURIComponent(userId)}`),
-    communicationMessages: (channelId) => request('GET', `/communication/channels/${encodeURIComponent(channelId)}/messages`),
+    communicationMessages: (channelId, options = {}) => {
+      const params = new URLSearchParams();
+      if (options.before) params.set('before', options.before);
+      if (options.search) params.set('search', options.search);
+      if (options.limit) params.set('limit', String(options.limit));
+      const query = params.toString();
+      return request('GET', `/communication/channels/${encodeURIComponent(channelId)}/messages${query ? `?${query}` : ''}`);
+    },
     sendCommunicationMessage: (channelId, input) => request('POST', `/communication/channels/${encodeURIComponent(channelId)}/messages`, null, input),
     reportCommunicationMessage: (messageId, input) => request('POST', `/communication/messages/${encodeURIComponent(messageId)}/reports`, null, input),
     communicationReports: () => request('GET', '/communication/reports'),
