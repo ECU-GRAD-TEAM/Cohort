@@ -91,6 +91,11 @@ export function createApi(getToken, onUnauthorized) {
     generateFlashcardDeck: (input) => request('POST', '/student-ai/flashcard-decks', null, input),
     reviewFlashcard: (id, state) => request('PATCH', `/student-ai/flashcards/${encodeURIComponent(id)}/review`, null, { state }),
     deleteFlashcardDeck: (id) => request('DELETE', `/student-ai/flashcard-decks/${encodeURIComponent(id)}`),
+    practiceQuizzes: () => request('GET', '/student-ai/practice-quizzes'),
+    practiceQuiz: (id) => request('GET', `/student-ai/practice-quizzes/${encodeURIComponent(id)}`),
+    generatePracticeQuiz: (input) => request('POST', '/student-ai/practice-quizzes', null, input),
+    submitPracticeQuiz: (id, answers) => request('POST', `/student-ai/practice-quizzes/${encodeURIComponent(id)}/attempts`, null, { answers }),
+    deletePracticeQuiz: (id) => request('DELETE', `/student-ai/practice-quizzes/${encodeURIComponent(id)}`),
     /** One turn: { conversationId?, message, language }. Answers with the reply and its conversationId. */
     chat: (input) => request('POST', '/student-ai/chat', null, input),
     teachingStaffChat: (input) => request('POST', '/teaching-staff-ai/chat', null, input),

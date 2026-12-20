@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Sparkles, Trash2 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
+import { PracticeQuizPanel } from './PracticeQuizPanel';
 
 export function StudyCompanion() {
   const { api, lang, t, showToast } = useCohort();
@@ -128,6 +129,7 @@ export function StudyCompanion() {
         </form>
       </>}
       {loading ? <p role="status" className="text-[11px] text-[#6E645D]">{t('Working…', 'جارٍ التنفيذ…')}</p> : null}
+      <PracticeQuizPanel />
     </section>
   );
 }

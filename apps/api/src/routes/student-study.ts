@@ -129,4 +129,121 @@ export const studentStudyRoutes: FastifyPluginAsync = async (app) => {
       return { deleted: true };
     })
   );
+
+
+const PracticeQuizBody = z.object({
+  title: z.string().trim().min(1).max(160),
+  sourceText: z.string().trim().min(300).max(15000),
+  count: z.number().int().min(5).max(20).default(10),
+  language: z.enum(["auto", "en", "ar"]).default("auto"),
+}).strict();
+const PracticeQuestion = z.object({
+  id: z.string().min(1).max(20),
+  question: z.string().min(5).max(1200),
+  options: z.array(z.string().min(1).max(500)).length(4),
+  correct_index: z.number().int().min(0).max(3),
+  explanation: z.string().min(1).max(2000),
+}).strict();
+const GeneratedPracticeQuiz = z.object({ questions: z.array(PracticeQuestion.omit({ id: true })).min(5).max(20) }).strict();
+const QuizParams = z.object({ id: z.string().uuid() });
+const SubmitPracticeQuiz = z.object({
+  answers: z.array(z.object({ question_id: z.string().min(1).max(20), selected_index: z.number().int().min(0).max(3) }).strict()).min(5).max(20),
+}).strict();
+type PracticeQuestionRow = { id: string; question: string; options: string[] };
+type PracticeAnswerKeyRow = { id: string; correct_index: number; explanation: string };
+type PracticeQuizRow = { id: string; title: string; source_label: string; questions: PracticeQuestionRow[]; created_at: Date };
+
+  api.get("/student-ai/practice-quizzes", async (request) => request.withDb(async (tx) => {
+    return tx.$queryRaw<{id:string;title:string;question_count:number;attempt_count:number;best_score:number|null;created_at:Date}[]> `select q.id,q.title,jsonb_array_length(q.questions)::int as question_count,
+      count(a.id)::int as attempt_count,max(a.score)::int as best_score,q.created_at
+      from public.student_practice_quizzes q
+      left join public.student_practice_quiz_attempts a on a.quiz_id=q.id and a.tenant_id=q.tenant_id
+      where q.student_id=${request.user.sub}::uuid
+      group by q.id order by q.created_at desc limit 100`;
+  }));
+
+  api.get("/student-ai/practice-quizzes/:id", { schema: { params: QuizParams } }, async (request) => request.withDb(async (tx) => {
+    const quizzes = await tx.$queryRaw<PracticeQuizRow[]> `select id,title,source_label,questions,created_at
+      from public.student_practice_quizzes where id=${request.params.id}::uuid
+      and student_id=${request.user.sub}::uuid limit 1`;
+    if (!quizzes[0]) throw new ApiError(404, "not_found", "Practice quiz not found.");
+    const attempts = await tx.$queryRaw<{id:string;score:number;total_questions:number;completed_at:Date}[]> `select id,score,total_questions,completed_at
+      from public.student_practice_quiz_attempts where quiz_id=${request.params.id}::uuid
+      and student_id=${request.user.sub}::uuid order by completed_at desc limit 20`;
+    return { ...quizzes[0], attempts };
+  }));
+
+  api.post("/student-ai/practice-quizzes", { schema: { body: PracticeQuizBody } }, async (request) => {
+    const serviceUrl = process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL;
+    const internalKey = process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY;
+    const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The study assistant is not configured.");
+    if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/study/practice-quiz", serviceUrl), {
+        method: "POST", headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
+          "x-cohort-student-access-token": accessToken, "x-cohort-student-id": request.user.sub },
+        body: JSON.stringify({ title: request.body.title, source_text: request.body.sourceText, count: request.body.count, language: request.body.language }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch { throw new ApiError(502, "internal", "The study assistant is temporarily unavailable."); }
+    if (!upstream.ok) throw new ApiError(502, "internal", "A practice quiz could not be generated. Please try again.");
+    const parsed = GeneratedPracticeQuiz.safeParse(await upstream.json().catch(() => null));
+    if (!parsed.success || parsed.data.questions.length > request.body.count) throw new ApiError(502, "internal", "The study assistant returned an invalid practice quiz.");
+    const normalized = parsed.data.questions.map((item) => item.question.trim().toLocaleLowerCase());
+    if (new Set(normalized).size !== normalized.length || parsed.data.questions.some((item) => new Set(item.options.map((option) => option.trim().toLocaleLowerCase())).size !== 4)) {
+      throw new ApiError(502, "internal", "The study assistant returned duplicate quiz content.");
+    }
+    const questions = parsed.data.questions.map((item, index) => ({ ...item, id: `q${index + 1}` }));
+    const answerKey: PracticeAnswerKeyRow[] = questions.map(({ id, correct_index, explanation }) => ({ id, correct_index, explanation }));
+    const publicQuestions: PracticeQuestionRow[] = questions.map(({ id, question, options }) => ({ id, question, options }));
+    return request.withDb(async (tx) => {
+      const rows = await tx.$queryRaw<PracticeQuizRow[]> `insert into public.student_practice_quizzes
+        (tenant_id,student_id,title,source_label,questions)
+        select tenant_id,id,${request.body.title},'Student-provided notes',${JSON.stringify(publicQuestions)}::jsonb
+        from public.users where id=${request.user.sub}::uuid and user_type='non_staff'
+        returning id,title,source_label,questions,created_at`;
+      if (!rows[0]) throw new ApiError(403, "forbidden", "A student university account is required.");
+      await tx.$executeRaw `insert into private.student_practice_quiz_keys (quiz_id,tenant_id,student_id,answer_key)
+        select id,tenant_id,student_id,${JSON.stringify(answerKey)}::jsonb from public.student_practice_quizzes where id=${rows[0].id}::uuid`;
+      return { ...rows[0], attempts: [] };
+    });
+  });
+
+  api.post("/student-ai/practice-quizzes/:id/attempts", { schema: { params: QuizParams, body: SubmitPracticeQuiz } }, async (request) => request.withDb(async (tx) => {
+    const quizzes = await tx.$queryRaw<PracticeQuizRow[]> `select id,title,source_label,questions,created_at
+      from public.student_practice_quizzes where id=${request.params.id}::uuid
+      and student_id=${request.user.sub}::uuid limit 1`;
+    const quiz = quizzes[0];
+    if (!quiz) throw new ApiError(404, "not_found", "Practice quiz not found.");
+    if (request.body.answers.length !== quiz.questions.length || new Set(request.body.answers.map((item) => item.question_id)).size !== quiz.questions.length) {
+      throw new ApiError(400, "invalid_request", "Submit exactly one answer for every question.");
+    }
+    const keys = await tx.$queryRaw<{answer_key:PracticeAnswerKeyRow[]}[]> `select answer_key from private.student_practice_quiz_keys
+      where quiz_id=${request.params.id}::uuid and student_id=${request.user.sub}::uuid limit 1`;
+    if (!keys[0]) throw new ApiError(404, "not_found", "Practice quiz answer key not found.");
+    const keyById = new Map(keys[0].answer_key.map((item) => [item.id, item]));
+    const submitted = new Map(request.body.answers.map((item) => [item.question_id, item.selected_index]));
+    if (quiz.questions.some((item) => !submitted.has(item.id) || !keyById.has(item.id))) throw new ApiError(400, "invalid_request", "An answer is missing.");
+    const graded = quiz.questions.map((item) => {
+      const key = keyById.get(item.id)!;
+      return { question_id: item.id, selected_index: submitted.get(item.id)!, correct_index: key.correct_index,
+        correct: submitted.get(item.id) === key.correct_index, explanation: key.explanation };
+    });
+    const score = graded.filter((item) => item.correct).length;
+    const inserted = await tx.$queryRaw<{id:string;score:number;total_questions:number;completed_at:Date}[]> `insert into public.student_practice_quiz_attempts
+      (tenant_id,quiz_id,student_id,answers,score,total_questions)
+      select tenant_id,id,${request.user.sub}::uuid,${JSON.stringify(graded)}::jsonb,${score},${quiz.questions.length}
+      from public.student_practice_quizzes where id=${request.params.id}::uuid and student_id=${request.user.sub}::uuid
+      returning id,score,total_questions,completed_at`;
+    if (!inserted[0]) throw new ApiError(404, "not_found", "Practice quiz not found.");
+    return { ...inserted[0], graded };
+  }));
+
+  api.delete("/student-ai/practice-quizzes/:id", { schema: { params: QuizParams } }, async (request) => request.withDb(async (tx) => {
+    const deleted = await tx.$executeRaw `delete from public.student_practice_quizzes where id=${request.params.id}::uuid and student_id=${request.user.sub}::uuid`;
+    if (!deleted) throw new ApiError(404, "not_found", "Practice quiz not found.");
+    return { deleted: true };
+  }));
 };
