@@ -3,7 +3,7 @@ import {
   TrendingUp,
   Award,
   CheckCircle2,
-  AlertTriangle,
+  Download,
   MessageSquare,
   Calculator,
   BookOpen,
@@ -20,16 +20,26 @@ import {
   STUDENT_GPA_HISTORY,
   TOPIC_MASTERY_DATA,
 } from '../../data/seedData';
+import { downloadSafeCsv } from '../../utils/exportCsv';
+
+const PETITION_TYPES_AR = {
+  'Course Overload / Schedule Adjustment': 'تعديل جدول / تسجيل مقرر',
+  'Grade Review Request': 'طلب مراجعة درجة',
+  'Attendance Excuse (Medical)': 'عذر غياب طبي',
+  'Profile Record Correction': 'تصحيح بيانات السجل الأكاديمي',
+};
 
 export function AcademicAffairsPage() {
   const {
     role,
     lang,
     t,
+    profile,
     data,
     navigate,
     addPetition,
     updatePetitionStatus,
+    showToast,
   } = useCohort();
 
   // What-If Grade Calculator state (Student)
@@ -47,18 +57,32 @@ export function AcademicAffairsPage() {
 
   const projectedGpa = useMemo(() => {
     const score = Number(projectedScore);
+    if (score >= 97) return '4.00';
     if (score >= 93) return '3.92';
     if (score >= 88) return '3.85';
+    if (score >= 84) return '3.78';
     if (score >= 80) return '3.72';
-    return '3.55';
+    if (score >= 75) return '3.40';
+    if (score >= 70) return '3.00';
+    if (score >= 65) return '2.60';
+    if (score >= 60) return '2.20';
+    return '1.50';
   }, [projectedScore]);
+
+  const studentPetitions = useMemo(
+    () =>
+      data.petitions.filter(
+        (pet) => !pet.studentId || pet.studentId === profile.id || pet.student === profile.name
+      ),
+    [data.petitions, profile.id, profile.name]
+  );
 
   const handlePetitionSubmit = (e) => {
     e.preventDefault();
     if (!petitionDetail.trim()) return;
     addPetition({
       type: petitionType,
-      typeAr: petitionType,
+      typeAr: PETITION_TYPES_AR[petitionType] || petitionType,
       detail: petitionDetail.trim(),
     });
     setPetitionDetail('');
@@ -66,6 +90,169 @@ export function AcademicAffairsPage() {
 
   const advisor = DIRECTORY_PEOPLE.find((p) => p.isAdvisor);
   const advisees = DIRECTORY_PEOPLE.filter((p) => p.category === 'Student');
+
+  if (role === 'Administrator') {
+    const departments = data.departments || [];
+    const courses = data.courses || [];
+    const totalEnrolled = courses.reduce((s, c) => s + (Number(c.enrolled) || 0), 0);
+    const totalCap = courses.reduce((s, c) => s + (Number(c.capacity) || 0), 0);
+    const seatFillPct = totalCap ? Math.round((totalEnrolled / totalCap) * 100) : 0;
+    const avgAttendance = courses.length
+      ? (courses.reduce((s, c) => s + (Number(c.attendance) || 0), 0) / courses.length).toFixed(1)
+      : '94.0';
+    const avgGrade = courses.length
+      ? (courses.reduce((s, c) => s + (Number(c.grade) || 0), 0) / courses.length).toFixed(1)
+      : '88.7';
+
+    return (
+      <section className="page-enter space-y-6">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <p className="text-[11px] font-bold tracking-widest text-[#6E645D] uppercase">
+              {t('UNIVERSITY INTELLIGENCE & INSTITUTIONAL ANALYTICS', 'تحليلات الجامعة والذكاء المؤسسي')}
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">
+              {t('University Academic Analytics', 'التحليلات الأكاديمية على مستوى الجامعة')}
+            </h1>
+            <p className="mt-1 text-sm text-[#6E645D]">
+              {t(
+                'Aggregate department utilization, retention risk indicators, grade distributions, and compliance exports.',
+                'متابعة إشغال الأقسام ومؤشرات الاستبقاء وتوزيع الدرجات وتصدير التقارير المؤسسية.'
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                downloadSafeCsv(
+                  'cohort-university-analytics.csv',
+                  ['Course', 'Title', 'Enrolled', 'Capacity', 'Average Grade %', 'Attendance %'],
+                  courses.map((c) => [c.id, c.name, c.enrolled, c.capacity, c.grade, c.attendance])
+                );
+                showToast(t('University analytics exported as CSV.', 'تم تصدير تحليلات الجامعة بصيغة CSV.'));
+              }}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E8E3D9] bg-white px-4 py-2 text-xs font-bold text-[#302521] hover:border-[#B81104]"
+            >
+              <Download className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
+              <span>{t('Export Analytics CSV', 'تصدير التحليلات CSV')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('admin-governance')}
+              className="min-h-[42px] rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
+            >
+              {t('Open Governance Queue', 'فتح قائمة الحوكمة')}
+            </button>
+          </div>
+        </div>
+
+        <ProfileHubNav />
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="cohort-card p-5">
+            <span className="text-xs font-semibold text-[#6E645D]">
+              {t('Institutional Seat Utilization', 'نسبة إشغال المقاعد الجامعية')}
+            </span>
+            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{seatFillPct}%</p>
+            <p className="mt-1 text-xs font-semibold text-[#16845B] tabular-nums">
+              {totalEnrolled} / {totalCap} {t('seats occupied', 'مقعد مشغول')}
+            </p>
+          </div>
+          <div className="cohort-card p-5">
+            <span className="text-xs font-semibold text-[#6E645D]">
+              {t('Campus Attendance Average', 'متوسط الحضور بالجامعة')}
+            </span>
+            <p className="mt-2 text-3xl font-extrabold text-[#16845B] tabular-nums">{avgAttendance}%</p>
+            <p className="mt-1 text-xs text-[#6E645D]">
+              {t('Minimum institutional rule: 85%', 'الحد الأدنى المؤسسي: ٨٥٪')}
+            </p>
+          </div>
+          <div className="cohort-card p-5">
+            <span className="text-xs font-semibold text-[#6E645D]">
+              {t('Mean Course Performance', 'متوسط الأداء بالمقررات')}
+            </span>
+            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{avgGrade}%</p>
+            <p className="mt-1 text-xs text-[#6E645D]">
+              {t(`Across ${courses.length} active courses`, `عبر ${courses.length} مقررات نشطة`)}
+            </p>
+          </div>
+          <div className="cohort-card p-5">
+            <span className="text-xs font-semibold text-[#6E645D]">
+              {t('At-Risk Student Alerts (<85%)', 'طلاب دون حد الحضور ٨٥٪')}
+            </span>
+            <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">
+              {advisees.filter((s) => (s.attendance || 100) < 85).length}
+            </p>
+            <p className="mt-1 text-xs text-[#6E645D]">
+              {t('Aggregated, privacy-safe standing count', 'مؤشر مجمع مع حماية الخصوصية')}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="cohort-card p-6 space-y-4 lg:col-span-7">
+            <h2 className="text-base font-bold text-[#302521]">
+              {t('Department Enrollment & Faculty Matrix', 'مصفوفة الأقسام العلمية والطلاب')}
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-start text-xs sm:text-sm">
+                <thead>
+                  <tr className="h-[44px] border-b border-[#E8E3D9] bg-[#FCFBF6] text-[11px] font-bold text-[#6E645D]">
+                    <th className="px-3 text-start">{t('Department', 'القسم')}</th>
+                    <th className="px-3 text-start">{t('Head', 'رئيس القسم')}</th>
+                    <th className="px-3 text-end">{t('Students', 'الطلاب')}</th>
+                    <th className="px-3 text-end">{t('Status', 'الحالة')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8E3D9]">
+                  {departments.map((d) => (
+                    <tr key={d.id} className="h-[52px]">
+                      <td className="px-3 font-bold text-[#302521]">
+                        {d.code} · {lang === 'ar' ? d.nameAr || d.name : d.name}
+                      </td>
+                      <td className="px-3 text-xs text-[#6E645D]">{lang === 'ar' ? d.headAr || d.head : d.head}</td>
+                      <td className="px-3 text-end font-bold tabular-nums">{d.studentCount}</td>
+                      <td className="px-3 text-end">
+                        <StatusBadge status={d.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="cohort-card p-6 space-y-4 lg:col-span-5">
+            <h2 className="text-base font-bold text-[#302521]">
+              {t('Topic Mastery Across Faculties', 'مؤشر إتقان الموضوعات بالكليات')}
+            </h2>
+            <div className="space-y-3">
+              {TOPIC_MASTERY_DATA.map((tm) => (
+                <div key={tm.id} className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#302521]">
+                    <span>
+                      {tm.course} · {lang === 'ar' ? tm.topicAr : tm.topic}
+                    </span>
+                    <span className="tabular-nums text-[#B81104]">{tm.mastery}%</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#E8E3D9] overflow-hidden">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${tm.mastery}%`,
+                        backgroundColor: tm.mastery >= 80 ? '#16845B' : '#B81104',
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   if (role === 'Academic Staff') {
     const pendingReviews = data.gradeReviews.filter((g) => g.status !== 'Published').length;
@@ -642,7 +829,7 @@ export function AcademicAffairsPage() {
           </form>
 
           <div className="divide-y divide-[#E8E3D9] border-t border-[#E8E3D9] pt-2">
-            {data.petitions.map((pet) => (
+            {studentPetitions.map((pet) => (
               <div key={pet.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div>
                   <p className="font-bold text-[#302521]">{lang === 'ar' ? pet.typeAr : pet.type}</p>

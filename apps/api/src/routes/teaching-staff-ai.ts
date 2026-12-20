@@ -1,6 +1,11 @@
 import type { FastifyPluginAsync } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  MAX_CONVERSATION_ATTACHMENTS,
+  mergeConversationAttachments,
+  StaffAttachmentBody,
+} from "../ai-attachments.ts";
 import { ApiError } from "../errors.ts";
 
 const ChatBody = z.object({
@@ -11,14 +16,7 @@ const ChatBody = z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string().min(1).max(12_000),
   }).strict()).max(20).default([]),
-  attachments: z.array(z.object({
-    id: z.string().uuid(),
-    kind: z.enum(["file", "image", "voice"]),
-    name: z.string().trim().min(1).max(255),
-    mimeType: z.enum(["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/csv"]),
-    size: z.number().int().positive().max(20 * 1024 * 1024),
-    storagePath: z.string().min(1).max(512),
-  }).strict()).max(5).default([]),
+  attachments: z.array(StaffAttachmentBody).max(MAX_CONVERSATION_ATTACHMENTS).default([]),
 }).strict().refine((body) => body.message.length > 0 || body.attachments.length > 0, "A message or attachment is required.");
 
 const StaffResponse = z.object({
@@ -128,10 +126,19 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
       const history = await tx.$queryRaw<{ role: "user" | "assistant"; content: string }[]> `select role,content
         from public.ai_conversation_messages where conversation_id = ${conversationId}::uuid
         order by created_at desc,id desc limit 20`;
+      const priorAttachmentRows = await tx.$queryRaw<{ role: "user" | "assistant"; attachments: unknown }[]> `select role,attachments
+        from public.ai_conversation_messages where conversation_id = ${conversationId}::uuid
+        and role = 'user' and attachments <> '[]'::jsonb
+        order by created_at desc,id desc limit 50`;
+      const attachments = mergeConversationAttachments(
+        request.body.attachments,
+        priorAttachmentRows.reverse(),
+        { schema: StaffAttachmentBody },
+      );
       await tx.$executeRaw `insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,attachments)
         select tenant_id,${conversationId}::uuid,'user',${normalizedMessage},${JSON.stringify(request.body.attachments)}::jsonb
         from public.ai_conversations where id = ${conversationId}::uuid`;
-      return { conversationId: conversationId!, history: history.reverse(), normalizedMessage };
+      return { conversationId: conversationId!, history: history.reverse(), normalizedMessage, attachments };
     });
 
     const abort = new AbortController();
@@ -143,7 +150,7 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
         headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
           "x-cohort-staff-access-token": accessToken, "x-cohort-staff-id": request.user.sub },
         body: JSON.stringify({ message: prepared.normalizedMessage, language: request.body.language,
-          history: prepared.history, context: [], memory: {}, attachments: request.body.attachments }),
+          history: prepared.history, context: [], memory: {}, attachments: prepared.attachments }),
         signal: abort.signal,
       });
     } catch {
