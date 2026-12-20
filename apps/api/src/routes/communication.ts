@@ -10,6 +10,11 @@ const MessageParams = z.object({ id: z.string().uuid() });
 const ReportParams = z.object({ id: z.string().uuid() });
 const ReportBody = z.object({ reason: z.enum(["Harassment", "Spam", "Threats", "Privacy", "Other"]) }).strict();
 const ReportResolution = z.object({ status: z.enum(["actioned", "dismissed"]), hideMessage: z.boolean().default(false) }).strict();
+const CreateGroupBody = z.object({ name: z.string().trim().min(2).max(80), memberIds: z.array(z.string().uuid()).max(50).default([]) }).strict();
+const GroupMemberBody = z.object({ userId: z.string().uuid() }).strict();
+const PostingPermissionBody = z.object({ blocked: z.boolean() }).strict();
+const GroupRoleBody = z.object({ role: z.enum(["moderator", "member"]) }).strict();
+type GroupMemberRow = { user_id: string; display_name: string; role: string; posting_blocked_until: Date | null };
 type ReportRow = { id: string; message_id: string; reason: string; status: string; created_at: Date; message_body: string; sender_name: string; channel_id: string; channel_name: string | null; reporter_name: string };
 type ChannelRow = { id: string; kind: "course" | "direct" | "group"; name: string | null; created_at: Date; other_user_id: string | null; other_name: string | null; other_user_type: string | null; last_body: string | null; last_created_at: Date | null; unread_count: number };
 type PersonRow = { id: string; display_name: string; user_type: string };
@@ -42,6 +47,12 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
       order by d.display_name limit 200`;
   }));
 
+  api.get("/communication/group-people", async (request) => request.withDb(async (tx) => {
+    return tx.$queryRaw<PersonRow[]>`select d.user_id as id,d.display_name,d.user_type::text
+      from public.directory_search(null,200) d
+      where d.user_id<>${request.user.sub}::uuid order by d.display_name limit 200`;
+  }));
+
   api.post("/communication/direct/:userId", { schema: { params: PersonParams } }, async (request) => request.withDb(async (tx) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`select public.start_direct_channel(${request.params.userId}::uuid) as id`;
     if (!rows[0]) throw new ApiError(404, "not_found", "This person cannot be contacted.");
@@ -70,11 +81,77 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
     if (!rows[0]) throw new ApiError(403, "forbidden", "You cannot send a message to this channel.");
     return rows[0];
   }));
+  api.post("/communication/groups", { schema: { body: CreateGroupBody } }, async (request) => request.withDb(async (tx) => {
+    const created = await tx.$queryRaw<{ id: string }[]>`insert into public.channels (tenant_id,kind,name,created_by)
+      select u.tenant_id,'group'::public.channel_kind,${request.body.name},u.id
+      from public.users u where u.id=${request.user.sub}::uuid and u.status='active'
+      returning id`;
+    if (!created[0]) throw new ApiError(403, "forbidden", "You cannot create a group in this university.");
+    const owner = await tx.$queryRaw<{ user_id: string }[]>`insert into public.channel_members (channel_id,user_id,tenant_id,role)
+      select c.id,u.id,c.tenant_id,'owner'::public.channel_role from public.channels c
+      join public.users u on u.id=${request.user.sub}::uuid and u.tenant_id=c.tenant_id
+      where c.id=${created[0].id}::uuid returning user_id`;
+    if (!owner[0]) throw new ApiError(403, "forbidden", "You cannot create this group.");
+    const ids = [...new Set(request.body.memberIds)].filter((id) => id !== request.user.sub);
+    if (ids.length) {
+      const added = await tx.$queryRaw<{ user_id: string }[]>`insert into public.channel_members (channel_id,user_id,tenant_id,role)
+        select c.id,u.id,c.tenant_id,'member'::public.channel_role from public.channels c
+        join public.users u on u.tenant_id=c.tenant_id and u.id=any(${ids}::uuid[]) and u.status='active'
+        where c.id=${created[0].id}::uuid returning user_id`;
+      if (added.length !== ids.length) throw new ApiError(422, "rule_violation", "One or more selected members are not active in your university.");
+    }
+    return { id: created[0].id, name: request.body.name };
+  }));
+
+  api.get("/communication/groups/:id/members", { schema: { params: ChannelParams } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<GroupMemberRow[]>`select cm.user_id,d.display_name,cm.role::text,cm.posting_blocked_until
+      from public.channel_members cm
+      left join public.directory_search(null,200) d on d.user_id=cm.user_id
+      where cm.channel_id=${request.params.id}::uuid and exists (
+        select 1 from public.channels c where c.id=cm.channel_id and c.kind='group'
+      ) order by case cm.role when 'owner' then 0 when 'moderator' then 1 else 2 end,d.display_name`;
+    return rows;
+  }));
+
+  api.post("/communication/groups/:id/members", { schema: { params: ChannelParams, body: GroupMemberBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ user_id: string }[]>`insert into public.channel_members (channel_id,user_id,tenant_id,role)
+      select c.id,u.id,c.tenant_id,'member'::public.channel_role from public.channels c
+      join public.users u on u.tenant_id=c.tenant_id and u.id=${request.body.userId}::uuid and u.status='active'
+      where c.id=${request.params.id}::uuid and c.kind='group' returning user_id`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "The group or eligible member was not found.");
+    return rows[0];
+  }));
+
+  api.delete("/communication/groups/:id/members/:userId", { schema: { params: z.object({ id: z.string().uuid(), userId: z.string().uuid() }) } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ user_id: string }[]>`delete from public.channel_members cm using public.channels c
+      where cm.channel_id=c.id and cm.channel_id=${request.params.id}::uuid and cm.user_id=${request.params.userId}::uuid
+        and c.kind='group' and cm.role<>'owner' returning cm.user_id`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "The group member was not found or cannot be removed.");
+    return rows[0];
+  }));
+
+  api.patch("/communication/groups/:id/members/:userId/role", { schema: { params: z.object({ id: z.string().uuid(), userId: z.string().uuid() }), body: GroupRoleBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ role: string }[]>`select private.set_group_member_role(
+      ${request.params.id}::uuid,${request.params.userId}::uuid,${request.body.role}::public.channel_role
+    )::text as role`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "The group member was not found.");
+    return { user_id: request.params.userId, role: rows[0].role };
+  }));
+
+  api.patch("/communication/groups/:id/members/:userId/posting", { schema: { params: z.object({ id: z.string().uuid(), userId: z.string().uuid() }), body: PostingPermissionBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ posting_blocked_until: Date | null }[]>`select private.set_group_member_posting(
+      ${request.params.id}::uuid,${request.params.userId}::uuid,${request.body.blocked}
+    ) as posting_blocked_until`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "The group member was not found.");
+    return { user_id: request.params.userId, posting_blocked_until: rows[0].posting_blocked_until };
+  }));
+
   api.post("/communication/messages/:id/reports", { schema: { params: MessageParams, body: ReportBody } }, async (request) => request.withDb(async (tx) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`insert into public.message_reports (tenant_id,message_id,reporter_id,reason)
       select m.tenant_id,m.id,${request.user.sub}::uuid,${request.body.reason}
       from public.messages m where m.id=${request.params.id}::uuid and m.deleted_at is null
         and not m.is_hidden and m.sender_id<>${request.user.sub}::uuid
+        and exists (select 1 from public.channel_members cm where cm.channel_id=m.channel_id and cm.user_id=${request.user.sub}::uuid)
       returning id`;
     if (!rows[0]) throw new ApiError(404, "not_found", "This message cannot be reported.");
     return rows[0];

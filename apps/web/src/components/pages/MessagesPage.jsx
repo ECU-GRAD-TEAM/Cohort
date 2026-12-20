@@ -55,6 +55,15 @@ export function MessagesPage() {
   const [moderationReports, setModerationReports] = useState([]);
   const [showModeration, setShowModeration] = useState(false);
   const [resolvingReport, setResolvingReport] = useState(null);
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [groupName, setGroupName] = useState('');
+  const [groupMemberIds, setGroupMemberIds] = useState([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupMembers, setGroupMembers] = useState([]);
+  const [groupEligiblePeople, setGroupEligiblePeople] = useState([]);
+  const [groupMemberChoice, setGroupMemberChoice] = useState('');
+  const [groupMembersLoading, setGroupMembersLoading] = useState(false);
+  const [groupActionUser, setGroupActionUser] = useState(null);
 
   useEffect(() => {
     setChannelCategory('All');
@@ -77,12 +86,14 @@ export function MessagesPage() {
     Promise.all([
       api.communicationChannels().then((rows) => ({ rows, error: null })).catch((error) => ({ rows: [], error })),
       api.communicationPeople().then((rows) => ({ rows, error: null })).catch((error) => ({ rows: [], error })),
-    ]).then(([channelResult, peopleResult]) => {
+      api.communicationGroupPeople().then((rows) => ({ rows, error: null })).catch((error) => ({ rows: [], error })),
+    ]).then(([channelResult, peopleResult, groupPeopleResult]) => {
       if (!active) return;
       const channelRows = channelResult.rows;
       const peopleRows = peopleResult.rows;
       setCommunicationChannels(channelRows);
       setCommunicationPeople(peopleRows);
+      setGroupEligiblePeople(groupPeopleResult.rows);
       setCommunicationError(channelResult.error?.message || peopleResult.error?.message || '');
       setCommunicationLoaded(true);
       if (channelRows.length) {
@@ -129,6 +140,54 @@ export function MessagesPage() {
       showToast(status === 'dismissed' ? t('Report dismissed.', 'Report dismissed.') : t('Report resolved.', 'Report resolved.'));
     } catch (error) { showToast(error?.message || t('Could not resolve this report.', 'Could not resolve this report.')); }
     finally { setResolvingReport(null); }
+  };
+
+  const createGroup = async (event) => {
+    event.preventDefault();
+    if (!groupName.trim()) return;
+    setCreatingGroup(true);
+    try {
+      const created = await api.createCommunicationGroup({ name: groupName.trim(), memberIds: groupMemberIds });
+      const refreshed = await api.communicationChannels();
+      setCommunicationChannels(refreshed);
+      setActiveChatThread(created.id);
+      setGroupName(''); setGroupMemberIds([]); setShowCreateGroup(false);
+      showToast(t('Group created.', 'Group created.'));
+    } catch (error) { showToast(error?.message || t('Could not create the group.', 'Could not create the group.')); }
+    finally { setCreatingGroup(false); }
+  };
+
+  const refreshGroupMembers = async (channelId) => {
+    setGroupMembersLoading(true);
+    try { setGroupMembers(await api.communicationGroupMembers(channelId)); }
+    catch (error) { setGroupMembers([]); showToast(error?.message || t('Could not load group members.', 'Could not load group members.')); }
+    finally { setGroupMembersLoading(false); }
+  };
+
+  const groupOwner = groupMembers.some((member) => member.user_id === account.id && member.role === 'owner');
+  const groupModerator = groupMembers.some((member) => member.user_id === account.id && ['owner', 'moderator'].includes(member.role));
+  const addGroupMember = async () => {
+    if (!groupMemberChoice || !currentChannel) return;
+    setGroupActionUser(groupMemberChoice);
+    try {
+      await api.addCommunicationGroupMember(currentChannel.id, groupMemberChoice);
+      setGroupMemberChoice(''); await refreshGroupMembers(currentChannel.id);
+      showToast(t('Member added.', 'Member added.'));
+    } catch (error) { showToast(error?.message || t('Could not add this member.', 'Could not add this member.')); }
+    finally { setGroupActionUser(null); }
+  };
+
+  const updateGroupMember = async (userId, action) => {
+    if (!currentChannel) return;
+    setGroupActionUser(userId);
+    try {
+      if (action === 'remove') await api.removeCommunicationGroupMember(currentChannel.id, userId);
+      else if (action === 'promote' || action === 'demote') await api.setCommunicationGroupRole(currentChannel.id, userId, action === 'promote' ? 'moderator' : 'member');
+      else await api.setCommunicationGroupPosting(currentChannel.id, userId, action === 'block');
+      await refreshGroupMembers(currentChannel.id);
+      showToast(action === 'remove' ? t('Member removed.', 'Member removed.') : action === 'promote' ? t('Moderator appointed.', 'Moderator appointed.') : action === 'demote' ? t('Moderator role removed.', 'Moderator role removed.') : action === 'block' ? t('Posting paused for this member.', 'Posting paused for this member.') : t('Posting restored for this member.', 'Posting restored for this member.'));
+    } catch (error) { showToast(error?.message || t('Could not update this member.', 'Could not update this member.')); }
+    finally { setGroupActionUser(null); }
   };
 
   const filterTabs = useMemo(() => {
@@ -354,10 +413,10 @@ export function MessagesPage() {
     const existing = communicationChannels.map((channel) => {
       const group = channel.kind === 'course' ? 'Courses' : mapUserType(channel.other_user_type);
       return {
-        id: channel.id, kind: channel.kind, group,
-        title: channel.kind === 'course' ? channel.name || t('Course channel', 'Course channel') : channel.other_name || t('Direct conversation', 'Direct conversation'),
-        subtitle: channel.kind === 'course' ? t('Course discussion', 'Course discussion') : roleLabel(channel.other_user_type),
-        badge: channel.kind === 'course' ? t('Course', 'Course') : roleLabel(channel.other_user_type),
+        id: channel.id, kind: channel.kind, group: channel.kind === 'group' ? 'Groups' : group,
+        title: channel.kind === 'course' || channel.kind === 'group' ? channel.name || t('Course channel', 'Course channel') : channel.other_name || t('Direct conversation', 'Direct conversation'),
+        subtitle: channel.kind === 'course' ? t('Course discussion', 'Course discussion') : channel.kind === 'group' ? t('University group', 'University group') : roleLabel(channel.other_user_type),
+        badge: channel.kind === 'course' ? t('Course', 'Course') : channel.kind === 'group' ? t('Group', 'Group') : roleLabel(channel.other_user_type),
         lastPreview: channel.last_body || '', unreadCount: channel.unread_count || 0,
       };
     });
@@ -384,6 +443,13 @@ export function MessagesPage() {
 
   const currentChannel =
     visibleChannels.find((c) => c.id === activeChatThread) || filteredChannels[0] || visibleChannels[0];
+
+  useEffect(() => {
+    if (!communicationLoaded || currentChannel?.kind !== 'group') { setGroupMembers([]); return; }
+    let active = true;
+    api.communicationGroupMembers(currentChannel.id).then((rows) => { if (active) setGroupMembers(rows); }).catch(() => { if (active) setGroupMembers([]); });
+    return () => { active = false; };
+  }, [api, communicationLoaded, currentChannel?.id, currentChannel?.kind]);
 
   const messages = useMemo(() => {
     if (!communicationLoaded) return [];
@@ -628,6 +694,24 @@ export function MessagesPage() {
             ))}
           </div>
 
+          {communicationLoaded ? (
+            <div className="space-y-2">
+              <button type="button" onClick={() => setShowCreateGroup((value) => !value)} className="w-full rounded-xl border border-dashed border-[#B81104]/50 bg-[#FFFACD]/50 px-3 py-2 text-xs font-extrabold text-[#960D03]">{showCreateGroup ? t('Cancel group creation', 'Cancel group creation') : t('+ Create university group', '+ Create university group')}</button>
+              {showCreateGroup ? (
+                <form onSubmit={createGroup} className="space-y-2 rounded-xl border border-[#E5DCCF] bg-white p-3">
+                  <label className="block text-[11px] font-bold text-[#302521]">{t('Group name', 'Group name')}</label>
+                  <input value={groupName} onChange={(event) => setGroupName(event.target.value)} maxLength={80} minLength={2} required placeholder={t('e.g. Research project team', 'e.g. Research project team')} className="w-full rounded-lg border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2 text-xs" />
+                  <label className="block text-[11px] font-bold text-[#302521]">{t('Add members (optional)', 'Add members (optional)')}</label>
+                  <select multiple value={groupMemberIds} onChange={(event) => setGroupMemberIds(Array.from(event.target.selectedOptions, (option) => option.value))} className="w-full min-h-28 rounded-lg border border-[#E5DCCF] bg-white p-2 text-xs">
+                    {groupEligiblePeople.map((person) => <option key={person.id} value={person.id}>{person.display_name}</option>)}
+                  </select>
+                  <p className="text-[10px] text-[#6E645D]">{t('Select multiple names with Ctrl (Windows) or Command (Mac). You will be the group owner.', 'Select multiple names with Ctrl (Windows) or Command (Mac). You will be the group owner.')}</p>
+                  <button type="submit" disabled={creatingGroup || groupName.trim().length < 2} className="w-full rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{creatingGroup ? t('Creating?', 'Creating?') : t('Create group', 'Create group')}</button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="space-y-1.5 max-h-[440px] overflow-y-auto pe-1">
             {!communicationLoaded ? <p className="py-6 text-center text-xs text-[#6E645D]">{t('Loading conversations...', 'Loading conversations...')}</p> : null}
             {communicationError ? <p role="alert" className="px-2 py-2 text-xs text-[#B81104]">{communicationError}</p> : null}
@@ -755,6 +839,29 @@ export function MessagesPage() {
                     </div>
                   </article>
                 ))}
+              </section>
+            ) : null}
+
+            {currentChannel?.kind === 'group' ? (
+              <section className="rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-extrabold text-[#302521]">{t('Group members', 'Group members')} ({groupMembers.length})</h3>
+                  <span className="text-[10px] text-[#6E645D]">{groupMembers.some((member) => member.user_id === account.id && member.role === 'owner') ? t('Owner', 'Owner') : groupModerator ? t('Moderator', 'Moderator') : t('Member', 'Member')}</span>
+                </div>
+                {groupMembersLoading ? <p className="text-xs text-[#6E645D]">{t('Loading members?', 'Loading members?')}</p> : groupMembers.map((member) => (
+                  <div key={member.user_id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFE7DA] pt-2">
+                    <div className="min-w-0"><p className="truncate text-xs font-bold text-[#302521]">{member.display_name || t('University member', 'University member')}</p><p className="text-[10px] text-[#6E645D]">{member.role}{member.posting_blocked_until && new Date(member.posting_blocked_until) > new Date() ? ` ? ${t('Posting paused', 'Posting paused')}` : ''}</p></div>
+                    {groupModerator && member.role !== 'owner' ? <div className="flex flex-wrap gap-1">
+                      {groupOwner ? <button type="button" disabled={groupActionUser === member.user_id} onClick={() => updateGroupMember(member.user_id, member.role === 'moderator' ? 'demote' : 'promote')} className="rounded-md border border-[#E5DCCF] px-2 py-1 text-[10px] font-bold text-[#302521] disabled:opacity-50">{member.role === 'moderator' ? t('Remove moderator', 'Remove moderator') : t('Make moderator', 'Make moderator')}</button> : null}
+                      <button type="button" disabled={groupActionUser === member.user_id} onClick={() => updateGroupMember(member.user_id, member.posting_blocked_until && new Date(member.posting_blocked_until) > new Date() ? 'unblock' : 'block')} className="rounded-md border border-[#E5DCCF] px-2 py-1 text-[10px] font-bold text-[#302521] disabled:opacity-50">{member.posting_blocked_until && new Date(member.posting_blocked_until) > new Date() ? t('Restore posting', 'Restore posting') : t('Pause posting', 'Pause posting')}</button>
+                      <button type="button" disabled={groupActionUser === member.user_id} onClick={() => updateGroupMember(member.user_id, 'remove')} className="rounded-md border border-[#E5DCCF] px-2 py-1 text-[10px] font-bold text-[#B81104] disabled:opacity-50">{t('Remove', 'Remove')}</button>
+                    </div> : null}
+                  </div>
+                ))}
+                {groupModerator ? <div className="flex flex-wrap gap-2 border-t border-[#EFE7DA] pt-2">
+                  <select value={groupMemberChoice} onChange={(event) => setGroupMemberChoice(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-[#E5DCCF] bg-white px-2 py-1.5 text-xs"><option value="">{t('Select a university member?', 'Select a university member?')}</option>{groupEligiblePeople.filter((person) => !groupMembers.some((member) => member.user_id === person.id)).map((person) => <option key={person.id} value={person.id}>{person.display_name}</option>)}</select>
+                  <button type="button" disabled={!groupMemberChoice || Boolean(groupActionUser)} onClick={addGroupMember} className="rounded-lg bg-[#B81104] px-3 py-1.5 text-[10px] font-bold text-white disabled:opacity-50">{t('Add member', 'Add member')}</button>
+                </div> : null}
               </section>
             ) : null}
 
