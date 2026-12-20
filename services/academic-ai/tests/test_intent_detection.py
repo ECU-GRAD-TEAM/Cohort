@@ -90,3 +90,23 @@ def test_classify_request_rejects_unsupported_role():
 
     with pytest.raises(ValueError):
         asyncio.run(classify_request("hello", "admin", fake_model))
+
+
+def test_gpa_retrieval_cannot_be_planned_with_a_truncation_prone_output_budget():
+    from app.shared.intent_detection import _parse_plan
+
+    parsed = _parse_plan(
+        '{"intents":["gpa"],"response_plan":{"depth":"concise","format":"prose","output_tokens":128}}',
+        "student",
+    )
+    assert parsed["output_tokens"] == 768
+
+
+def test_record_answers_have_a_minimum_complete_output_budget():
+    from app.shared.intent_detection import _parse_plan
+
+    parsed = _parse_plan(
+        '{"intents":["attendance"],"response_plan":{"depth":"concise","format":"prose","output_tokens":128}}',
+        "student",
+    )
+    assert parsed["output_tokens"] == 512
