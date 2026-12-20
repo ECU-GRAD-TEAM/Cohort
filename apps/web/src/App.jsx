@@ -8,6 +8,7 @@ import { GlobalSearchModal } from './components/search/GlobalSearchModal';
 import { PageNotice } from './components/layout/PageNotice';
 import { DashboardPage } from './components/pages/DashboardPage';
 import { EventsPage } from './components/pages/EventsPage';
+import { SurveysPage } from './components/pages/SurveysPage';
 import { LostFoundPage } from './components/pages/LostFoundPage';
 import { CoursesPage } from './components/pages/CoursesPage';
 import { SchedulePage } from './components/pages/SchedulePage';
@@ -27,6 +28,7 @@ import { AdminGovernancePage } from './components/pages/AdminGovernancePage';
 const PAGE_MAP = {
   dashboard: DashboardPage,
   events: EventsPage,
+  surveys: SurveysPage,
   'lost-found': LostFoundPage,
   courses: CoursesPage,
   schedule: SchedulePage,
