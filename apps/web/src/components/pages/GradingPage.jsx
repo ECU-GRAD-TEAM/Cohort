@@ -8,6 +8,7 @@ import {
 import { useCohort } from '../../context/CohortContext';
 import { StatusBadge } from '../common/StatusBadge';
 import { AssessmentBuilder, AssessmentPlayer } from '../common/AssessmentTemplateStudio';
+import { LiveSubmissionReview } from './LiveSubmissionReview';
 
 export function GradingPage() {
   const { role, lang, t, profile, data, setData, showToast, navigate } = useCohort();
