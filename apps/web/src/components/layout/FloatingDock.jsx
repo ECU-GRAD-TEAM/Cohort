@@ -19,6 +19,7 @@ export function FloatingDock() {
   const { role, page, navigate, t } = useCohort();
 
   const studentItems = [
+    { id: 'attendance', label: t('Attendance', 'Attendance'), Icon: ClipboardCheck },
     { id: 'dashboard', label: t('Home', 'Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©'), Icon: Home },
     { id: 'courses', label: t('Courses', 'Ø§Ù„Ù…Ù‚Ø±Ø±Ø§Øª'), Icon: BookOpen },
     { id: 'schedule', label: t('Schedule', 'Ø§Ù„Ø¬Ø¯ÙˆÙ„'), Icon: CalendarDays },
