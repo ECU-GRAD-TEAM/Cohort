@@ -236,11 +236,8 @@ async def _verify_and_cite_answer(model: str, messages: list[dict], answer: str,
         return answer + "\n\nI could not complete the evidence check for this response. Please verify university-specific details against the cited records or official documents."
 
 def _generation_config(plan: dict | None = None) -> dict:
-    generation_config = {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")}
-    max_output_tokens = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192").strip()
-    if max_output_tokens:
-        generation_config["max_output_tokens"] = int(max_output_tokens)
-    return generation_config
+    """Leave output length to Gemini's model limit; do not impose an app token cap."""
+    return {"thinking_level": os.getenv("GEMINI_THINKING_LEVEL", "minimal")}
 
 async def _call_gemini(model: str, messages: list[dict], plan: dict | None = None) -> str:
     system_instruction = next((item["content"] for item in messages if item["role"] == "system"), "")
