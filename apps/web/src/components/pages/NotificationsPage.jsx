@@ -43,6 +43,7 @@ export function NotificationsPage() {
 
   const categoryPills = useMemo(() => {
     const base = [
+      { id: 'groups', label: t('Group activity', 'نشاط المجموعات') },
       { id: 'all', label: t(`All (${activeNotifications.length})`, `الكل (${activeNotifications.length})`) },
       { id: 'unread', label: t(`Unread (${unreadCount})`, `غير مقروء (${unreadCount})`) },
     ];
@@ -76,6 +77,7 @@ export function NotificationsPage() {
   const items = useMemo(() => {
     if (filter === 'all') return activeNotifications;
     if (filter === 'unread') return activeNotifications.filter((n) => !n.read);
+    if (filter === 'groups') return activeNotifications.filter((n) => n.category === 'groups');
     if (filter === 'quizzes') {
       return activeNotifications.filter(
         (n) => ['quizzes', 'exams'].includes(n.category) || ['quizzes', 'exams'].includes(n.prefKey)
@@ -222,7 +224,7 @@ export function NotificationsPage() {
                   ) : null}
                   <div className="flex items-center gap-2 text-xs text-[#6E645D] mt-1">
                     <span className="px-2 py-0.5 rounded-full bg-[#F4EFE6] font-semibold">
-                      {n.category}
+                      {n.category === 'groups' ? t('Group activity', 'Group activity') : n.category}
                     </span>
                     <span>{n.time}</span>
                   </div>
@@ -246,6 +248,7 @@ export function NotificationsPage() {
                     navigate(n.page || 'dashboard', {
                       courseId: n.courseId,
                       courseTab: n.courseTab,
+                      chatThread: n.chatThread,
                     });
                   }}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#B81104]/10 text-[#960D03] text-xs font-bold hover:bg-[#B81104]/20"

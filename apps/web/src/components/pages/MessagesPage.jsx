@@ -6,6 +6,7 @@ import {
   MapPin,
   MessageSquare,
   Paperclip,
+  Pin,
   Search,
   Send,
   UserCheck,
@@ -64,6 +65,7 @@ export function MessagesPage() {
   const [groupMemberChoice, setGroupMemberChoice] = useState('');
   const [groupMembersLoading, setGroupMembersLoading] = useState(false);
   const [groupActionUser, setGroupActionUser] = useState(null);
+  const [pinningMessage, setPinningMessage] = useState(null);
 
   useEffect(() => {
     setChannelCategory('All');
@@ -175,6 +177,18 @@ export function MessagesPage() {
       showToast(t('Member added.', 'Member added.'));
     } catch (error) { showToast(error?.message || t('Could not add this member.', 'Could not add this member.')); }
     finally { setGroupActionUser(null); }
+  };
+
+  const setPinnedAnnouncement = async (messageId) => {
+    if (!currentChannel || currentChannel.kind !== 'group' || !groupModerator) return;
+    setPinningMessage(messageId || 'unpin');
+    try {
+      await api.setCommunicationGroupPinned(currentChannel.id, messageId);
+      setCommunicationChannels(await api.communicationChannels());
+      showToast(messageId ? t('Announcement pinned for this group.', 'Announcement pinned for this group.') : t('Pinned announcement removed.', 'Pinned announcement removed.'));
+    } catch (error) {
+      showToast(error?.message || t('Could not update the pinned announcement.', 'Could not update the pinned announcement.'));
+    } finally { setPinningMessage(null); }
   };
 
   const updateGroupMember = async (userId, action) => {
@@ -819,6 +833,17 @@ export function MessagesPage() {
               </div>
             </div>
 
+            {currentChannel?.kind === 'group' && currentChannel.pinned_message_id && currentChannel.pinned_body ? (
+              <section className="rounded-xl border border-[#E9DBA9] bg-[#FFFACD]/60 p-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-[#960D03]"><Pin className="w-3.5 h-3.5" aria-hidden="true" />{t('Pinned announcement', 'Pinned announcement')}</div>
+                  {groupModerator ? <button type="button" disabled={Boolean(pinningMessage)} onClick={() => setPinnedAnnouncement(null)} className="text-[10px] font-bold text-[#960D03] underline disabled:opacity-50">{t('Unpin', 'Unpin')}</button> : null}
+                </div>
+                <p className="text-xs leading-relaxed text-[#302521] whitespace-pre-wrap">{currentChannel.pinned_body}</p>
+                <p className="text-[10px] text-[#6E645D]">{currentChannel.pinned_sender_name || t('Group member', 'Group member')}{currentChannel.pinned_created_at ? ` · ${new Date(currentChannel.pinned_created_at).toLocaleString()}` : ''}</p>
+              </section>
+            ) : null}
+
             {showModeration && canModerate ? (
               <section aria-label={t('Open message reports', 'Open message reports')} className="rounded-xl border border-[#E9DBA9] bg-[#FFFACD]/50 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -949,6 +974,12 @@ export function MessagesPage() {
                       </div>
                     ) : null}
                     <p className="leading-relaxed">{m.text}</p>
+                    {currentChannel?.kind === 'group' && groupModerator ? (
+                      <button type="button" disabled={Boolean(pinningMessage)} onClick={() => setPinnedAnnouncement(currentChannel.pinned_message_id === m.id ? null : m.id)} className="inline-flex items-center gap-1 pt-1 text-[10px] font-semibold underline underline-offset-2 opacity-90 disabled:opacity-50">
+                        <Pin className="w-3 h-3" aria-hidden="true" />
+                        {currentChannel.pinned_message_id === m.id ? t('Unpin announcement', 'Unpin announcement') : t('Pin as announcement', 'Pin as announcement')}
+                      </button>
+                    ) : null}
                     {!isMine && communicationLoaded ? (
                       <div className="pt-1">
                         {reportingMessage === m.id ? (

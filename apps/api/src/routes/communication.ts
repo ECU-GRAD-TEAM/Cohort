@@ -8,15 +8,17 @@ const PersonParams = z.object({ userId: z.string().uuid() });
 const MessageBody = z.object({ body: z.string().trim().min(1).max(10000), contextTag: z.string().trim().max(180).optional() }).strict();
 const MessageParams = z.object({ id: z.string().uuid() });
 const ReportParams = z.object({ id: z.string().uuid() });
+const NotificationParams = z.object({ id: z.string().uuid() });
 const ReportBody = z.object({ reason: z.enum(["Harassment", "Spam", "Threats", "Privacy", "Other"]) }).strict();
 const ReportResolution = z.object({ status: z.enum(["actioned", "dismissed"]), hideMessage: z.boolean().default(false) }).strict();
 const CreateGroupBody = z.object({ name: z.string().trim().min(2).max(80), memberIds: z.array(z.string().uuid()).max(50).default([]) }).strict();
 const GroupMemberBody = z.object({ userId: z.string().uuid() }).strict();
 const PostingPermissionBody = z.object({ blocked: z.boolean() }).strict();
 const GroupRoleBody = z.object({ role: z.enum(["moderator", "member"]) }).strict();
+const PinnedMessageBody = z.object({ messageId: z.string().uuid().nullable() }).strict();
 type GroupMemberRow = { user_id: string; display_name: string; role: string; posting_blocked_until: Date | null };
 type ReportRow = { id: string; message_id: string; reason: string; status: string; created_at: Date; message_body: string; sender_name: string; channel_id: string; channel_name: string | null; reporter_name: string };
-type ChannelRow = { id: string; kind: "course" | "direct" | "group"; name: string | null; created_at: Date; other_user_id: string | null; other_name: string | null; other_user_type: string | null; last_body: string | null; last_created_at: Date | null; unread_count: number };
+type ChannelRow = { id: string; kind: "course" | "direct" | "group"; name: string | null; created_at: Date; other_user_id: string | null; other_name: string | null; other_user_type: string | null; last_body: string | null; last_created_at: Date | null; unread_count: number; pinned_message_id: string | null; pinned_body: string | null; pinned_sender_name: string | null; pinned_created_at: Date | null };
 type PersonRow = { id: string; display_name: string; user_type: string };
 type MessageRow = { id: string; sender_id: string; sender_name: string; sender_type: string; body: string; attachments: unknown[]; created_at: Date };
 
@@ -28,12 +30,15 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
       select c.id,c.kind::text,c.name,c.created_at,
       other_member.user_id as other_user_id,other_profile.display_name as other_name,other_profile.user_type as other_user_type,
       last_message.body as last_body,last_message.created_at as last_created_at,
+      c.pinned_message_id,pinned_message.body as pinned_body,pinned_sender.display_name as pinned_sender_name,pinned_message.created_at as pinned_created_at,
       (select count(*)::int from public.messages unread where unread.channel_id=c.id and unread.sender_id<>${request.user.sub}::uuid
         and unread.deleted_at is null and not unread.is_hidden and unread.created_at>coalesce(my_member.last_read_at,my_member.joined_at)) as unread_count
       from public.channel_members my_member
       join public.channels c on c.id=my_member.channel_id and c.tenant_id=my_member.tenant_id
       left join lateral (select cm.user_id from public.channel_members cm where cm.channel_id=c.id and cm.user_id<>${request.user.sub}::uuid order by cm.joined_at limit 1) other_member on c.kind='direct'
       left join directory other_profile on other_profile.user_id=other_member.user_id
+      left join public.messages pinned_message on pinned_message.id=c.pinned_message_id and pinned_message.channel_id=c.id and pinned_message.tenant_id=c.tenant_id and pinned_message.deleted_at is null and not pinned_message.is_hidden
+      left join directory pinned_sender on pinned_sender.user_id=pinned_message.sender_id
       left join lateral (select m.body,m.created_at from public.messages m where m.channel_id=c.id and m.deleted_at is null and not m.is_hidden order by m.created_at desc limit 1) last_message on true
       where my_member.user_id=${request.user.sub}::uuid and c.archived_at is null
       order by coalesce(last_message.created_at,c.created_at) desc limit 200`;
@@ -130,6 +135,15 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
     return rows[0];
   }));
 
+  api.patch("/communication/groups/:id/pinned", { schema: { params: ChannelParams, body: PinnedMessageBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ message_id: string | null }[]>`select private.set_group_pinned_message(
+      ${request.params.id}::uuid,${request.body.messageId}::uuid
+    ) as message_id`;
+    const row = rows[0];
+    if (!row) throw new ApiError(404, "not_found", "The group or announcement was not found.");
+    return { message_id: row.message_id };
+  }));
+
   api.patch("/communication/groups/:id/members/:userId/role", { schema: { params: z.object({ id: z.string().uuid(), userId: z.string().uuid() }), body: GroupRoleBody } }, async (request) => request.withDb(async (tx) => {
     const rows = await tx.$queryRaw<{ role: string }[]>`select private.set_group_member_role(
       ${request.params.id}::uuid,${request.params.userId}::uuid,${request.body.role}::public.channel_role
@@ -155,6 +169,28 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
       returning id`;
     if (!rows[0]) throw new ApiError(404, "not_found", "This message cannot be reported.");
     return rows[0];
+  }));
+
+  api.get("/communication/notifications", async (request) => request.withDb(async (tx) => {
+    return tx.$queryRaw<{ id: string; category: string; severity: string; title: string; body: string | null; link: string | null; data: unknown; created_at: Date; read_at: Date | null }[]>`select id,category,severity::text,title,body,link,data,created_at,read_at
+      from public.notifications
+      where user_id=${request.user.sub}::uuid and tenant_id=private.tenant_id()
+      order by created_at desc limit 100`;
+  }));
+
+  api.patch("/communication/notifications/:id/read", { schema: { params: NotificationParams } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`update public.notifications set read_at=coalesce(read_at,now())
+      where id=${request.params.id}::uuid and user_id=${request.user.sub}::uuid and tenant_id=private.tenant_id()
+      returning id`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "The notification was not found.");
+    return rows[0];
+  }));
+
+  api.patch("/communication/notifications/read-all", async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`update public.notifications set read_at=now()
+      where user_id=${request.user.sub}::uuid and tenant_id=private.tenant_id() and read_at is null
+      returning id`;
+    return { updated: rows.length };
   }));
 
   api.get("/communication/reports", async (request) => request.withDb(async (tx) => {

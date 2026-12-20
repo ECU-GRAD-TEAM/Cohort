@@ -156,7 +156,30 @@ export function CohortProvider({ children }) {
   const { me, api, signOut } = useAccount();
   const role = workspaceRole(me);
   const [data, setData] = useState(loadInitialData);
+  const [liveNotifications, setLiveNotifications] = useState([]);
   const live = useLiveData(api, me, role);
+
+  useEffect(() => {
+    let active = true;
+    const loadNotifications = () => api.communicationNotifications().then((rows) => {
+      if (!active) return;
+      setLiveNotifications(rows.map((row) => ({
+        id: `db:${row.id}`,
+        category: ['group_message', 'group_announcement'].includes(row.category) ? 'groups' : row.category,
+        title: row.title,
+        detail: row.body || '',
+        time: new Date(row.created_at).toLocaleString(),
+        read: Boolean(row.read_at),
+        page: row.data?.channelId ? 'messages' : 'dashboard',
+        chatThread: row.data?.channelId || undefined,
+        forRole: 'All',
+        severity: row.severity,
+      })));
+    }).catch(() => {});
+    loadNotifications();
+    const refresh = window.setInterval(loadNotifications, 30000);
+    return () => { active = false; window.clearInterval(refresh); };
+  }, [api, me.id]);
   const [page, setPage] = useState('dashboard');
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [courseTab, setCourseTab] = useState('Overview');
@@ -186,6 +209,7 @@ export function CohortProvider({ children }) {
     () => ({
       ...data,
       role,
+      notifications: [...liveNotifications, ...data.notifications],
       courses: role === 'Administrator' ? data.courses : live.courses,
       // Live meetings, plus any session added on this device from the timetable page.
       schedule:
@@ -197,7 +221,7 @@ export function CohortProvider({ children }) {
       gpaRecords: live.gpaRecords ?? [],
       profiles: { ...data.profiles, [role]: profile },
     }),
-    [data, live.courses, live.gpaRecords, live.grades, live.overview, live.schedule, profile, role]
+    [data, liveNotifications, live.courses, live.gpaRecords, live.grades, live.overview, live.schedule, profile, role]
   );
 
   // Keep the selected course pointing at one the person actually has.
@@ -395,10 +419,10 @@ export function CohortProvider({ children }) {
 
   const roleNotifications = useMemo(
     () =>
-      data.notifications.filter(
+      liveData.notifications.filter(
         (n) => !n.forRole || n.forRole === 'All' || n.forRole === role
       ),
-    [data.notifications, role]
+    [liveData.notifications, role]
   );
 
   const unreadCount = useMemo(
@@ -410,6 +434,9 @@ export function CohortProvider({ children }) {
   );
 
   const markAllNotificationsRead = useCallback(() => {
+    api.markAllCommunicationNotificationsRead().then(() => {
+      setLiveNotifications((previous) => previous.map((n) => ({ ...n, read: true })));
+    }).catch((error) => showToast(error?.message || t('Could not sync notification read status.', 'Could not sync notification read status.')));
     setData((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) =>
@@ -417,14 +444,21 @@ export function CohortProvider({ children }) {
       ),
     }));
     showToast(t('All notifications marked as read.', 'تم تحديد جميع الإشعارات كمقروءة.'));
-  }, [role, showToast, t]);
+  }, [api, role, showToast, t]);
 
   const markNotificationRead = useCallback((id) => {
+    if (typeof id === 'string' && id.startsWith('db:')) {
+      const notificationId = id.slice(3);
+      api.markCommunicationNotificationRead(notificationId).then(() => {
+        setLiveNotifications((previous) => previous.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      }).catch((error) => showToast(error?.message || t('Could not sync notification read status.', 'Could not sync notification read status.')));
+      return;
+    }
     setData((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
     }));
-  }, []);
+  }, [api, showToast, t]);
 
   const exportWorkspaceData = useCallback(() => {
     // Only this account's data: edits other people made on this device stay out of the file.
