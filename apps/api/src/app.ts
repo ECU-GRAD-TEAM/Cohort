@@ -17,6 +17,7 @@ import { gpaRoutes } from "./routes/gpa.ts";
 import { meRoutes } from "./routes/me.ts";
 import { scheduleRoutes } from "./routes/schedule.ts";
 import { studentAiRoutes } from "./routes/student-ai.ts";
+import { studentStudyRoutes } from "./routes/student-study.ts";
 import { teachingStaffAiRoutes } from "./routes/teaching-staff-ai.ts";
 import { teachingStaffGradingRoutes } from "./routes/teaching-staff-grading.ts";
 import { studentOverviewRoutes } from "./routes/student-overview.ts";
@@ -62,7 +63,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
-  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "PUT", "DELETE"] });
+  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] });
 
   app.setNotFoundHandler((_request, reply) => sendError(reply, new ApiError(404, "not_found", "Not found.")));
 
@@ -101,6 +102,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     await scope.register(gpaRoutes);
     await scope.register(studentOverviewRoutes);
     await scope.register(studentAiRoutes);
+    await scope.register(studentStudyRoutes);
     await scope.register(teachingStaffAiRoutes);
     await scope.register(teachingStaffGradingRoutes);
   });
