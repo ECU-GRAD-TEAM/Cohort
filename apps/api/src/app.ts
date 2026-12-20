@@ -22,6 +22,7 @@ import { teachingStaffAiRoutes } from "./routes/teaching-staff-ai.ts";
 import { teachingStaffGradingRoutes } from "./routes/teaching-staff-grading.ts";
 import { studentOverviewRoutes } from "./routes/student-overview.ts";
 import { announcementRoutes } from "./routes/announcements.ts";
+import { communicationRoutes } from "./routes/communication.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -97,6 +98,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
     await scope.register(meRoutes);
     await scope.register(announcementRoutes);
+    await scope.register(communicationRoutes);
     await scope.register(catalogueRoutes);
     await scope.register(enrollmentRoutes);
     await scope.register(gradeRoutes);

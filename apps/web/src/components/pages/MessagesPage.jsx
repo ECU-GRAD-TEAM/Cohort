@@ -19,6 +19,8 @@ import { seats } from '../../lib/format';
 export function MessagesPage() {
   const {
     role,
+    account,
+    api,
     lang,
     t,
     data,
@@ -38,6 +40,14 @@ export function MessagesPage() {
   const [draft, setDraft] = useState('');
   const [contextTag, setContextTag] = useState('');
   const chatScrollRef = useRef(null);
+  const [communicationLoaded, setCommunicationLoaded] = useState(false);
+  const [communicationError, setCommunicationError] = useState('');
+  const [communicationChannels, setCommunicationChannels] = useState([]);
+  const [communicationPeople, setCommunicationPeople] = useState([]);
+  const [serverMessages, setServerMessages] = useState({});
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messagesError, setMessagesError] = useState('');
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     setChannelCategory('All');
@@ -54,6 +64,28 @@ export function MessagesPage() {
       return prev;
     });
   }, [role, setActiveChatThread]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.communicationChannels().then((rows) => ({ rows, error: null })).catch((error) => ({ rows: [], error })),
+      api.communicationPeople().then((rows) => ({ rows, error: null })).catch((error) => ({ rows: [], error })),
+    ]).then(([channelResult, peopleResult]) => {
+      if (!active) return;
+      const channelRows = channelResult.rows;
+      const peopleRows = peopleResult.rows;
+      setCommunicationChannels(channelRows);
+      setCommunicationPeople(peopleRows);
+      setCommunicationError(channelResult.error?.message || peopleResult.error?.message || '');
+      setCommunicationLoaded(true);
+      if (channelRows.length) {
+        setActiveChatThread((previous) => channelRows.some((channel) => channel.id === previous) ? previous : channelRows[0].id);
+      } else if (peopleRows.length) {
+        setActiveChatThread((previous) => peopleRows.some((person) => `person:${person.id}` === previous) ? previous : `person:${peopleRows[0].id}`);
+      }
+    });
+    return () => { active = false; };
+  }, [api, setActiveChatThread]);
 
   const filterTabs = useMemo(() => {
     if (isAdmin) {
@@ -272,9 +304,31 @@ export function MessagesPage() {
     return [advisorChannel, ...courseChannels, ...academicStaffChannels, ...individualPeers, ...adminChannels];
   }, [data.courses, data.directoryUsers, isAdmin, isStaff, lang, t]);
 
+  const persistentChannels = useMemo(() => {
+    const mapUserType = (userType) => userType === 'non_staff' ? (isAdmin ? 'Students' : isStaff ? 'Advisees' : 'Individuals') : 'Academic Staff';
+    const roleLabel = (userType) => userType === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff');
+    const existing = communicationChannels.map((channel) => {
+      const group = channel.kind === 'course' ? 'Courses' : mapUserType(channel.other_user_type);
+      return {
+        id: channel.id, kind: channel.kind, group,
+        title: channel.kind === 'course' ? channel.name || t('Course channel', 'Course channel') : channel.other_name || t('Direct conversation', 'Direct conversation'),
+        subtitle: channel.kind === 'course' ? t('Course discussion', 'Course discussion') : roleLabel(channel.other_user_type),
+        badge: channel.kind === 'course' ? t('Course', 'Course') : roleLabel(channel.other_user_type),
+        lastPreview: channel.last_body || '', unreadCount: channel.unread_count || 0,
+      };
+    });
+    const people = communicationPeople.filter((person) => !communicationChannels.some((channel) => channel.kind === 'direct' && channel.other_user_id === person.id)).map((person) => ({
+      id: `person:${person.id}`, personId: person.id, isNewDirect: true,
+      group: mapUserType(person.user_type), title: person.display_name,
+      subtitle: roleLabel(person.user_type), badge: roleLabel(person.user_type),
+    }));
+    return [...existing, ...people];
+  }, [communicationChannels, communicationPeople, isAdmin, isStaff, t]);
+  const visibleChannels = communicationLoaded ? persistentChannels : channels;
+
   const filteredChannels = useMemo(() => {
     const q = channelSearch.trim().toLowerCase();
-    return channels.filter((ch) => {
+    return visibleChannels.filter((ch) => {
       const catOk = channelCategory === 'All' || ch.group === channelCategory;
       const textOk =
         !q ||
@@ -282,12 +336,14 @@ export function MessagesPage() {
         ch.subtitle.toLowerCase().includes(q);
       return catOk && textOk;
     });
-  }, [channels, channelCategory, channelSearch]);
+  }, [visibleChannels, channelCategory, channelSearch]);
 
   const currentChannel =
-    channels.find((c) => c.id === activeChatThread) || filteredChannels[0] || channels[0];
+    visibleChannels.find((c) => c.id === activeChatThread) || filteredChannels[0] || visibleChannels[0];
 
   const messages = useMemo(() => {
+    if (!communicationLoaded) return [];
+    if (communicationLoaded) return serverMessages[currentChannel?.id] || [];
     const existing = data.chatThreads[currentChannel?.id];
     if (existing && existing.length > 0) return existing;
     return [
@@ -303,7 +359,34 @@ export function MessagesPage() {
         time: 'Now',
       },
     ];
-  }, [currentChannel, data.chatThreads, t]);
+  }, [communicationLoaded, currentChannel, data.chatThreads, serverMessages, t]);
+
+  useEffect(() => {
+    if (!communicationLoaded || !currentChannel) return;
+    if (currentChannel.isNewDirect) { setMessagesLoading(false); setMessagesError(''); return; }
+    let active = true;
+    let firstLoad = true;
+    const loadMessages = () => {
+      if (firstLoad) setMessagesLoading(true);
+      api.communicationMessages(currentChannel.id).then((rows) => {
+        if (!active) return;
+        setServerMessages((previous) => ({ ...previous, [currentChannel.id]: rows.map((row) => ({
+          id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
+          senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'), text: row.body, time: new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
+        })) }));
+        setCommunicationChannels((previous) => previous.map((channel) => channel.id === currentChannel.id ? { ...channel, unread_count: 0 } : channel));
+        setMessagesError('');
+      }).catch((error) => { if (active) setMessagesError(error?.message || t('Could not load messages.', 'Could not load messages.')); })
+        .finally(() => { if (active && firstLoad) setMessagesLoading(false); firstLoad = false; });
+    };
+    loadMessages();
+    const refresh = window.setInterval(() => {
+      loadMessages();
+      api.communicationChannels().then((rows) => { if (active) setCommunicationChannels(rows); }).catch(() => {});
+    }, 12000);
+    return () => { active = false; window.clearInterval(refresh); };
+  }, [api, communicationLoaded, currentChannel?.id, currentChannel?.isNewDirect, t]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -345,32 +428,47 @@ export function MessagesPage() {
     [isStaff, t]
   );
 
-  const sendMessageText = (rawText, attachedTag = '') => {
+  const sendMessageText = async (rawText, attachedTag = '') => {
     const clean = rawText.trim();
-    if (!clean || !currentChannel) return;
-    const nowTime = new Date().toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-
+    if (!clean || !currentChannel) return false;
+    if (communicationLoaded) {
+      setSending(true);
+      try {
+        let channelId = currentChannel.id;
+        if (currentChannel.isNewDirect) {
+          const started = await api.startDirectChannel(currentChannel.personId);
+          channelId = started.id;
+          const refreshed = await api.communicationChannels();
+          setCommunicationChannels(refreshed);
+          setCommunicationPeople((previous) => previous.filter((person) => person.id !== currentChannel.personId));
+          setActiveChatThread(channelId);
+        }
+        const sent = await api.sendCommunicationMessage(channelId, { body: clean, ...(attachedTag ? { contextTag: attachedTag } : {}) });
+        const message = {
+          id: sent.id, sender: sent.sender_name || profile.name, senderId: sent.sender_id,
+          senderRole: sent.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'), text: sent.body,
+          time: new Date(sent.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          contextTag: Array.isArray(sent.attachments) ? sent.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
+        };
+        setServerMessages((previous) => ({ ...previous, [channelId]: [...(previous[channelId] || []).filter((item) => item.id !== message.id), message] }));
+        setCommunicationChannels((previous) => previous.map((channel) => channel.id === channelId ? { ...channel, last_body: clean, unread_count: 0 } : channel));
+        return true;
+      } catch (error) {
+        showToast(error?.message || t('Message could not be sent.', 'Message could not be sent.'));
+        return false;
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const newMsg = {
-      id: `msg-${Date.now()}`,
-      sender: lang === 'ar' && profile.nameAr ? profile.nameAr : profile.name,
-      senderId: profile.id,
-      senderRole: role,
-      text: clean,
+      id: `msg-${Date.now()}`, sender: lang === 'ar' && profile.nameAr ? profile.nameAr : profile.name,
+      senderId: account.id, senderRole: role, text: clean,
       ...(attachedTag ? { contextTag: attachedTag } : {}),
-      time: nowTime,
-      mine: true,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), mine: true,
     };
-
-    setData((prev) => ({
-      ...prev,
-      chatThreads: {
-        ...prev.chatThreads,
-        [currentChannel.id]: [...(prev.chatThreads[currentChannel.id] || messages), newMsg],
-      },
-    }));
+    setData((prev) => ({ ...prev, chatThreads: { ...prev.chatThreads, [currentChannel.id]: [...(prev.chatThreads[currentChannel.id] || messages), newMsg] } }));
+    return true;
   };
 
   const handleBookFromChat = () => {
@@ -406,12 +504,11 @@ export function MessagesPage() {
     );
   };
 
-  const handleSend = (e) => {
+  const handleSend = async (e) => {
     e.preventDefault();
     if (!draft.trim()) return;
-    sendMessageText(draft, contextTag);
-    setDraft('');
-    setContextTag('');
+    const sent = await sendMessageText(draft, contextTag);
+    if (sent) { setDraft(''); setContextTag(''); }
   };
 
   return (
@@ -488,7 +585,9 @@ export function MessagesPage() {
           </div>
 
           <div className="space-y-1.5 max-h-[440px] overflow-y-auto pe-1">
-            {filteredChannels.length === 0 ? (
+            {!communicationLoaded ? <p className="py-6 text-center text-xs text-[#6E645D]">{t('Loading conversations...', 'Loading conversations...')}</p> : null}
+            {communicationError ? <p role="alert" className="px-2 py-2 text-xs text-[#B81104]">{communicationError}</p> : null}
+            {communicationLoaded && filteredChannels.length === 0 ? (
               <p className="py-6 text-center text-xs text-[#6E645D]">
                 {t('No matching channels found.', 'لا توجد محادثات مطابقة.')}
               </p>
@@ -496,7 +595,7 @@ export function MessagesPage() {
               filteredChannels.map((ch) => {
                 const active = ch.id === currentChannel?.id;
                 const threadMsgs = data.chatThreads[ch.id] || [];
-                const lastPreview = threadMsgs[threadMsgs.length - 1]?.text;
+                const lastPreview = ch.lastPreview || threadMsgs[threadMsgs.length - 1]?.text;
                 return (
                   <button
                     key={ch.id}
@@ -517,6 +616,7 @@ export function MessagesPage() {
                       </span>
                     </div>
                     <p className="text-[11px] text-[#6E645D] truncate mt-0.5">{ch.subtitle}</p>
+                    {ch.unreadCount > 0 ? <span className="mt-1 inline-flex rounded-full bg-[#B81104] px-2 py-0.5 text-[10px] font-bold text-white">{ch.unreadCount}</span> : null}
                     {lastPreview ? (
                       <p className="text-[11px] text-[#302521]/80 truncate mt-1">{lastPreview}</p>
                     ) : null}
@@ -633,8 +733,11 @@ export function MessagesPage() {
             aria-live="polite"
             className="flex-1 py-4 space-y-3 overflow-y-auto max-h-[320px] pe-1"
           >
+            {!communicationLoaded || messagesLoading ? <p className="py-6 text-center text-xs text-[#6E645D]">{t('Loading conversation...', 'Loading conversation...')}</p> : null}
+            {messagesError ? <p role="alert" className="py-3 text-center text-xs text-[#B81104]">{messagesError}</p> : null}
+            {communicationLoaded && !messagesLoading && !messagesError && messages.length === 0 ? <p className="py-6 text-center text-xs text-[#6E645D]">{t('No messages yet. Start the conversation below.', 'No messages yet. Start the conversation below.')}</p> : null}
             {messages.map((m) => {
-              const isMine = m.senderId ? m.senderId === profile.id : m.senderRole === role;
+              const isMine = m.senderId ? m.senderId === account.id : m.senderRole === role;
               return (
                 <div
                   key={m.id}
@@ -718,6 +821,7 @@ export function MessagesPage() {
               />
               <button
                 type="submit"
+                disabled={!draft.trim() || sending || !communicationLoaded || messagesLoading}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#B81104] text-[#FFFACD] text-sm font-bold hover:bg-[#960D03]"
               >
                 <Send className="w-4 h-4" aria-hidden="true" />

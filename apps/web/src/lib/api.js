@@ -82,6 +82,11 @@ export function createApi(getToken, onUnauthorized) {
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
     announcements: () => request('GET', '/announcements'),
     publishAnnouncement: (input) => request('POST', '/announcements', null, input),
+    communicationChannels: () => request('GET', '/communication/channels'),
+    communicationPeople: () => request('GET', '/communication/people'),
+    startDirectChannel: (userId) => request('POST', `/communication/direct/${encodeURIComponent(userId)}`),
+    communicationMessages: (channelId) => request('GET', `/communication/channels/${encodeURIComponent(channelId)}/messages`),
+    sendCommunicationMessage: (channelId, input) => request('POST', `/communication/channels/${encodeURIComponent(channelId)}/messages`, null, input),
 
     // The assistant keeps each person's conversations on the server.
     createConversation: () => request('POST', '/student-ai/conversations'),
