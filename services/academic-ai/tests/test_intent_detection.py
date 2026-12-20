@@ -45,10 +45,10 @@ def test_parse_plan_fails_closed_for_mixed_role_or_unknown_intents():
     assert parsed["output_tokens"] == 8192
 
 
-def test_parse_plan_supports_fenced_json():
+def test_parse_plan_ignores_adaptive_depth_and_supports_fenced_json():
     parsed = _parse_plan(' ```json\n{"intents":["attendance"],"response_plan":{"depth":"concise"}}\n``` ', "student")
     assert parsed["intents"] == ["attendance"]
-    assert parsed["depth"] == "concise"
+    assert parsed["depth"] == "standard"
 
 
 def test_role_intent_allowlists_are_explicit_and_disjoint():

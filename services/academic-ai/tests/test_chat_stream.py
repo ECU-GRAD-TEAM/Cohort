@@ -112,7 +112,7 @@ class ChatStreamTests(unittest.TestCase):
         messages = [{"role": "system", "content": "Evidence: [SOURCE 1] official deadline is 20 September 2026."}]
         with mock.patch.object(main, "_call_gemini", fake_call):
             result = __import__("asyncio").run(main._verify_and_cite_answer(
-                "test-model", messages, "draft answer", main.OPTIMIZATION_DEFAULTS
+                "test-model", messages, "draft answer", {"depth": "standard", "format": "prose"}
             ))
         self.assertIn("[SOURCE 1]", result)
 
