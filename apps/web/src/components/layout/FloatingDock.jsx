@@ -9,6 +9,7 @@ import {
   Users,
   ClipboardCheck,
   ShieldCheck,
+  CalendarHeart,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -19,6 +20,7 @@ export function FloatingDock() {
     { id: 'dashboard', label: t('Home', 'الرئيسية'), Icon: Home },
     { id: 'courses', label: t('Courses', 'المقررات'), Icon: BookOpen },
     { id: 'schedule', label: t('Schedule', 'الجدول'), Icon: CalendarDays },
+    { id: 'events', label: t('Events', 'الفعاليات'), Icon: CalendarHeart },
     { id: 'assistant', label: t('AI Assistant', 'المساعد الذكي'), Icon: Sparkles },
     { id: 'messages', label: t('Chats', 'المحادثات'), Icon: MessageSquare },
   ];
@@ -27,6 +29,7 @@ export function FloatingDock() {
     { id: 'dashboard', label: t('Home', 'الرئيسية'), Icon: Home },
     { id: 'courses', label: t('Courses', 'المقررات'), Icon: BookOpen },
     { id: 'schedule', label: t('Schedule', 'الجدول'), Icon: CalendarDays },
+    { id: 'events', label: t('Events', 'الفعاليات'), Icon: CalendarHeart },
     { id: 'grading', label: t('Grading & Builder', 'التقييم والبناء'), Icon: ClipboardEdit },
     { id: 'assistant', label: t('AI Assistant', 'المساعد الذكي'), Icon: Sparkles },
     { id: 'messages', label: t('Chats', 'المحادثات'), Icon: MessageSquare },
