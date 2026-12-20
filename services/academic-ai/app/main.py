@@ -336,6 +336,9 @@ async def _prepare_student(payload: ChatRequest, access_token: str, student_id: 
     )
     system += (
         "\n\nFor student identity questions use official institutional_id, never internal UUIDs. "
+        "For GPA questions, list every supplied academic term in chronological order, include both term GPA "
+        "and cumulative GPA for each term, and state the latest cumulative GPA. Never skip a supplied term "
+        "or expose internal source/table names. "
         "For personal academic questions answer only from supplied records; disclose missing fields. "
         "Never infer official GPA, grades, attendance or enrollment facts. For course catalogue answers, "
         "distinguish catalogue courses from published offerings; capacity is not remaining seats. "
