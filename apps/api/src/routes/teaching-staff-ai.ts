@@ -201,4 +201,100 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
     return reply;
   });
 
+  const PerformanceBody = z.object({ offeringId: z.string().uuid().optional(), language: z.enum(["en", "ar"]).default("en") }).strict();
+  const PerformanceResponse = z.object({
+    summary: z.string().min(5).max(1600),
+    topic_insights: z.array(z.object({
+      topic: z.string().min(2).max(160), assessment_ids: z.array(z.string()).min(1).max(40),
+      learning_gap: z.string().min(5).max(1200), recommendation: z.string().min(5).max(1200),
+      priority: z.enum(["high", "medium", "low"]),
+    }).strict()).max(12),
+    limitations: z.array(z.string()).max(8),
+  }).strict();
+
+  api.post("/teaching-staff-ai/performance-analysis", { schema: { body: PerformanceBody } }, async (request) => {
+    const serviceUrl = process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL;
+    const internalKey = process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY;
+    if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The teaching staff AI service is not configured.");
+    const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
+
+    const prepared = await request.withDb(async (tx) => {
+      const account = await tx.$queryRaw<{ tenant_id: string; user_type: string; has_teaching_assignment: boolean }[]>`select
+        u.tenant_id, u.user_type::text as user_type,
+        exists (select 1 from public.section_instructors si where si.user_id=u.id and si.tenant_id=u.tenant_id) as has_teaching_assignment
+        from public.users u where u.id=${request.user.sub}::uuid limit 1`;
+      if (account[0]?.user_type !== "staff" || !account[0]?.has_teaching_assignment) {
+        throw new ApiError(403, "forbidden", "Assigned teaching staff only.");
+      }
+      const rows = await tx.$queryRaw<{
+        assessment_id: string; offering_id: string; title: string; course_code: string; course_title: string;
+        average_percentage: number; students_count: number; graded_submissions: number; questions: unknown;
+      }[]>`select a.id::text as assessment_id, a.offering_id::text as offering_id, a.title, c.code as course_code, c.title as course_title,
+        round(avg(ge.score / nullif(ge.max_score,0) * 100)::numeric,2)::float8 as average_percentage,
+        count(distinct ge.student_id)::int as students_count, count(ge.id)::int as graded_submissions,
+        coalesce((select jsonb_agg(jsonb_build_object('stem',left(q.stem,4000),'question_type',q.type::text,
+          'difficulty',q.difficulty::text) order by aq.position)
+          from public.assessment_questions aq join public.questions q
+            on q.id=aq.question_id and q.tenant_id=aq.tenant_id
+          where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id), '[]'::jsonb) as questions
+        from public.assessments a
+        join public.course_offerings co on co.id=a.offering_id and co.tenant_id=a.tenant_id
+        join public.courses c on c.id=co.course_id and c.tenant_id=co.tenant_id
+        join public.grade_entries ge on ge.offering_id=a.offering_id and ge.tenant_id=a.tenant_id
+          and ge.assessment_id=a.id and ge.status='published' and ge.published_at is not null and ge.max_score>0
+          and not exists (select 1 from public.grade_entries newer
+            where newer.supersedes_id=ge.id and newer.status='published')
+        where a.tenant_id=${account[0]!.tenant_id}::uuid
+          and exists (select 1 from public.section_instructors si
+            join public.sections s on s.id=si.section_id and s.tenant_id=si.tenant_id
+            where si.user_id=${request.user.sub}::uuid and si.tenant_id=a.tenant_id
+              and s.offering_id=a.offering_id and (a.section_id is null or a.section_id=s.id))
+          and (${request.body.offeringId ?? null}::uuid is null or a.offering_id=${request.body.offeringId ?? null}::uuid)
+        group by a.id,a.title,c.code,c.title
+        order by avg(ge.score / nullif(ge.max_score,0) * 100) asc, count(ge.id) desc
+        limit 40`;
+      return rows;
+    });
+
+    if (!prepared.length) return {
+      summary: "No published assessment results are available for the assigned course selection yet.",
+      assessments: [], topic_insights: [],
+      limitations: ["Only published grades are included. Draft, pending-review, and unpublished results are excluded."],
+    };
+    const assessments = prepared.map((item) => ({
+      assessment_id: item.assessment_id, offering_id: item.offering_id, title: item.title, course_code: item.course_code,
+      course_title: item.course_title, average_percentage: Number(item.average_percentage),
+      students_count: Number(item.students_count), graded_submissions: Number(item.graded_submissions),
+      questions: Array.isArray(item.questions) ? item.questions.slice(0, 80) : [],
+    }));
+    const gradingRequest = { assessments, language: request.body.language };
+    if (JSON.stringify(gradingRequest).length > 90_000) throw new ApiError(413, "invalid_request", "The selected assessment data is too large to analyze.");
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/staff/performance-analysis", serviceUrl), {
+        method: "POST", headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
+          "x-cohort-staff-access-token": accessToken, "x-cohort-staff-id": request.user.sub },
+        body: JSON.stringify(gradingRequest), signal: AbortSignal.timeout(90_000),
+      });
+    } catch { throw new ApiError(502, "internal", "The performance analysis service is temporarily unavailable."); }
+    if (!upstream.ok) throw new ApiError(502, "internal", "The performance analysis service could not complete the request.");
+    const parsed = PerformanceResponse.safeParse(await upstream.json());
+    if (!parsed.success) throw new ApiError(502, "internal", "The performance analysis service returned an invalid response.");
+    const byId = new Map(assessments.map((item) => [item.assessment_id, item]));
+    const topicInsights = parsed.data.topic_insights.map((insight) => {
+      const evidence = insight.assessment_ids.map((id) => byId.get(id));
+      if (evidence.some((item) => !item)) throw new ApiError(502, "internal", "An insight referenced an assessment outside your assigned courses.");
+      return { ...insight, evidence };
+    });
+    return {
+      summary: parsed.data.summary, assessments, topic_insights: topicInsights,
+      limitations: [...parsed.data.limitations,
+        "Grades are available at assessment level only; topic associations are inferred from question content and are not per-topic scores.",
+        "Only published grade entries are included. AI-generated teaching suggestions require instructor judgment.",
+        "The 60% dashboard count is a triage indicator, not a statement of the university's official passing threshold.",
+        "AI topic priorities are qualitative recommendations and are not calibrated performance probabilities."],
+    };
+  });
+
 };
