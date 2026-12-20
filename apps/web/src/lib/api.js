@@ -89,6 +89,7 @@ export function createApi(getToken, onUnauthorized) {
     /** One turn: { conversationId?, message, language }. Answers with the reply and its conversationId. */
     chat: (input) => request('POST', '/student-ai/chat', null, input),
     teachingStaffChat: (input) => request('POST', '/teaching-staff-ai/chat', null, input),
+    teachingStaffGradeSuggestion: (submissionId) => request('POST', `/teaching-staff-ai/submissions/${encodeURIComponent(submissionId)}/grade-suggestion`, null, {}),
     async teachingStaffChatStream(input, onEvent) {
       const response = await send('POST', '/teaching-staff-ai/chat/stream', input);
       if (!response.ok) throw await failure(response);

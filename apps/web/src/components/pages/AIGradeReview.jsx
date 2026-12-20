@@ -26,7 +26,7 @@ export function AIGradeReview() {
     setBusy('');
   }
   return <section className="space-y-3 rounded-2xl border border-[#E8E3D9] p-4">
-    <div><h3 className="font-bold">{t('AI grading suggestions', 'AI grading suggestions')}</h3><p className="text-xs text-[#6E645D]">{t('Review confidence, rubric evidence and flags. Your decision does not publish a grade.', 'Review confidence, rubric evidence and flags. Your decision does not publish a grade.')}</p></div>
+    <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold">{t('AI grading suggestions', 'AI grading suggestions')}</h3><p className="text-xs text-[#6E645D]">{t('Review confidence, rubric evidence and flags. Your decision does not publish a grade.', 'Review confidence, rubric evidence and flags. Your decision does not publish a grade.')}</p></div><button type="button" onClick={load} disabled={loading} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50">{t('Refresh suggestions', 'Refresh suggestions')}</button></div>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {loading ? <p className="text-sm">{t('Loading suggestions…', 'Loading suggestions…')}</p> : items.length === 0 ? <p className="text-sm text-[#6E645D]">{t('No AI grading suggestions are currently available for your teaching sections.', 'No AI grading suggestions are currently available for your teaching sections.')}</p> : items.map((item) => {
       const answer = item.submission_answers || {};
