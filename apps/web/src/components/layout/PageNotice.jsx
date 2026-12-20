@@ -34,6 +34,7 @@ const PAGE_NOTES = {
   grading: { kind: 'preview' },
   messages: { kind: 'preview' },
   map: { kind: 'preview' },
+  'lost-found': { kind: 'mixed', en: 'Reports are loaded from your university database and new reports are submitted under your signed-in account. Contact and claim-handling workflows are not yet included.', ar: 'تُحمّل البلاغات من قاعدة بيانات الجامعة وتُسجّل البلاغات الجديدة بحسابك. لم تُضف بعد إجراءات التواصل واستلام الأغراض.' },
   notifications: { kind: 'preview' },
   support: { kind: 'preview' },
   'admin-directory': { kind: 'preview' },

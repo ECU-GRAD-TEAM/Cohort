@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   ShieldCheck,
   CalendarHeart,
+  Search,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -21,6 +22,7 @@ export function FloatingDock() {
     { id: 'courses', label: t('Courses', 'المقررات'), Icon: BookOpen },
     { id: 'schedule', label: t('Schedule', 'الجدول'), Icon: CalendarDays },
     { id: 'events', label: t('Events', 'الفعاليات'), Icon: CalendarHeart },
+    { id: 'lost-found', label: t('Lost & Found', 'المفقودات'), Icon: Search },
     { id: 'assistant', label: t('AI Assistant', 'المساعد الذكي'), Icon: Sparkles },
     { id: 'messages', label: t('Chats', 'المحادثات'), Icon: MessageSquare },
   ];
@@ -30,6 +32,7 @@ export function FloatingDock() {
     { id: 'courses', label: t('Courses', 'المقررات'), Icon: BookOpen },
     { id: 'schedule', label: t('Schedule', 'الجدول'), Icon: CalendarDays },
     { id: 'events', label: t('Events', 'الفعاليات'), Icon: CalendarHeart },
+    { id: 'lost-found', label: t('Lost & Found', 'المفقودات'), Icon: Search },
     { id: 'grading', label: t('Grading & Builder', 'التقييم والبناء'), Icon: ClipboardEdit },
     { id: 'assistant', label: t('AI Assistant', 'المساعد الذكي'), Icon: Sparkles },
     { id: 'messages', label: t('Chats', 'المحادثات'), Icon: MessageSquare },
@@ -37,6 +40,7 @@ export function FloatingDock() {
 
   const adminItems = [
     { id: 'dashboard', label: t('Home', 'الرئيسية'), Icon: Home },
+    { id: 'lost-found', label: t('Lost & Found', 'المفقودات'), Icon: Search },
     { id: 'admin-directory', label: t('Directory', 'الدليل'), Icon: Users },
     { id: 'registration', label: t('Enrolments', 'التسجيل'), Icon: ClipboardCheck },
     { id: 'schedule', label: t('Timetable', 'الجدول العام'), Icon: CalendarDays },
