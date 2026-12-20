@@ -8,6 +8,7 @@ import { GlobalSearchModal } from './components/search/GlobalSearchModal';
 import { PageNotice } from './components/layout/PageNotice';
 import { DashboardPage } from './components/pages/DashboardPage';
 import { EventsPage } from './components/pages/EventsPage';
+import { CareersPage } from './components/pages/CareersPage';
 import { AttendancePage } from './components/pages/AttendancePage';
 import { StaffAttendancePage } from './components/pages/StaffAttendancePage';
 import { SurveysPage } from './components/pages/SurveysPage';
@@ -30,6 +31,7 @@ import { AdminGovernancePage } from './components/pages/AdminGovernancePage';
 const PAGE_MAP = {
   dashboard: DashboardPage,
   events: EventsPage,
+  careers: CareersPage,
   attendance: AttendancePage,
   'staff-attendance': StaffAttendancePage,
   surveys: SurveysPage,

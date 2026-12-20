@@ -12,6 +12,7 @@ import {
   CalendarHeart,
   Search,
   ClipboardList,
+  BriefcaseBusiness,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -24,6 +25,7 @@ export function FloatingDock() {
     { id: 'courses', label: t('Courses', 'Ø§Ù„Ù…Ù‚Ø±Ø±Ø§Øª'), Icon: BookOpen },
     { id: 'schedule', label: t('Schedule', 'Ø§Ù„Ø¬Ø¯ÙˆÙ„'), Icon: CalendarDays },
     { id: 'events', label: t('Events', 'Ø§Ù„ÙØ¹Ø§Ù„ÙŠØ§Øª'), Icon: CalendarHeart },
+    { id: 'careers', label: t('Careers', 'Careers'), Icon: BriefcaseBusiness },
     { id: 'surveys', label: t('Surveys', 'Surveys'), Icon: ClipboardList },
     { id: 'lost-found', label: t('Lost & Found', 'Ø§Ù„Ù…ÙÙ‚ÙˆØ¯Ø§Øª'), Icon: Search },
     { id: 'assistant', label: t('AI Assistant', 'Ø§Ù„Ù…Ø³Ø§Ø¹Ø¯ Ø§Ù„Ø°ÙƒÙŠ'), Icon: Sparkles },
@@ -35,6 +37,7 @@ export function FloatingDock() {
     { id: 'courses', label: t('Courses', 'Ø§Ù„Ù…Ù‚Ø±Ø±Ø§Øª'), Icon: BookOpen },
     { id: 'schedule', label: t('Schedule', 'Ø§Ù„Ø¬Ø¯ÙˆÙ„'), Icon: CalendarDays },
     { id: 'events', label: t('Events', 'Ø§Ù„ÙØ¹Ø§Ù„ÙŠØ§Øª'), Icon: CalendarHeart },
+    { id: 'careers', label: t('Careers', 'Careers'), Icon: BriefcaseBusiness },
     { id: 'surveys', label: t('Surveys', 'Surveys'), Icon: ClipboardList },
     { id: 'lost-found', label: t('Lost & Found', 'Ø§Ù„Ù…ÙÙ‚ÙˆØ¯Ø§Øª'), Icon: Search },
     { id: 'staff-attendance', label: t('Attendance & QR', 'Attendance & QR'), Icon: ClipboardCheck },
@@ -47,6 +50,7 @@ export function FloatingDock() {
     { id: 'dashboard', label: t('Home', 'Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©'), Icon: Home },
     { id: 'surveys', label: t('Surveys', 'Surveys'), Icon: ClipboardList },
     { id: 'lost-found', label: t('Lost & Found', 'Ø§Ù„Ù…ÙÙ‚ÙˆØ¯Ø§Øª'), Icon: Search },
+    { id: 'careers', label: t('Careers', 'Careers'), Icon: BriefcaseBusiness },
     { id: 'admin-directory', label: t('Directory', 'Ø§Ù„Ø¯Ù„ÙŠÙ„'), Icon: Users },
     { id: 'registration', label: t('Enrolments', 'Ø§Ù„ØªØ³Ø¬ÙŠÙ„'), Icon: ClipboardCheck },
     { id: 'schedule', label: t('Timetable', 'Ø§Ù„Ø¬Ø¯ÙˆÙ„ Ø§Ù„Ø¹Ø§Ù…'), Icon: CalendarDays },
