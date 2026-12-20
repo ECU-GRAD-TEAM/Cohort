@@ -9,6 +9,7 @@ import { PageNotice } from './components/layout/PageNotice';
 import { DashboardPage } from './components/pages/DashboardPage';
 import { EventsPage } from './components/pages/EventsPage';
 import { AttendancePage } from './components/pages/AttendancePage';
+import { StaffAttendancePage } from './components/pages/StaffAttendancePage';
 import { SurveysPage } from './components/pages/SurveysPage';
 import { LostFoundPage } from './components/pages/LostFoundPage';
 import { CoursesPage } from './components/pages/CoursesPage';
@@ -30,6 +31,7 @@ const PAGE_MAP = {
   dashboard: DashboardPage,
   events: EventsPage,
   attendance: AttendancePage,
+  'staff-attendance': StaffAttendancePage,
   surveys: SurveysPage,
   'lost-found': LostFoundPage,
   courses: CoursesPage,

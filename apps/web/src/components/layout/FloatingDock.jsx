@@ -37,6 +37,7 @@ export function FloatingDock() {
     { id: 'events', label: t('Events', 'Ø§Ù„ÙØ¹Ø§Ù„ÙŠØ§Øª'), Icon: CalendarHeart },
     { id: 'surveys', label: t('Surveys', 'Surveys'), Icon: ClipboardList },
     { id: 'lost-found', label: t('Lost & Found', 'Ø§Ù„Ù…ÙÙ‚ÙˆØ¯Ø§Øª'), Icon: Search },
+    { id: 'staff-attendance', label: t('Attendance & QR', 'Attendance & QR'), Icon: ClipboardCheck },
     { id: 'grading', label: t('Grading & Builder', 'Ø§Ù„ØªÙ‚ÙŠÙŠÙ… ÙˆØ§Ù„Ø¨Ù†Ø§Ø¡'), Icon: ClipboardEdit },
     { id: 'assistant', label: t('AI Assistant', 'Ø§Ù„Ù…Ø³Ø§Ø¹Ø¯ Ø§Ù„Ø°ÙƒÙŠ'), Icon: Sparkles },
     { id: 'messages', label: t('Chats', 'Ø§Ù„Ù…Ø­Ø§Ø¯Ø«Ø§Øª'), Icon: MessageSquare },
