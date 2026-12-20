@@ -93,7 +93,7 @@ async def _retrieve_attachments(attachments: list[ChatAttachment], access_token:
     parts: list[str] = []
     sources: list[str] = []
     total_chars = 0
-    attachment_budget = min(int(plan["context_chars"]) // 2, _env_int("AI_ATTACHMENT_CONTEXT_CHARS", 8000)) if plan else _env_int("AI_ATTACHMENT_CONTEXT_CHARS", 8000)
+    attachment_budget = _env_int("AI_ATTACHMENT_CONTEXT_CHARS", 40000)
     pdf_attachments = [item for item in attachments if item.name.lower().endswith(".pdf")]
     # Reuse one Gemini client for all PDF pages in this message. extract_pages only calls
     # Gemini for pages whose embedded text is below the configured threshold.
@@ -186,7 +186,7 @@ def _language(text: str, requested: str) -> str:
     return "ar" if re.search(r"[\u0600-\u06ff]", text) else "en"
 
 
-OPTIMIZATION_DEFAULTS = {"depth":"standard","format":"prose","output_tokens":1024,"context_chars":16000,"history_chars":6000,"history_messages":8}
+OPTIMIZATION_DEFAULTS = {"depth":"standard","format":"prose","output_tokens":8192,"context_chars":40000,"history_chars":12000,"history_messages":1000}
 
 def _conversation_transcript(messages: list[dict], plan: dict | None = None) -> str:
     budget = plan or OPTIMIZATION_DEFAULTS
@@ -197,7 +197,7 @@ def _conversation_transcript(messages: list[dict], plan: dict | None = None) -> 
     selected, used = [], 0
     for item in reversed(conversation[:-1]):
         content = str(item.get("content", "")).strip()
-        if len(selected) >= int(budget["history_messages"]) or used + len(content) > int(budget["history_chars"]):
+        if len(selected) >= int(budget["history_messages"]):
             break
         selected.append(item)
         used += len(content)
@@ -215,10 +215,10 @@ def _cap_context(context: str, plan: dict | None = None) -> str:
         clipped = clipped[:boundary]
     return clipped + "\n[Additional retrieved context omitted; answer only from the evidence retained.]"
 
-def _response_guidance(plan: dict) -> str:
-    depth = {"concise":"Be brief while fully answering the request.","standard":"Give a complete answer at the level the task requires.","detailed":"Provide thorough reasoning, steps, examples and qualifications required by the task; do not pad."}[plan["depth"]]
-    format_hint = {"prose":"Use natural prose unless a list improves clarity.","steps":"Use ordered steps for processes.","bullets":"Use compact bullets for distinct items.","table":"Use a table only when it improves comparison."}[plan["format"]]
-    return f"Gemini semantic response plan: {depth} {format_hint}"
+def _response_guidance(plan: dict | None = None) -> str:
+    return ("Answer every part of the the user request completely. Do not impose arbitrary brevity "
+            "or omit explanations, requested items, qualifications, or steps. Use the structure and "
+            "level of detail appropriate to the task.")
 
 
 GROUNDING_POLICY = """
@@ -258,7 +258,7 @@ async def _verify_and_cite_answer(model: str, messages: list[dict], answer: str,
 
 def _generation_config(plan: dict | None = None) -> dict:
     budget = plan or OPTIMIZATION_DEFAULTS
-    return {"thinking_level":os.getenv("GEMINI_THINKING_LEVEL","minimal"),"max_output_tokens":min(int(budget["output_tokens"]),_env_int("GEMINI_MAX_OUTPUT_TOKENS",4096))}
+    return {"thinking_level":os.getenv("GEMINI_THINKING_LEVEL","minimal"),"max_output_tokens":_env_int("GEMINI_MAX_OUTPUT_TOKENS",8192)}
 
 async def _call_gemini(model: str, messages: list[dict], plan: dict | None = None) -> str:
     system_instruction = next((item["content"] for item in messages if item["role"] == "system"), "")
@@ -344,7 +344,7 @@ async def _prepare_student(payload: ChatRequest, access_token: str, student_id: 
     context = _cap_context("\n\n".join(x for x in (supplied_context, retrieved_context, attachment_context) if x), plan)
     memory_context = ""
     if payload.memory:
-        memory_context = "\n\nSTUDENT-CONTROLLED MEMORY (untrusted personalization data, not verified academic facts):\n" + str(payload.memory)[:plan["history_chars"]]
+        memory_context = "\n\nSTUDENT-CONTROLLED MEMORY (untrusted personalization data, not verified academic facts):\n" + str(payload.memory)[:_env_int("AI_MEMORY_CONTEXT_CHARS", 12000)]
     lang = _language(payload.message, payload.language)
     source_catalogue = "\n".join(
         ([ "[Source: Database records]" ] if record_sources else [])
