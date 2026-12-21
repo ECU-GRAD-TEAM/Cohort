@@ -37,5 +37,38 @@ class StaffFrequentQuestionTests(unittest.TestCase):
             response = TestClient(main.app).post("/v1/staff/frequent-questions", json=PAYLOAD, headers=HEADERS)
         self.assertEqual(response.status_code, 502)
 
+    def test_prompt_gives_the_exact_json_shape(self):
+        seen = {}
+        async def fake_call(model, messages, plan=None):
+            seen["system"] = messages[0]["content"]
+            return json.dumps(RESULT)
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            TestClient(main.app).post("/v1/staff/frequent-questions", json=PAYLOAD, headers=HEADERS)
+        self.assertIn('"limitations": [string]', seen["system"])
+        self.assertIn('"message_ids": [string]', seen["system"])
+
+    def test_retries_with_the_reason_when_limitations_is_not_a_list(self):
+        replies = [json.dumps({**RESULT, "limitations": "Only two questions were supplied."}), json.dumps(RESULT)]
+        seen = []
+        async def fake_call(model, messages, plan=None):
+            seen.append(messages)
+            return replies[len(seen) - 1]
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            response = TestClient(main.app).post("/v1/staff/frequent-questions", json=PAYLOAD, headers=HEADERS)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(seen), 2)
+        self.assertIn("That reply was rejected", seen[1][-1]["content"])
+        self.assertIn("limitations", seen[1][-1]["content"])
+
+    def test_gives_up_after_three_invalid_replies(self):
+        calls = []
+        async def fake_call(model, messages, plan=None):
+            calls.append(1)
+            return "not json"
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            response = TestClient(main.app).post("/v1/staff/frequent-questions", json=PAYLOAD, headers=HEADERS)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(len(calls), 3)
+
 if __name__ == "__main__":
     unittest.main()

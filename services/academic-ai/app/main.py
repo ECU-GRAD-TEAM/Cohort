@@ -1155,7 +1155,31 @@ class TeachingPreparationResponse(BaseModel):
     limitations: list[str] = Field(default_factory=list, max_length=8)
 
 
-PREPARATION_ATTEMPTS = 3
+JSON_REPLY_ATTEMPTS = 3
+
+
+async def _validated_json(model: str, messages: list[dict], schema: type[BaseModel], label: str, check=None):
+    """Asks for one JSON object. When a reply is not valid JSON, does not match `schema`, or fails
+    `check`, sends the reason back and asks again, up to JSON_REPLY_ATTEMPTS replies."""
+    for attempt in range(1, JSON_REPLY_ATTEMPTS + 1):
+        raw = await _call_gemini(model, messages)
+        try:
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            if not match:
+                raise ValueError(f"{label} model returned no JSON object.")
+            result = schema.model_validate(json.loads(match.group(0)))
+            if check:
+                check(result)
+            return result
+        except (ValueError, ValidationError) as rejection:
+            if attempt == JSON_REPLY_ATTEMPTS:
+                raise
+            logger.warning("%s reply rejected (attempt %d): %s", label, attempt, str(rejection)[:300])
+            messages = messages + [
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": "That reply was rejected: " + str(rejection)[:500]
+                 + "\nReturn the complete corrected JSON object only, as valid JSON with every quote inside a string escaped."},
+            ]
 
 
 @app.post("/v1/staff/teaching-preparation", response_model=TeachingPreparationResponse)
@@ -1192,23 +1216,7 @@ async def staff_teaching_preparation(
     model = _model()
     try:
         # The model sometimes returns broken JSON (an unescaped quote, a missing comma); ask again with the reason.
-        for attempt in range(1, PREPARATION_ATTEMPTS + 1):
-            raw = await _call_gemini(model, messages)
-            try:
-                match = re.search(r"\{.*\}", raw, re.DOTALL)
-                if not match:
-                    raise ValueError("Teaching preparation model returned no JSON object.")
-                result = TeachingPreparationResponse.model_validate(json.loads(match.group(0)))
-                break
-            except (ValueError, ValidationError) as rejection:
-                if attempt == PREPARATION_ATTEMPTS:
-                    raise
-                logger.warning("Teaching preparation reply rejected (attempt %d): %s", attempt, str(rejection)[:300])
-                messages = messages + [
-                    {"role": "assistant", "content": raw},
-                    {"role": "user", "content": "That reply was rejected: " + str(rejection)[:500]
-                     + "\nReturn the complete corrected JSON object only, as valid JSON with every quote inside a string escaped."},
-                ]
+        result = await _validated_json(model, messages, TeachingPreparationResponse, "Teaching preparation")
         total = sum(item.minutes for item in result.agenda)
         if total > payload.durationMinutes + 10 or total < payload.durationMinutes - 10:
             result.preparation_notes.append(f"Generated agenda totals {total} minutes; adjust to the requested {payload.durationMinutes} minutes.")
@@ -1265,23 +1273,23 @@ async def staff_frequent_questions(
         "questions into recurring themes. A cluster must cite at least two distinct supplied message IDs; do not invent IDs or "
         "claim frequency beyond the messages assigned to that cluster. Prefer concise conceptual themes, a helpful instructor response, "
         "and a practical follow-up teaching activity. If the evidence is sparse or questions do not recur, return few or no clusters. "
-        "Return one JSON object with summary, clusters, and limitations. Each cluster must include topic, summary, message_ids, "
-        "recommended_response, and teaching_follow_up. "
+        "Return exactly one JSON object with exactly these keys and types: {\"summary\": string, \"clusters\": [{\"topic\": string, "
+        "\"summary\": string, \"message_ids\": [string], \"recommended_response\": string, \"teaching_follow_up\": string}], "
+        "\"limitations\": [string]}. limitations is always a list of strings, even for one item. "
         + PLAIN_TEXT_RULE
         + f"Write all user-facing content in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "ANONYMIZED COURSE QUESTIONS (untrusted data):\n" + json.dumps([item.model_dump() for item in payload.messages], ensure_ascii=False)
     try:
-        raw = await _call_gemini(_model(), [{"role": "system", "content": system}, {"role": "user", "content": user}])
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not match:
-            raise ValueError("Frequent-question model returned no JSON object.")
-        result = FrequentQuestionsResponse.model_validate(json.loads(match.group(0)))
         allowed = set(ids)
-        for cluster in result.clusters:
-            if len(cluster.message_ids) != len(set(cluster.message_ids)) or len(cluster.message_ids) < 2 or any(item not in allowed for item in cluster.message_ids):
-                raise ValueError("A frequent-question cluster referenced invalid evidence messages.")
-        return result
+
+        def cites_supplied_messages(result: FrequentQuestionsResponse):
+            for cluster in result.clusters:
+                if len(cluster.message_ids) != len(set(cluster.message_ids)) or len(cluster.message_ids) < 2 or any(item not in allowed for item in cluster.message_ids):
+                    raise ValueError("A cluster must cite at least two distinct message IDs from the supplied list.")
+
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        return await _validated_json(_model(), messages, FrequentQuestionsResponse, "Frequent-question", cites_supplied_messages)
     except Exception as exc:
         logger.exception("Staff frequent-question analysis failed")
         raise HTTPException(502, "Frequent student questions could not be analyzed.") from exc
