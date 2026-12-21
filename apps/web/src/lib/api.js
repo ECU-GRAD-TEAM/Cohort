@@ -168,6 +168,7 @@ export function createApi(getToken, onUnauthorized) {
     chat: (input) => request('POST', '/student-ai/chat', null, input),
     teachingStaffChat: (input) => request('POST', '/teaching-staff-ai/chat', null, input),
     teachingStaffGradeSuggestion: (submissionId) => request('POST', `/teaching-staff-ai/submissions/${encodeURIComponent(submissionId)}/grade-suggestion`, null, {}),
+    decideTeachingGradeSuggestion: (id, status) => request('PATCH', `/teaching-staff-ai/grade-suggestions/${encodeURIComponent(id)}`, null, { status }),
     teachingSubmissions: () => request('GET', '/teaching/submissions'),
     teachingAssessments: () => request('GET', '/teaching/assessments'),
     studentAssessments: () => request('GET', '/me/assessments'),
