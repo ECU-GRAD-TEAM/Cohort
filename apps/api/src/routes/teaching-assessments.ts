@@ -1,0 +1,226 @@
+import type { FastifyPluginAsync } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { ApiError } from "../errors.ts";
+
+const IdParams = z.object({ id: z.string().uuid() }).strict();
+const AssessmentFields = z.object({
+  offeringId: z.string().uuid(),
+  sectionId: z.string().uuid().nullable().optional(),
+  kind: z.enum(["assignment", "quiz", "midterm", "final_exam", "project", "lab"]),
+  delivery: z.enum(["online", "in_hall", "upload"]),
+  title: z.string().trim().min(1).max(200),
+  instructions: z.string().trim().max(10000).nullable().optional(),
+  opensAt: z.string().datetime({ offset: true }).nullable().optional(),
+  dueAt: z.string().datetime({ offset: true }).nullable().optional(),
+  closesAt: z.string().datetime({ offset: true }).nullable().optional(),
+  timeLimitMinutes: z.number().int().positive().max(1440).nullable().optional(),
+  maxAttempts: z.number().int().positive().max(20).default(1),
+  maxScore: z.number().finite().positive().max(100000).nullable().optional(),
+  aiAssistance: z.enum(["allowed", "hints_only", "disabled"]).default("hints_only"),
+}).strict();
+const AssessmentInput = AssessmentFields.superRefine((value, ctx) => {
+  const opens = value.opensAt ? Date.parse(value.opensAt) : null;
+  const due = value.dueAt ? Date.parse(value.dueAt) : null;
+  const closes = value.closesAt ? Date.parse(value.closesAt) : null;
+  if (opens !== null && due !== null && due <= opens) ctx.addIssue({ code: "custom", path: ["dueAt"], message: "Due date must be after opening." });
+  if (due !== null && closes !== null && closes < due) ctx.addIssue({ code: "custom", path: ["closesAt"], message: "Closing time cannot precede the due date." });
+});
+const DraftInput = AssessmentFields.omit({ offeringId: true }).superRefine((value, ctx) => {
+  const opens = value.opensAt ? Date.parse(value.opensAt) : null;
+  const due = value.dueAt ? Date.parse(value.dueAt) : null;
+  const closes = value.closesAt ? Date.parse(value.closesAt) : null;
+  if (opens !== null && due !== null && due <= opens) ctx.addIssue({ code: "custom", path: ["dueAt"], message: "Due date must be after opening." });
+  if (due !== null && closes !== null && closes < due) ctx.addIssue({ code: "custom", path: ["closesAt"], message: "Closing time cannot precede the due date." });
+});
+const StatusInput = z.object({ status: z.enum(["published", "closed"]) }).strict();
+const QuestionInput = z.object({
+  stem: z.string().trim().min(5).max(5000),
+  type: z.enum(["short_answer", "essay", "problem", "programming"]),
+  points: z.number().finite().positive().max(100000),
+  referenceAnswer: z.string().trim().min(1).max(10000),
+  explanation: z.string().trim().max(5000).optional().default(""),
+}).strict();
+
+type AssessmentRow = {
+  id: string; offering_id: string; section_id: string | null; kind: string; delivery: string;
+  title: string; instructions: string | null; opens_at: Date | null; due_at: Date | null;
+  closes_at: Date | null; time_limit_minutes: number | null; max_attempts: number;
+  max_score: number | null; ai_assistance: string; status: string; question_count: number;
+  course_code: string; course_title: string; term_code: string | null;
+};
+
+export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
+  const api = app.withTypeProvider<ZodTypeProvider>();
+
+  api.get("/teaching/assessments", async (request) => {
+    const [assessments, offerings] = await request.withDb(async (tx) => {
+      const items = await tx.$queryRaw<AssessmentRow[]> `
+        select a.id, a.offering_id, a.section_id, a.kind::text as kind, a.delivery::text as delivery,
+          a.title, a.instructions, a.opens_at, a.due_at, a.closes_at, a.time_limit_minutes,
+          a.max_attempts, a.max_score::float8 as max_score, a.ai_assistance::text as ai_assistance,
+          a.status::text as status,
+          (select count(*)::int from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id) as question_count,
+          c.code as course_code, c.title as course_title, t.code as term_code
+        from public.assessments a
+        join public.course_offerings o on o.id=a.offering_id and o.tenant_id=a.tenant_id
+        join public.courses c on c.id=o.course_id and c.tenant_id=o.tenant_id
+        left join public.terms t on t.id=o.term_id and t.tenant_id=o.tenant_id
+        where a.tenant_id=private.tenant_id() and private.teaches_offering(a.offering_id)
+        order by a.updated_at desc limit 200
+      `;
+      const assigned = await tx.$queryRaw<{ id: string; course_code: string; course_title: string; term_code: string | null }[]> `
+        select distinct o.id, c.code as course_code, c.title as course_title, t.code as term_code
+        from public.course_offerings o
+        join public.courses c on c.id=o.course_id and c.tenant_id=o.tenant_id
+        left join public.terms t on t.id=o.term_id and t.tenant_id=o.tenant_id
+        where o.tenant_id=private.tenant_id() and private.teaches_offering(o.id)
+        order by c.code, t.code
+      `;
+      return [items, assigned] as const;
+    });
+    return {
+      offerings: offerings.map((o) => ({ id: o.id, courseCode: o.course_code, courseTitle: o.course_title, termCode: o.term_code })),
+      assessments: assessments.map((a) => ({
+        id: a.id, offeringId: a.offering_id, sectionId: a.section_id, kind: a.kind, delivery: a.delivery,
+        title: a.title, instructions: a.instructions, opensAt: a.opens_at?.toISOString() ?? null,
+        dueAt: a.due_at?.toISOString() ?? null, closesAt: a.closes_at?.toISOString() ?? null,
+        timeLimitMinutes: a.time_limit_minutes, maxAttempts: a.max_attempts, maxScore: a.max_score,
+        aiAssistance: a.ai_assistance, status: a.status, questionCount: a.question_count,
+        courseCode: a.course_code, courseTitle: a.course_title, termCode: a.term_code,
+      })),
+    };
+  });
+
+  api.post("/teaching/assessments", { schema: { body: AssessmentInput } }, async (request, reply) => {
+    const input = request.body;
+    const created = await request.withDb(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: string }[]> `
+        insert into public.assessments
+          (tenant_id, offering_id, section_id, kind, delivery, title, instructions, opens_at, due_at,
+           closes_at, time_limit_minutes, max_attempts, max_score, ai_assistance, status, created_by)
+        select private.tenant_id(), o.id, ${input.sectionId ?? null}::uuid, ${input.kind}::public.assessment_kind,
+          ${input.delivery}::public.assessment_delivery, ${input.title}, ${input.instructions ?? null},
+          ${input.opensAt ? new Date(input.opensAt) : null}::timestamptz,
+          ${input.dueAt ? new Date(input.dueAt) : null}::timestamptz,
+          ${input.closesAt ? new Date(input.closesAt) : null}::timestamptz,
+          ${input.timeLimitMinutes ?? null}, ${input.maxAttempts}, ${input.maxScore ?? null},
+          ${input.aiAssistance}::public.ai_assistance_mode, 'draft', auth.uid()
+        from public.course_offerings o
+        where o.id=${input.offeringId}::uuid and o.tenant_id=private.tenant_id()
+          and private.teaches_offering(o.id)
+          and (${input.sectionId ?? null}::uuid is null or exists (
+            select 1 from public.sections s where s.id=${input.sectionId ?? null}::uuid
+              and s.offering_id=o.id and s.tenant_id=o.tenant_id
+          ))
+        returning id
+      `;
+      if (!rows[0]) throw new ApiError(404, "not_found", "Assigned course offering or section not found.");
+      return rows[0];
+    });
+    return reply.code(201).send({ id: created.id, status: "draft" });
+  });
+
+  api.patch("/teaching/assessments/:id", { schema: { params: IdParams, body: DraftInput } }, async (request) => {
+    const input = request.body;
+    const updated = await request.withDb((tx) => tx.$queryRaw<{ id: string }[]> `
+      update public.assessments a set
+        section_id=${input.sectionId ?? null}::uuid, kind=${input.kind}::public.assessment_kind,
+        delivery=${input.delivery}::public.assessment_delivery, title=${input.title},
+        instructions=${input.instructions ?? null}, opens_at=${input.opensAt ? new Date(input.opensAt) : null}::timestamptz,
+        due_at=${input.dueAt ? new Date(input.dueAt) : null}::timestamptz,
+        closes_at=${input.closesAt ? new Date(input.closesAt) : null}::timestamptz,
+        time_limit_minutes=${input.timeLimitMinutes ?? null}, max_attempts=${input.maxAttempts},
+        max_score=${input.maxScore ?? null}, ai_assistance=${input.aiAssistance}::public.ai_assistance_mode
+      where a.id=${request.params.id}::uuid and a.tenant_id=private.tenant_id()
+        and a.status='draft' and private.teaches_offering(a.offering_id)
+        and (${input.sectionId ?? null}::uuid is null or exists (
+          select 1 from public.sections s where s.id=${input.sectionId ?? null}::uuid
+            and s.offering_id=a.offering_id and s.tenant_id=a.tenant_id
+        ))
+      returning a.id
+    `);
+    if (!updated[0]) throw new ApiError(404, "not_found", "Draft assessment not found or not assigned to you.");
+    return { saved: true, id: updated[0].id, status: "draft" };
+  });
+
+  api.post("/teaching/assessments/:id/questions", { schema: { params: IdParams, body: QuestionInput } }, async (request, reply) => {
+    const input = request.body;
+    const result = await request.withDb(async (tx) => {
+      const assessment = await tx.$queryRaw<{ tenant_id: string; course_id: string; max_score: number | null; current_points: number }[]> `
+        select a.tenant_id, o.course_id, a.max_score::float8 as max_score,
+          (select coalesce(sum(aq.points), 0)::float8 from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id) as current_points
+        from public.assessments a
+        join public.course_offerings o on o.id=a.offering_id and o.tenant_id=a.tenant_id
+        where a.id=${request.params.id}::uuid and a.tenant_id=private.tenant_id()
+          and a.status='draft' and private.teaches_offering(a.offering_id)
+        for update of a
+      `;
+      if (!assessment[0]) throw new ApiError(404, "not_found", "Draft assessment not found or not assigned to you.");
+      if (assessment[0].max_score !== null && assessment[0].current_points + input.points > assessment[0].max_score) {
+        throw new ApiError(400, "invalid_request", "Question points would exceed the assessment maximum score.");
+      }
+      const created = await tx.$queryRaw<{ id: string }[]> `
+        insert into public.questions (tenant_id, course_id, type, stem, content, default_points, origin, status, created_by)
+        values (${assessment[0].tenant_id}::uuid, ${assessment[0].course_id}::uuid,
+          ${input.type}::public.question_type, ${input.stem}, '{}'::jsonb, ${input.points},
+          'teacher', 'approved', auth.uid())
+        returning id
+      `;
+      if (!created[0]) throw new ApiError(500, "internal", "The question could not be created.");
+      await tx.$executeRaw`
+        insert into public.question_answer_keys (question_id, tenant_id, answer, explanation)
+        values (${created[0].id}::uuid, ${assessment[0].tenant_id}::uuid,
+          to_jsonb(${input.referenceAnswer}::text), nullif(${input.explanation}, ''))
+      `;
+      const attached = await tx.$queryRaw<{ id: string }[]> `
+        insert into public.assessment_questions (tenant_id, assessment_id, question_id, position, points)
+        select ${assessment[0].tenant_id}::uuid, a.id, ${created[0].id}::uuid,
+          coalesce((select max(position)+1 from public.assessment_questions where assessment_id=a.id and tenant_id=a.tenant_id), 0),
+          ${input.points}
+        from public.assessments a
+        where a.id=${request.params.id}::uuid and a.status='draft'
+        returning id
+      `;
+      if (!attached[0]) throw new ApiError(409, "conflict", "The assessment changed before the question could be attached.");
+      return { questionId: created[0].id, assessmentQuestionId: attached[0].id };
+    });
+    return reply.code(201).send(result);
+  });
+
+  api.patch("/teaching/assessments/:id/status", { schema: { params: IdParams, body: StatusInput } }, async (request) => {
+    const { status } = request.body;
+    return request.withDb(async (tx) => {
+      const found = await tx.$queryRaw<{ id: string; status: string; question_count: number; max_score: number | null; question_points: number | null }[]> `
+        select a.id, a.status::text as status,
+          (select count(*)::int from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id) as question_count,
+          a.max_score::float8 as max_score,
+          (select sum(aq.points)::float8 from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id) as question_points
+        from public.assessments a
+        where a.id=${request.params.id}::uuid and a.tenant_id=private.tenant_id()
+          and private.teaches_offering(a.offering_id)
+        for update
+      `;
+      const assessment = found[0];
+      if (!assessment) throw new ApiError(404, "not_found", "Assessment not found or not assigned to you.");
+      if (status === "published") {
+        if (assessment.status !== "draft" && assessment.status !== "closed") {
+          throw new ApiError(409, "conflict", "Only draft or closed assessments can be published or reopened.");
+        }
+        const maximum = assessment.max_score ?? assessment.question_points;
+        if (assessment.question_count < 1 || maximum === null || maximum <= 0) {
+          throw new ApiError(409, "conflict", "Add at least one question and a valid maximum score before publishing.");
+        }
+      } else if (assessment.status !== "published") {
+        throw new ApiError(409, "conflict", "Only published assessments can be closed.");
+      }
+      const changed = await tx.$queryRaw<{ id: string }[]> `
+        update public.assessments set status=${status}::public.assessment_status
+        where id=${request.params.id}::uuid and tenant_id=private.tenant_id()
+        returning id
+      `;
+      if (!changed[0]) throw new ApiError(409, "conflict", "Assessment status changed before this action completed.");
+      return { id: changed[0].id, status, reopened: status === "published" && assessment.status === "closed" };
+    });
+  });
+};

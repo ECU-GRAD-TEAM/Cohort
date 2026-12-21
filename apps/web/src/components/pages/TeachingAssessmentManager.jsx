@@ -1,0 +1,180 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useCohort } from '../../context/CohortContext';
+
+const EMPTY = { offeringId: '', kind: 'assignment', delivery: 'online', title: '', instructions: '', opensAt: '', dueAt: '', closesAt: '', timeLimitMinutes: '', maxAttempts: 1, maxScore: '', aiAssistance: 'hints_only' };
+const localDateTime = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  const pad = (part) => String(part).padStart(2, '0');
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+};
+const isoDateTime = (value) => value ? new Date(value).toISOString() : null;
+
+export function TeachingAssessmentManager() {
+  const { api, t, showToast } = useCohort();
+  const [data, setData] = useState({ offerings: [], assessments: [] });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [editingId, setEditingId] = useState('');
+  const [selectedId, setSelectedId] = useState('');
+  const [form, setForm] = useState(EMPTY);
+  const [question, setQuestion] = useState({ stem: '', type: 'short_answer', points: 1, referenceAnswer: '', explanation: '' });
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api.teachingAssessments();
+      setData(result);
+      setError('');
+      setSelectedId((current) => current && result.assessments.some((item) => item.id === current) ? current : (result.assessments[0]?.id || ''));
+    } catch (err) {
+      setError(err?.message || t('Could not load assessments.', 'تعذر تحميل التقييمات.'));
+    } finally { setLoading(false); }
+  }, [api, t]);
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const selected = data.assessments.find((item) => item.id === selectedId) || null;
+  const updateForm = (key, value) => setForm((previous) => ({ ...previous, [key]: value }));
+  const beginCreate = () => { setEditingId(''); setForm({ ...EMPTY, offeringId: data.offerings[0]?.id || '' }); };
+  const beginEdit = (item) => {
+    setEditingId(item.id); setSelectedId(item.id);
+    setForm({
+      offeringId: item.offeringId, sectionId: item.sectionId, kind: item.kind, delivery: item.delivery,
+      title: item.title, instructions: item.instructions || '', opensAt: localDateTime(item.opensAt),
+      dueAt: localDateTime(item.dueAt), closesAt: localDateTime(item.closesAt),
+      timeLimitMinutes: item.timeLimitMinutes ?? '', maxAttempts: item.maxAttempts,
+      maxScore: item.maxScore ?? '', aiAssistance: item.aiAssistance,
+    });
+  };
+
+  const save = async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError('');
+    const payload = {
+      sectionId: form.sectionId || null, kind: form.kind, delivery: form.delivery, title: form.title,
+      instructions: form.instructions.trim() || null, opensAt: isoDateTime(form.opensAt),
+      dueAt: isoDateTime(form.dueAt), closesAt: isoDateTime(form.closesAt),
+      timeLimitMinutes: form.timeLimitMinutes === '' ? null : Number(form.timeLimitMinutes),
+      maxAttempts: Number(form.maxAttempts), maxScore: form.maxScore === '' ? null : Number(form.maxScore),
+      aiAssistance: form.aiAssistance,
+    };
+    try {
+      if (editingId) await api.updateTeachingAssessment(editingId, payload);
+      else {
+        const created = await api.createTeachingAssessment({ ...payload, offeringId: form.offeringId });
+        setSelectedId(created.id);
+      }
+      await refresh(); setEditingId(''); setForm(EMPTY);
+      showToast(t('Assessment draft saved.', 'تم حفظ مسودة التقييم.'));
+    } catch (err) { setError(err?.message || t('Could not save this assessment.', 'تعذر حفظ التقييم.')); }
+    finally { setBusy(false); }
+  };
+
+  const addQuestion = async (event) => {
+    event.preventDefault();
+    if (!selected || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api.addTeachingAssessmentQuestion(selected.id, { ...question, points: Number(question.points) });
+      setQuestion({ stem: '', type: 'short_answer', points: 1, referenceAnswer: '', explanation: '' });
+      await refresh();
+      showToast(t('Question added to the draft assessment.', 'تمت إضافة السؤال إلى مسودة التقييم.'));
+    } catch (err) { setError(err?.message || t('Could not add this question.', 'تعذر إضافة السؤال.')); }
+    finally { setBusy(false); }
+  };
+
+  const changeStatus = async (status) => {
+    if (!selected || busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api.setTeachingAssessmentStatus(selected.id, status);
+      await refresh();
+      showToast(result.reopened ? t('Assessment reopened for students.', 'تمت إعادة فتح التقييم للطلاب.') : status === 'published' ? t('Assessment published.', 'تم نشر التقييم.') : t('Assessment closed.', 'تم إغلاق التقييم.'));
+    } catch (err) { setError(err?.message || t('Could not update assessment status.', 'تعذر تحديث حالة التقييم.')); }
+    finally { setBusy(false); }
+  };
+
+  const fieldClass = 'w-full rounded-xl border border-[#E5DCCF] bg-white px-3 py-2 text-sm text-[#1A1715]';
+  const buttonClass = 'rounded-xl px-4 py-2 text-sm font-bold transition-colors disabled:opacity-50';
+  return (
+    <section className="space-y-5">
+      <div className="cohort-card rounded-2xl p-5 sm:p-6 space-y-2">
+        <p className="text-[11px] font-bold uppercase tracking-widest text-[#B81104]">{t('Persistent assessment lifecycle', 'دورة حياة التقييمات')}</p>
+        <h2 className="text-xl font-extrabold text-[#1A1715]">{t('Assessment authoring & publishing', 'إنشاء التقييمات ونشرها')}</h2>
+        <p className="text-sm text-[#6E645D]">{t('Create assessment drafts for courses you teach, add written-response questions and reference answers, then publish, close or reopen them. Student access remains governed by the assessment schedule and enrolment rules.', 'أنشئ مسودات للمقررات التي تدرّسها، وأضف أسئلة مقالية وإجابات مرجعية، ثم انشرها أو أغلقها أو أعد فتحها. يظل وصول الطلاب خاضعًا لمواعيد التقييم وقواعد التسجيل.')}</p>
+      </div>
+      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.9fr)] gap-5">
+        <div className="cohort-card rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="font-extrabold text-[#1A1715]">{t('Assigned-course assessments', 'تقييمات المقررات المسندة')}</h3>
+            <button type="button" onClick={beginCreate} disabled={!data.offerings.length} className={buttonClass + ' bg-[#B81104] text-[#FFFACD]'}>{t('New draft', 'مسودة جديدة')}</button>
+          </div>
+          {loading ? <p className="text-sm text-[#6E645D]">{t('Loading assessments…', 'جارٍ تحميل التقييمات…')}</p> :
+            data.assessments.length ? <div className="space-y-2">
+              {data.assessments.map((item) => (
+                <button type="button" key={item.id} onClick={() => { setSelectedId(item.id); setEditingId(''); }}
+                  className={'w-full rounded-xl border p-3 text-left transition-colors ' + (selectedId === item.id ? 'border-[#B81104] bg-[#FFF8E7]' : 'border-[#E5DCCF] bg-white hover:border-[#B81104]/50')}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-sm text-[#1A1715]">{item.title}</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-[#6E645D]">{item.status}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#6E645D]">{item.courseCode} · {item.kind.replace('_', ' ')} · {item.questionCount} {t('questions', 'أسئلة')}</p>
+                </button>
+              ))}
+            </div> : <p className="text-sm text-[#6E645D]">{t('No persistent assessments yet. Create a draft to begin.', 'لا توجد تقييمات محفوظة بعد. أنشئ مسودة للبدء.')}</p>}
+          {selected && !editingId && <div className="rounded-xl border border-[#E5DCCF] p-4 space-y-3">
+            <div><h4 className="font-extrabold text-[#1A1715]">{selected.title}</h4><p className="text-xs text-[#6E645D]">{selected.courseCode} · {selected.status} · {selected.questionCount} {t('questions', 'أسئلة')}</p></div>
+            <div className="flex flex-wrap gap-2">
+              {selected.status === 'draft' && <><button type="button" onClick={() => beginEdit(selected)} className={buttonClass + ' border border-[#E5DCCF]'}>{t('Edit draft', 'تعديل المسودة')}</button><button type="button" disabled={busy || selected.questionCount < 1} onClick={() => changeStatus('published')} className={buttonClass + ' bg-[#146C43] text-white'}>{t('Publish', 'نشر')}</button></>}
+              {selected.status === 'published' && <button type="button" disabled={busy} onClick={() => changeStatus('closed')} className={buttonClass + ' bg-[#6E645D] text-white'}>{t('Close assessment', 'إغلاق التقييم')}</button>}
+              {selected.status === 'closed' && <button type="button" disabled={busy || selected.questionCount < 1} onClick={() => changeStatus('published')} className={buttonClass + ' bg-[#146C43] text-white'}>{t('Reopen', 'إعادة فتح')}</button>}
+            </div>
+            {selected.status === 'draft' && <form onSubmit={addQuestion} className="pt-3 border-t border-[#E5DCCF] space-y-3">
+              <h5 className="text-sm font-extrabold text-[#1A1715]">{t('Add written-response question', 'إضافة سؤال إجابة كتابية')}</h5>
+              <textarea required minLength={5} maxLength={5000} value={question.stem} onChange={(e) => setQuestion((v) => ({ ...v, stem: e.target.value }))} placeholder={t('Question prompt', 'نص السؤال')} className={fieldClass} rows={3} />
+              <div className="grid grid-cols-2 gap-2">
+                <select value={question.type} onChange={(e) => setQuestion((v) => ({ ...v, type: e.target.value }))} className={fieldClass}>
+                  <option value="short_answer">Short answer</option><option value="essay">Essay</option><option value="problem">Problem</option><option value="programming">Programming</option>
+                </select>
+                <input type="number" min="0.01" step="0.01" required value={question.points} onChange={(e) => setQuestion((v) => ({ ...v, points: e.target.value }))} className={fieldClass} aria-label={t('Question points', 'درجة السؤال')} />
+              </div>
+              <textarea required maxLength={10000} value={question.referenceAnswer} onChange={(e) => setQuestion((v) => ({ ...v, referenceAnswer: e.target.value }))} placeholder={t('Reference answer / marking guide', 'الإجابة المرجعية / دليل التصحيح')} className={fieldClass} rows={3} />
+              <input value={question.explanation} onChange={(e) => setQuestion((v) => ({ ...v, explanation: e.target.value }))} placeholder={t('Optional explanation', 'شرح اختياري')} className={fieldClass} />
+              <button type="submit" disabled={busy} className={buttonClass + ' bg-[#1A1715] text-white'}>{t('Add question', 'إضافة السؤال')}</button>
+            </form>}
+          </div>}
+        </div>
+
+        <form onSubmit={save} className="cohort-card rounded-2xl p-5 space-y-3">
+          <h3 className="font-extrabold text-[#1A1715]">{editingId ? t('Edit assessment draft', 'تعديل مسودة التقييم') : t('Create assessment draft', 'إنشاء مسودة تقييم')}</h3>
+          <label className="block text-xs font-bold text-[#6E645D]">{t('Course offering', 'المقرر الدراسي')}
+            <select required disabled={Boolean(editingId)} value={form.offeringId} onChange={(e) => updateForm('offeringId', e.target.value)} className={fieldClass}>
+              <option value="">{t('Choose an assigned course', 'اختر مقررًا مسندًا')}</option>
+              {data.offerings.map((item) => <option key={item.id} value={item.id}>{item.courseCode} · {item.courseTitle}{item.termCode ? ' (' + item.termCode + ')' : ''}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs font-bold text-[#6E645D]">{t('Title', 'العنوان')}<input required maxLength={200} value={form.title} onChange={(e) => updateForm('title', e.target.value)} className={fieldClass} /></label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-xs font-bold text-[#6E645D]">{t('Type', 'النوع')}<select value={form.kind} onChange={(e) => updateForm('kind', e.target.value)} className={fieldClass}><option value="assignment">Assignment</option><option value="quiz">Quiz</option><option value="midterm">Midterm</option><option value="final_exam">Final exam</option><option value="project">Project</option><option value="lab">Lab</option></select></label>
+            <label className="text-xs font-bold text-[#6E645D]">{t('Delivery', 'طريقة التقديم')}<select value={form.delivery} onChange={(e) => updateForm('delivery', e.target.value)} className={fieldClass}><option value="online">Online</option><option value="in_hall">In hall</option><option value="upload">Upload</option></select></label>
+          </div>
+          <label className="block text-xs font-bold text-[#6E645D]">{t('Instructions', 'التعليمات')}<textarea rows={3} maxLength={10000} value={form.instructions} onChange={(e) => updateForm('instructions', e.target.value)} className={fieldClass} /></label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="text-xs font-bold text-[#6E645D]">{t('Opens at', 'يفتح في')}<input type="datetime-local" value={form.opensAt} onChange={(e) => updateForm('opensAt', e.target.value)} className={fieldClass} /></label>
+            <label className="text-xs font-bold text-[#6E645D]">{t('Due at', 'موعد التسليم')}<input type="datetime-local" value={form.dueAt} onChange={(e) => updateForm('dueAt', e.target.value)} className={fieldClass} /></label>
+            <label className="text-xs font-bold text-[#6E645D]">{t('Late close at', 'إغلاق التسليم المتأخر')}<input type="datetime-local" value={form.closesAt} onChange={(e) => updateForm('closesAt', e.target.value)} className={fieldClass} /></label>
+            <label className="text-xs font-bold text-[#6E645D]">{t('Time limit (minutes)', 'المدة بالدقائق')}<input type="number" min="1" max="1440" value={form.timeLimitMinutes} onChange={(e) => updateForm('timeLimitMinutes', e.target.value)} className={fieldClass} /></label>
+            <label className="text-xs font-bold text-[#6E645D]">{t('Maximum attempts', 'عدد المحاولات')}<input type="number" min="1" max="20" value={form.maxAttempts} onChange={(e) => updateForm('maxAttempts', e.target.value)} className={fieldClass} /></label>
+            <label className="text-xs font-bold text-[#6E645D]">{t('Maximum score (optional)', 'الدرجة القصوى (اختياري)')}<input type="number" min="0.01" step="0.01" value={form.maxScore} onChange={(e) => updateForm('maxScore', e.target.value)} className={fieldClass} /></label>
+          </div>
+          <label className="block text-xs font-bold text-[#6E645D]">{t('AI assistance', 'مساعدة الذكاء الاصطناعي')}<select value={form.aiAssistance} onChange={(e) => updateForm('aiAssistance', e.target.value)} className={fieldClass}><option value="hints_only">Hints only</option><option value="allowed">Allowed</option><option value="disabled">Disabled</option></select></label>
+          <button type="submit" disabled={busy || !form.offeringId || !form.title.trim()} className={buttonClass + ' w-full bg-[#B81104] text-[#FFFACD]'}>{busy ? t('Saving…', 'جارٍ الحفظ…') : t('Save draft', 'حفظ المسودة')}</button>
+          {editingId && <button type="button" onClick={() => { setEditingId(''); setForm(EMPTY); }} className={buttonClass + ' w-full border border-[#E5DCCF]'}>{t('Cancel editing', 'إلغاء التعديل')}</button>}
+        </form>
+      </div>
+    </section>
+  );
+}

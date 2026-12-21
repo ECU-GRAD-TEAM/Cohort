@@ -12,6 +12,7 @@ import { LiveSubmissionReview } from './LiveSubmissionReview';
 import { AIGradeReview } from './AIGradeReview';
 import { ModelAnswerApproval } from './ModelAnswerApproval';
 import { TeachingPerformanceInsights } from './TeachingPerformanceInsights';
+import { TeachingAssessmentManager } from './TeachingAssessmentManager';
 
 export function GradingPage() {
   const { role, lang, t, profile, data, setData, showToast, navigate } = useCohort();
@@ -242,6 +243,13 @@ export function GradingPage() {
             {t('Assignment & Quiz Studio', 'استوديو التكليفات والاختبارات')}
           </button>
           {role === 'Academic Staff' && (
+            <button type="button" role="tab" aria-selected={activeTab === 'assessments'} onClick={() => setActiveTab('assessments')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${activeTab === 'assessments' ? 'bg-[#B81104] text-[#FFFACD] shadow-sm' : 'text-[#6E645D] hover:text-[#1A1715]'}`}>
+              <ListChecks className="w-4 h-4" aria-hidden="true" />
+              {t('Assessments', 'التقييمات')}
+            </button>
+          )}
+          {role === 'Academic Staff' && (
             <button type="button" role="tab" aria-selected={activeTab === 'insights'} onClick={() => setActiveTab('insights')}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${activeTab === 'insights' ? 'bg-[#B81104] text-[#FFFACD] shadow-sm' : 'text-[#6E645D] hover:text-[#1A1715]'}`}>
               <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
@@ -404,6 +412,8 @@ export function GradingPage() {
             </form>
           )}
         </div>
+      ) : activeTab === 'assessments' ? (
+        <TeachingAssessmentManager />
       ) : activeTab === 'insights' ? (
         <TeachingPerformanceInsights />
       ) : (

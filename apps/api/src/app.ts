@@ -21,6 +21,7 @@ import { studentStudyRoutes } from "./routes/student-study.ts";
 import { teachingStaffAiRoutes } from "./routes/teaching-staff-ai.ts";
 import { teachingStaffGradingRoutes } from "./routes/teaching-staff-grading.ts";
 import { teachingSubmissionRoutes } from "./routes/teaching-submissions.ts";
+import { teachingAssessmentRoutes } from "./routes/teaching-assessments.ts";
 import { studentOverviewRoutes } from "./routes/student-overview.ts";
 import { announcementRoutes } from "./routes/announcements.ts";
 import { communicationRoutes } from "./routes/communication.ts";
@@ -119,6 +120,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     await scope.register(teachingStaffAiRoutes);
     await scope.register(teachingStaffGradingRoutes);
     await scope.register(teachingSubmissionRoutes);
+    await scope.register(teachingAssessmentRoutes);
   });
 
   return app;
