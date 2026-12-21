@@ -52,6 +52,69 @@ function attendanceBadgeProps(val, t) {
   }
 }
 
+function StudentLearningFeedback({ grades, t }) {
+  const scored = (grades || []).map((grade) => ({
+    ...grade,
+    percentage: grade.percentage !== null && grade.percentage !== undefined && Number.isFinite(Number(grade.percentage))
+      ? Number(grade.percentage)
+      : (Number(grade.maxScore) > 0 ? (Number(grade.score) / Number(grade.maxScore)) * 100 : null),
+  })).filter((grade) => grade.percentage !== null && Number.isFinite(grade.percentage));
+  const groups = new Map();
+  scored.forEach((grade) => {
+    const key = grade.componentType || grade.item || t('Other published work', 'أعمال منشورة أخرى');
+    const rows = groups.get(key) || [];
+    rows.push(grade);
+    groups.set(key, rows);
+  });
+  const patterns = [...groups.entries()].map(([label, rows]) => ({
+    label,
+    count: rows.length,
+    average: rows.reduce((sum, row) => sum + row.percentage, 0) / rows.length,
+  })).filter((group) => group.count >= 2 && group.average < 70).sort((a, b) => a.average - b.average);
+  const latest = [...scored].sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt)).slice(0, 3);
+
+  return (
+    <section className="rounded-2xl border border-[#E8E3D9] bg-[#FFFDF4] p-4 space-y-3" aria-labelledby="learning-feedback-title">
+      <div className="flex items-center gap-2">
+        <Sparkles className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
+        <h3 id="learning-feedback-title" className="text-xs font-extrabold uppercase tracking-wider text-[#B81104]">{t('Personal learning feedback', 'ملاحظات تعلم مخصصة')}</h3>
+      </div>
+      {!scored.length ? (
+        <p className="text-xs leading-relaxed text-[#6E645D]">{t('Feedback will appear when published grades with numeric scores are available. Drafts and unreleased results are not used.', 'ستظهر الملاحظات عند توفر درجات رقمية منشورة. لا تُستخدم المسودات أو النتائج غير المعلنة.')}</p>
+      ) : (
+        <>
+          <p className="text-xs leading-relaxed text-[#6E645D]">{t(`This review uses ${scored.length} published score(s) visible in your account. It does not infer mistakes that were not recorded.`, `تعتمد هذه المراجعة على ${scored.length} درجة منشورة ظاهرة في حسابك، ولا تستنتج أخطاء لم يتم تسجيلها.`)}</p>
+          {patterns.length ? (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-[#302521]">{t('Repeated areas to revisit', 'مجالات متكررة تستحق المراجعة')}</p>
+              {patterns.map((group) => (
+                <div key={group.label} className="rounded-xl border border-[#E8E3D9] bg-white p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-xs text-[#302521]">{group.label}</strong>
+                    <span className="text-xs font-extrabold text-[#B81104] tabular-nums">{Math.round(group.average)}% · {group.count} {t('results', 'نتائج')}</span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#6E645D]">{t('Action: revisit the matching course materials, compare your returned work with the published feedback, and bring one specific question to your instructor or study session.', 'الإجراء: راجع مواد المقرر المرتبطة، وقارن عملك المعاد بالملاحظات المنشورة، وجهّز سؤالًا محددًا لمناقشته مع المدرس أو جلسة المذاكرة.')}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="rounded-xl border border-[#E8E3D9] bg-white p-3 text-xs leading-relaxed text-[#6E645D]">{t('No repeated low-scoring category is visible in the published results yet. Keep reviewing each returned item; more detailed explanations require question-level feedback to be released by your instructor.', 'لا يظهر حتى الآن مجال متكرر منخفض الدرجات في النتائج المنشورة. واصل مراجعة كل نتيجة؛ وتتطلب الشروحات التفصيلية إتاحة ملاحظات المدرس على مستوى السؤال.')}</p>
+          )}
+          <div className="border-t border-[#EFE7DA] pt-2">
+            <p className="mb-1 text-xs font-bold text-[#302521]">{t('Recent published results', 'أحدث النتائج المنشورة')}</p>
+            {latest.map((grade) => (
+              <div key={grade.id} className="flex items-center justify-between gap-2 py-1 text-xs">
+                <span className="min-w-0 truncate text-[#6E645D]">{grade.item || t('Course grade', 'درجة المقرر')}</span>
+                <span className="shrink-0 font-bold tabular-nums text-[#302521]">{Math.round(grade.percentage)}%</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function CoursesPage() {
   const { data, t } = useCohort();
   if (data.courses.length === 0) {
@@ -969,6 +1032,8 @@ function CourseWorkspace() {
                 )}
               </div>
             ) : null}
+
+            {!isStaff ? <StudentLearningFeedback grades={publishedForCourse} t={t} /> : null}
 
             {/* Coursework & Interactive Assessment Breakdown */}
             <div className="rounded-2xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 space-y-3">
