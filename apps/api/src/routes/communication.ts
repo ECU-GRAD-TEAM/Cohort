@@ -9,6 +9,16 @@ const MessageBody = z.object({ body: z.string().trim().min(1).max(10000), contex
 const MessageParams = z.object({ id: z.string().uuid() });
 const ReportParams = z.object({ id: z.string().uuid() });
 const NotificationParams = z.object({ id: z.string().uuid() });
+const NotificationPreferencesBody = z.object({
+  preferences: z.record(z.string(), z.union([z.boolean(), z.string()])),
+}).strict().superRefine(({ preferences }, ctx) => {
+  const allowed = new Set(['assignments','quizzes','exams','announcements','chats','appointments','petitions','registrations','supportTickets','auditAlerts','emailDigest','pushAlerts','quietStart','reduceMotion']);
+  for (const [key, value] of Object.entries(preferences)) {
+    if (!allowed.has(key) || (key === 'quietStart' ? typeof value !== 'string' : typeof value !== 'boolean')) {
+      ctx.addIssue({ code: 'custom', path: ['preferences', key], message: 'Unsupported notification preference.' });
+    }
+  }
+});
 const ReportBody = z.object({ reason: z.enum(["Harassment", "Spam", "Threats", "Privacy", "Other"]) }).strict();
 const ReportResolution = z.object({ status: z.enum(["actioned", "dismissed"]), hideMessage: z.boolean().default(false) }).strict();
 const CreateGroupBody = z.object({ name: z.string().trim().min(2).max(80), memberIds: z.array(z.string().uuid()).max(50).default([]) }).strict();
@@ -238,6 +248,24 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
       returning id`;
     if (!rows[0]) throw new ApiError(404, "not_found", "This message cannot be reported.");
     return rows[0];
+  }));
+
+  api.get("/communication/notification-preferences", async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ ui_preferences: Record<string, boolean | string> | null; quiet_hours_start: string | null }[]>`select ui_preferences,quiet_hours_start
+      from public.notification_preferences
+      where user_id=${request.user.sub}::uuid and tenant_id=private.tenant_id() limit 1`;
+    return { preferences: { ...(rows[0]?.ui_preferences ?? {}), ...(rows[0]?.quiet_hours_start ? { quietStart: rows[0].quiet_hours_start.slice(0, 5) } : {}) } };
+  }));
+
+  api.patch("/communication/notification-preferences", { schema: { body: NotificationPreferencesBody } }, async (request) => request.withDb(async (tx) => {
+    const preferences = JSON.stringify(request.body.preferences);
+    const rows = await tx.$queryRaw<{ ui_preferences: Record<string, boolean | string> }[]>`insert into public.notification_preferences
+      (user_id,tenant_id,ui_preferences,quiet_hours_start)
+      values (${request.user.sub}::uuid,private.tenant_id(),${preferences}::jsonb,case when ${Object.hasOwn(request.body.preferences, 'quietStart')} then nullif(${request.body.preferences.quietStart ?? ''},'')::time else null end)
+      on conflict (user_id) do update set ui_preferences=public.notification_preferences.ui_preferences || excluded.ui_preferences,
+        quiet_hours_start=case when ${Object.hasOwn(request.body.preferences, 'quietStart')} then excluded.quiet_hours_start else public.notification_preferences.quiet_hours_start end
+      returning ui_preferences`;
+    return { preferences: rows[0]?.ui_preferences ?? request.body.preferences };
   }));
 
   api.get("/communication/notifications", async (request) => request.withDb(async (tx) => {

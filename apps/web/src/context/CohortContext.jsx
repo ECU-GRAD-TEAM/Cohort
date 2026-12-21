@@ -161,6 +161,18 @@ export function CohortProvider({ children }) {
 
   useEffect(() => {
     let active = true;
+    api.notificationPreferences().then(({ preferences }) => {
+      if (!active) return;
+      setData((previous) => ({
+        ...previous,
+        prefs: { ...previous.prefs, [role]: { ...(previous.prefs[role] || {}), ...preferences } },
+      }));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [api, me.id, role]);
+
+  useEffect(() => {
+    let active = true;
     const loadNotifications = () => api.communicationNotifications().then((rows) => {
       if (!active) return;
       setLiveNotifications(rows.map((row) => ({
@@ -321,19 +333,18 @@ export function CohortProvider({ children }) {
 
   const updatePrefs = useCallback(
     (updates) => {
-      setData((prev) => ({
-        ...prev,
-        prefs: {
-          ...prev.prefs,
-          [role]: {
-            ...prev.prefs[role],
-            ...updates,
+      api.updateNotificationPreferences(updates).then(({ preferences }) => {
+        setData((prev) => ({
+          ...prev,
+          prefs: {
+            ...prev.prefs,
+            [role]: { ...prev.prefs[role], ...preferences },
           },
-        },
-      }));
-      showToast(t('Notification & display preferences saved.', 'تم حفظ تفضيلات الإشعارات والعرض.'));
+        }));
+        showToast(t('Notification & display preferences saved to your account.', 'Notification and display preferences saved to your account.'));
+      }).catch((error) => showToast(error?.message || t('Could not save notification preferences.', 'Could not save notification preferences.')));
     },
-    [role, showToast, t]
+    [api, role, showToast, t]
   );
 
   const logAudit = useCallback(

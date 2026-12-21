@@ -283,7 +283,7 @@ export function SettingsPage() {
             </div>
             <p className="text-xs leading-relaxed text-[#6E645D]">
               {t(
-                'All profile updates, course registrations, and preferences are currently stored locally in your browser during UI development.',
+                'Notification and display preferences are saved to your university account. Some profile details and other workspace-only settings are still stored locally on this device.',
                 'جميع التعديلات والتسجيلات والتفضيلات محفوظة محليًا في المتصفح حاليًا أثناء تصميم الواجهات.'
               )}
             </p>

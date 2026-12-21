@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Bell, BellOff, CheckCheck, ExternalLink, Moon, Settings } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Bell, BellOff, CheckCheck, ExternalLink, Moon, Settings, ShieldAlert } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
 export function NotificationsPage() {
@@ -13,9 +13,31 @@ export function NotificationsPage() {
     markAllNotificationsRead,
     markNotificationRead,
     navigate,
+    api,
+    showToast,
   } = useCohort();
 
   const [filter, setFilter] = useState('all');
+  const [emergencyAlerts, setEmergencyAlerts] = useState([]);
+  const [acknowledging, setAcknowledging] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const load = () => api.emergencyAlerts().then((rows) => { if (active) setEmergencyAlerts(rows); }).catch((error) => { if (active) showToast(error?.message || t('Emergency alerts could not be loaded.', 'Emergency alerts could not be loaded.')); });
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [api, showToast, t]);
+
+  async function acknowledgeEmergency(id) {
+    setAcknowledging(id);
+    try {
+      await api.acknowledgeEmergencyAlert(id);
+      setEmergencyAlerts((items) => items.map((item) => item.id === id ? { ...item, acknowledged_at: new Date().toISOString() } : item));
+      showToast(t('Emergency alert acknowledged.', 'Emergency alert acknowledged.'));
+    } catch (error) { showToast(error?.message || t('Could not acknowledge this alert.', 'Could not acknowledge this alert.')); }
+    finally { setAcknowledging(''); }
+  }
 
   const roleNotifications = useMemo(
     () =>
@@ -190,6 +212,19 @@ export function NotificationsPage() {
         ))}
       </div>
 
+      {emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).length > 0 ? (
+        <section aria-labelledby="emergency-alerts-heading" className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 sm:p-5">
+          <div className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-red-700"/><h2 id="emergency-alerts-heading" className="font-extrabold text-red-900">{t('Active emergency alerts', '??????? ??????? ??????')}</h2></div>
+          <div className="mt-3 space-y-3">{emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).map((alert) => (
+            <article key={alert.id} className="rounded-xl border border-red-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-bold text-red-900">{alert.title}</p><span className="rounded-full bg-red-100 px-2 py-1 text-[11px] font-bold uppercase text-red-800">{alert.severity}</span></div>
+              <p className="mt-2 whitespace-pre-wrap text-sm text-[#302521]">{alert.body}</p>
+              <p className="mt-2 text-xs text-[#6E645D]">{t('Issued', '??? ??')}: {new Date(alert.issued_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en')}</p>
+              <div className="mt-3">{alert.acknowledged_at ? <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700"><CheckCheck className="h-4 w-4"/>{t('Acknowledged', '?? ???????')}</span> : <button type="button" onClick={() => acknowledgeEmergency(alert.id)} disabled={acknowledging === alert.id} className="min-h-10 rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{acknowledging === alert.id ? t('Saving?', '???? ??????') : t('Acknowledge receipt', '????? ?????? ???????')}</button>}</div>
+            </article>
+          ))}</div>
+        </section>
+      ) : null}
       <div className="space-y-2.5">
         {items.length === 0 ? (
           <div className="cohort-card rounded-2xl p-8 text-center text-sm text-[#6E645D]">

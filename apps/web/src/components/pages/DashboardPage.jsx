@@ -161,12 +161,16 @@ function AdminDashboardView() {
       return;
     }
     try {
-      const published = await api.publishAnnouncement({ title: isEmergency ? `[PRIORITY] ${noticeTitle.trim()}` : noticeTitle.trim(), body: noticeBody.trim(), audience: noticeAudience === 'All Campus' ? 'tenant' : 'role', ...(noticeAudience === 'All Campus' ? {} : { roleKey: noticeAudience === 'Student' ? 'student' : 'instructor' }), priority: isEmergency ? 'important' : 'normal' });
-      const annItem = { id: published.id, title: published.title, titleAr: published.title, audience: noticeAudience, course: 'All Campus', date: new Date(published.publish_at).toISOString().slice(0, 10), body: published.body };
-      setData((prev) => ({ ...prev, announcements: [annItem, ...(prev.announcements || [])] }));
-      logAudit(isEmergency ? 'Emergency Broadcast' : 'Campus Announcement', noticeAudience, noticeTitle.trim());
+      const published = isEmergency
+        ? await api.issueEmergencyAlert({ title: noticeTitle.trim(), body: noticeBody.trim(), severity: 'emergency' })
+        : await api.publishAnnouncement({ title: noticeTitle.trim(), body: noticeBody.trim(), audience: noticeAudience === 'All Campus' ? 'tenant' : 'role', ...(noticeAudience === 'All Campus' ? {} : { roleKey: noticeAudience === 'Student' ? 'student' : 'instructor' }), priority: 'normal' });
+      if (!isEmergency) {
+        const annItem = { id: published.id, title: published.title, titleAr: published.title, audience: noticeAudience, course: 'All Campus', date: new Date(published.publish_at).toISOString().slice(0, 10), body: published.body };
+        setData((prev) => ({ ...prev, announcements: [annItem, ...(prev.announcements || [])] }));
+      }
+      logAudit(isEmergency ? 'Emergency Alert Issued' : 'Campus Announcement', noticeAudience, noticeTitle.trim());
       setNoticeTitle(''); setNoticeBody(''); setIsEmergency(false); setBroadcastOpen(false);
-      showToast(t('Institutional notice published across Cohort.', 'Institutional notice published across Cohort.'));
+      showToast(isEmergency ? t('Emergency alert delivered to active university accounts.', '?? ????? ????? ??????? ??? ?????? ??????? ??????.') : t('Institutional notice published across Cohort.', 'Institutional notice published across Cohort.'));
     } catch (error) {
       showToast(error?.message || t('Announcement could not be published.', 'Announcement could not be published.'));
     }
@@ -293,7 +297,7 @@ function AdminDashboardView() {
               <input
                 type="checkbox"
                 checked={isEmergency}
-                onChange={(e) => setIsEmergency(e.target.checked)}
+                onChange={(e) => { setIsEmergency(e.target.checked); if (e.target.checked) setNoticeAudience('All Campus'); }}
                 className="h-4 w-4 accent-[#B81104]"
               />
               <span>{t('Priority Alert Banner', 'تنبيه عاجل')}</span>
@@ -311,6 +315,7 @@ function AdminDashboardView() {
             />
             <select
               value={noticeAudience}
+              disabled={isEmergency}
               onChange={(e) => setNoticeAudience(e.target.value)}
               aria-label={t('Target audience', 'الجمهور المستهدف')}
               className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-2 text-xs font-semibold text-[#302521]"
