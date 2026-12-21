@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Building2,
@@ -24,7 +24,24 @@ Dr. Nadia Farouk,n.farouk@cohort.edu,Academic Staff,Computer Science,Eng Bldg ·
 Youssef Adel,y.adel@cohort.edu,Student,Information Systems,Student Cohort · Level 4`;
 
 export function AdminDirectoryPage() {
-  const { lang, t, data, setData, showToast, logAudit, navigate } = useCohort();
+  const { lang, t, data, setData, showToast, logAudit, navigate, api } = useCohort();
+  const [directoryStatus, setDirectoryStatus] = useState('loading');
+  const [directoryError, setDirectoryError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.adminDirectory().then((result) => {
+      if (!active) return;
+      setData((previous) => ({ ...previous, directoryUsers: result.users }));
+      setDirectoryStatus('ready');
+      setDirectoryError('');
+    }).catch((error) => {
+      if (!active) return;
+      setDirectoryStatus('error');
+      setDirectoryError(error?.message || 'Could not load the live account directory.');
+    });
+    return () => { active = false; };
+  }, [api, setData]);
   const [activeTab, setActiveTab] = useState('users');
 
   // Users & Roles state
@@ -70,7 +87,7 @@ export function AdminDirectoryPage() {
   const [courseCapacity, setCourseCapacity] = useState(45);
   const [courseError, setCourseError] = useState('');
 
-  const users = useMemo(() => data.directoryUsers || [], [data.directoryUsers]);
+  const users = useMemo(() => directoryStatus === 'ready' ? data.directoryUsers || [] : [], [data.directoryUsers, directoryStatus]);
   const departments = useMemo(() => data.departments || [], [data.departments]);
   const courses = useMemo(() => data.courses || [], [data.courses]);
 
@@ -466,6 +483,8 @@ export function AdminDirectoryPage() {
           <button
             type="button"
             onClick={() => setCsvImportOpen(true)}
+            disabled
+            title={t('Bulk provisioning is not connected to an authorized identity invitation workflow yet.', 'لم يتم ربط إنشاء الحسابات الجماعي بتدفق دعوات الهوية المعتمد بعد.')}
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E9DBA9] bg-[#FFFACD] px-3.5 py-2 text-xs font-bold text-[#960D03] hover:bg-[#FFF2B5]"
           >
             <Upload className="h-4 w-4" aria-hidden="true" />
@@ -474,12 +493,20 @@ export function AdminDirectoryPage() {
           <button
             type="button"
             onClick={() => setAddUserOpen(true)}
+            disabled
+            title={t('Account provisioning requires the identity invitation service.', 'إنشاء الحساب يتطلب خدمة دعوات الهوية.')}
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
           >
             <UserPlus className="h-4 w-4" aria-hidden="true" />
             <span>{t('+ Add User', '+ إضافة مستخدم')}</span>
           </button>
         </div>
+      </div>
+
+      <div className={`rounded-xl border px-4 py-3 text-xs ${directoryStatus === 'error' ? 'border-[#C93636]/40 bg-[#FFF1EF] text-[#9E1C0E]' : 'border-[#E8E3D9] bg-white text-[#6E645D]'}`} role="status">
+        {directoryStatus === 'loading' ? t('Loading the live university account directory…', 'جارٍ تحميل دليل حسابات الجامعة المباشر…') : null}
+        {directoryStatus === 'ready' ? t(`Live directory · ${users.length} accounts · tenant-scoped`, `الدليل المباشر · ${users.length} حساب · ضمن نطاق الجامعة`) : null}
+        {directoryStatus === 'error' ? directoryError : null}
       </div>
 
       {/* Tabs */}
@@ -584,6 +611,7 @@ export function AdminDirectoryPage() {
                   <button
                     type="button"
                     onClick={() => handleBulkLifecycle('Active')}
+                    disabled
                     className="rounded-lg bg-[#16845B] px-2.5 py-1 text-[11px] font-bold text-white"
                   >
                     {t('Set Active', 'تفعيل')}
@@ -591,6 +619,7 @@ export function AdminDirectoryPage() {
                   <button
                     type="button"
                     onClick={() => handleBulkLifecycle('Archived')}
+                    disabled
                     className="rounded-lg border border-[#C93636]/40 bg-white px-2.5 py-1 text-[11px] font-bold text-[#C93636]"
                   >
                     {t('Archive', 'أرشفة')}
@@ -828,6 +857,7 @@ export function AdminDirectoryPage() {
                   </label>
                   <select
                     id="insp-role"
+                    disabled
                     value={inspectedUser.category}
                     onChange={(e) =>
                       updateSingleUser(inspectedUser.id, { category: e.target.value }, 'Role Reassigned')
@@ -845,6 +875,7 @@ export function AdminDirectoryPage() {
                   </label>
                   <select
                     id="insp-sec-role"
+                    disabled
                     value={inspectedUser.secondaryRole || ''}
                     onChange={(e) =>
                       updateSingleUser(
@@ -873,6 +904,7 @@ export function AdminDirectoryPage() {
                   <button
                     key={state}
                     type="button"
+                    disabled
                     onClick={() =>
                       updateSingleUser(inspectedUser.id, { lifecycle: state }, 'Lifecycle Transition')
                     }

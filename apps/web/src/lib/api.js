@@ -80,6 +80,7 @@ export function createApi(getToken, onUnauthorized) {
     teaching: () => request('GET', '/me/teaching', TeachingResponse),
     gpa: () => request('GET', '/me/gpa', StudentGpaResponse),
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
+    adminDirectory: () => request('GET', '/admin/directory'),
     announcements: () => request('GET', '/announcements'),
     publishAnnouncement: (input) => request('POST', '/announcements', null, input),
     careerRecords: () => request('GET', '/careers/records'),
