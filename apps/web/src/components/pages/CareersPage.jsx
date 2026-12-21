@@ -31,6 +31,7 @@ export function CareersPage() {
   const [opportunities, setOpportunities] = useState([]);
   const [applications, setApplications] = useState([]);
   const [careerRecords, setCareerRecords] = useState({ participation: [], certificates: [] });
+  const [documentSubmissions, setDocumentSubmissions] = useState([]);
   const [participationDrafts, setParticipationDrafts] = useState({});
   const [certificateDrafts, setCertificateDrafts] = useState({});
   const [certificateReviewDrafts, setCertificateReviewDrafts] = useState({});
@@ -65,18 +66,23 @@ export function CareersPage() {
     setTenantId(profile.data.tenant_id);
     const isManager = manager.data === true;
     setCanManage(isManager);
-    const [opps, apps] = await Promise.all([
+    const [opps, apps, docSubmissions] = await Promise.all([
       supabase.from('internship_opportunities')
         .select('id,tenant_id,opportunity_type,title,organization_name,description,location_text,work_mode,is_paid,compensation_text,eligibility_text,required_skills,starts_on,ends_on,application_deadline,application_url,contact_email,status,created_at')
         .order('created_at', { ascending: false }),
       supabase.from('internship_applications')
         .select('id,opportunity_id,student_id,statement,status,submitted_at,reviewed_at')
         .order('submitted_at', { ascending: false }),
+      supabase.from('career_document_submissions')
+        .select('id,student_id,document_type,title,attachment_path,attachment_name,attachment_mime_type,status,submitted_at,reviewed_at,rejection_reason')
+        .order('submitted_at', { ascending: false }),
     ]);
     if (opps.error) setError(opps.error.message);
     else setOpportunities(opps.data || []);
     if (apps.error) setError(apps.error.message);
     else setApplications(apps.data || []);
+    if (docSubmissions.error) setError(docSubmissions.error.message);
+    else setDocumentSubmissions(docSubmissions.data || []);
     try { setCareerRecords(await api.careerRecords()); } catch (recordError) { setError(recordError.message); }
     setLoading(false);
   }, [api, t]);
@@ -218,6 +224,69 @@ export function CareersPage() {
     setSaving('');
   }
 
+  async function submitIndependentDocument(event) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const file = formElement.elements.attachment?.files?.[0];
+    const documentType = formElement.elements.document_type?.value;
+    const title = (formElement.elements.title?.value || '').trim();
+    const allowed = [
+      'application/pdf', 'application/msword',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'image/jpeg', 'image/png', 'image/webp',
+    ];
+    if (!['certificate', 'training_form'].includes(documentType) || !title || !file) {
+      setError(t('Choose a document type, enter a title, and select a file.', 'Choose a document type, enter a title, and select a file.'));
+      return;
+    }
+    if (!allowed.includes(file.type) || file.size > 20 * 1024 * 1024) {
+      setError(t('Upload a PDF, Word document, or image no larger than 20 MB.', 'Upload a PDF, Word document, or image no larger than 20 MB.'));
+      return;
+    }
+    setSaving('independent-document'); setError('');
+    const submissionId = crypto.randomUUID();
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-180) || 'document';
+    const attachmentPath = user.id + '/' + submissionId + '/' + safeName;
+    const { data: uploaded, error: uploadError } = await supabase.storage.from('career-document-submissions')
+      .upload(attachmentPath, file, { contentType: file.type, upsert: false });
+    if (uploadError) { setError(uploadError.message); setSaving(''); return; }
+    const { data: submitted, error: submitError } = await supabase.from('career_document_submissions').insert({
+      id: submissionId, tenant_id: tenantId, student_id: user.id, document_type: documentType,
+      title, attachment_path: uploaded.path, attachment_name: file.name, attachment_mime_type: file.type,
+    }).select('id,student_id,document_type,title,attachment_path,attachment_name,attachment_mime_type,status,submitted_at,reviewed_at,rejection_reason').single();
+    if (submitError) {
+      await supabase.storage.from('career-document-submissions').remove([uploaded.path]);
+      setError(submitError.message);
+    } else {
+      formElement.reset();
+      setDocumentSubmissions((current) => [submitted, ...current]);
+      showToast(t('Document submitted for review.', 'Document submitted for review.'));
+    }
+    setSaving('');
+  }
+
+  async function reviewIndependentDocument(submission, status) {
+    setSaving(submission.id); setError('');
+    const { data, error: failure } = await supabase.from('career_document_submissions').update({
+      status, reviewed_by: user.id, reviewed_at: new Date().toISOString(),
+    }).eq('id', submission.id).eq('status', 'pending')
+      .select('id,student_id,document_type,title,attachment_path,attachment_name,attachment_mime_type,status,submitted_at,reviewed_at,rejection_reason').single();
+    if (failure) setError(failure.message);
+    else {
+      setDocumentSubmissions((current) => current.map((item) => item.id === data.id ? data : item));
+      showToast(status === 'approved' ? t('Document approved.', 'Document approved.') : t('Document rejected.', 'Document rejected.'));
+    }
+    setSaving('');
+  }
+
+  async function openIndependentAttachment(submission) {
+    if (!submission.attachment_path) return;
+    const { data, error: signedUrlError } = await supabase.storage.from('career-document-submissions')
+      .createSignedUrl(submission.attachment_path, 60);
+    if (signedUrlError) { setError(signedUrlError.message); return; }
+    window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+  }
+
   async function reviewCertificate(certificate, status) {
     const draft = certificateReviewDrafts[certificate.id] || {};
     const weeks = draft.weeks === '' || draft.weeks == null ? undefined : Number(draft.weeks);
@@ -309,6 +378,17 @@ export function CareersPage() {
 
 
     {role === 'Student' && <section className="space-y-3">
+      <div><h2 className="text-lg font-extrabold">{t('Submit a certificate or training form', 'Submit a certificate or training form')}</h2><p className="text-xs text-[#6E645D]">{t('Submit either document independently. You do not need to apply for an internship or training opportunity first.', 'Submit either document independently. You do not need to apply for an internship or training opportunity first.')}</p></div>
+      <form onSubmit={submitIndependentDocument} className="grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-2">
+        <label className="text-sm font-semibold">{t('Document type', 'Document type')}<select name="document_type" required className={inputClass}><option value="certificate">{t('Certificate', 'Certificate')}</option><option value="training_form">{t('Training form', 'Training form')}</option></select></label>
+        <label className="text-sm font-semibold">{t('Document title', 'Document title')}<input name="title" required maxLength={180} className={inputClass} placeholder={t('Enter document title', 'Enter document title')}/></label>
+        <label className="text-sm font-semibold sm:col-span-2">{t('Attach file (PDF, Word, JPG, PNG, WebP; max 20 MB)', 'Attach file (PDF, Word, JPG, PNG, WebP; max 20 MB)')}<input name="attachment" required type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp" className={inputClass}/></label>
+        <div className="sm:col-span-2"><button type="submit" disabled={!!saving} className="rounded-lg bg-[#B81104] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving === 'independent-document' ? t('Uploading...', 'Uploading...') : t('Submit document', 'Submit document')}</button></div>
+      </form>
+      <div className="space-y-2">{documentSubmissions.length === 0 ? <p className="rounded-xl border bg-white p-4 text-sm text-[#6E645D]">{t('You have not submitted any documents yet.', 'You have not submitted any documents yet.')}</p> : documentSubmissions.map((submission) => <article key={submission.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4"><div><strong className="text-sm">{submission.title}</strong><p className="mt-1 text-xs text-[#6E645D]">{submission.document_type === 'certificate' ? t('Certificate', 'Certificate') : t('Training form', 'Training form')} | {submission.attachment_name} | {dateLabel(submission.submitted_at, lang)}</p><p className="mt-1 text-xs font-semibold">{t('Status', 'Status')}: {submission.status === 'pending' ? t('Pending review', 'Pending review') : submission.status === 'approved' ? t('Approved', 'Approved') : t('Rejected', 'Rejected')}</p>{submission.rejection_reason && <p className="mt-1 text-xs text-red-700">{submission.rejection_reason}</p>}</div><span className="rounded-lg border px-3 py-1.5 text-xs font-semibold">{submission.status === 'pending' ? t('Awaiting review', 'Awaiting review') : submission.status === 'approved' ? t('Approved', 'Approved') : t('Rejected', 'Rejected')}</span></article>)}</div>
+    </section>}
+
+    {role === 'Student' && <section className="space-y-3">
       <div><h2 className="text-lg font-extrabold">{t('Submit training certificates', 'Submit training certificates')}</h2><p className="text-xs text-[#6E645D]">{t('Upload the certificate for a completed internship or training record. Administrators verify it and record the duration in weeks.', 'Upload the certificate for a completed internship or training record. Administrators verify it and record the duration in weeks.')}</p></div>
       {applications.filter((item) => item.status === 'shortlisted').length === 0
         ? <p className="rounded-xl border bg-white p-4 text-sm text-[#6E645D]">{t('Certificates can be submitted after an internship or training application has been accepted.', 'Certificates can be submitted after an internship or training application has been accepted.')}</p>
@@ -351,6 +431,11 @@ export function CareersPage() {
       </div>
     </section>}
 
+
+    {canManage && <section className="space-y-3">
+      <div><h2 className="text-lg font-extrabold">{t('Independent document submissions', 'Independent document submissions')}</h2><p className="text-xs text-[#6E645D]">{t('Review certificates and training forms submitted without an internship application.', 'Review certificates and training forms submitted without an internship application.')}</p></div>
+      {documentSubmissions.filter((item) => item.status === 'pending').length === 0 ? <p className="rounded-xl border bg-white p-4 text-sm text-[#6E645D]">{t('No independent documents are waiting for review.', 'No independent documents are waiting for review.')}</p> : documentSubmissions.filter((item) => item.status === 'pending').map((submission) => <article key={submission.id} className="rounded-xl border bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><strong className="text-sm">{submission.title}</strong><p className="mt-1 text-xs text-[#6E645D]">{submission.document_type === 'certificate' ? t('Certificate', 'Certificate') : t('Training form', 'Training form')} | {submission.attachment_name}</p><p className="mt-1 text-xs text-[#6E645D]">{t('Student ID', 'Student ID')}: {submission.student_id} | {dateLabel(submission.submitted_at, lang)}</p></div><button type="button" onClick={() => openIndependentAttachment(submission)} className="rounded-lg border px-3 py-2 text-xs font-semibold">{t('View attachment', 'View attachment')}</button></div><div className="mt-3 flex gap-2"><button type="button" disabled={!!saving} onClick={() => reviewIndependentDocument(submission, 'approved')} className="rounded-lg bg-[#176B45] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Approve', 'Approve')}</button><button type="button" disabled={!!saving} onClick={() => reviewIndependentDocument(submission, 'rejected')} className="rounded-lg border border-red-200 px-4 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">{t('Reject', 'Reject')}</button></div></article>)}
+    </section>}
 
     {canManage && <section className="space-y-3">
       <div><h2 className="text-lg font-extrabold">{t('Certificate review', 'Certificate review')}</h2><p className="text-xs text-[#6E645D]">{t('Review the uploaded evidence. Approval requires the verified training duration in weeks.', 'Review the uploaded evidence. Approval requires the verified training duration in weeks.')}</p></div>
