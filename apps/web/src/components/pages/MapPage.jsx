@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Calendar,
@@ -10,41 +10,63 @@ import {
   Users,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
-import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
 import { StatusBadge } from '../common/StatusBadge';
 
-const ZONE_LAYOUT = [
-  { id: 'Library', gridPos: 'col-start-1 row-start-1', wingEn: 'North Wing', wingAr: 'الجناح الشمالي' },
-  { id: 'TA Wing', gridPos: 'col-start-2 row-start-1', wingEn: 'North Annex', wingAr: 'الملحق الشمالي' },
-  { id: 'Engineering', gridPos: 'col-start-1 row-start-2', wingEn: 'Central Campus', wingAr: 'الحرم الأوسط' },
-  { id: 'Science', gridPos: 'col-start-2 row-start-2', wingEn: 'East Wing', wingAr: 'الجناح الشرقي' },
-  { id: 'Admin Bldg', gridPos: 'col-span-2 row-start-3', wingEn: 'Main Plaza', wingAr: 'الساحة الرئيسية' },
+const ZONE_POSITIONS = [
+  'col-start-1 row-start-1',
+  'col-start-2 row-start-1',
+  'col-start-1 row-start-2',
+  'col-start-2 row-start-2',
+  'col-span-2 row-start-3',
 ];
 
 export function MapPage() {
-  const { role, lang, t, data, selectedBuildingId, setSelectedBuildingId, navigate } = useCohort();
+  const { role, lang, t, data, api, selectedBuildingId, setSelectedBuildingId, navigate } = useCohort();
+  const [campusBuildings, setCampusBuildings] = useState([]);
+  const [mapStatus, setMapStatus] = useState('loading');
+  useEffect(() => {
+    let current = true;
+    api.campusMap().then((result) => {
+      if (!current) return;
+      setCampusBuildings(Array.isArray(result?.buildings) ? result.buildings : []);
+      setMapStatus('ready');
+    }).catch(() => { if (current) setMapStatus('error'); });
+    return () => { current = false; };
+  }, [api]);
+  const campusLocations = useMemo(() => campusBuildings.map((building) => ({
+    id: building.id,
+    code: building.code,
+    name: building.name,
+    nameAr: building.name,
+    category: 'Building',
+    zone: building.address || building.code,
+    zoneAr: building.address || building.code,
+    hours: t('Hours not published', 'Hours not published'),
+    accessibility: building.rooms.some((room) => room.accessible) ? t('Accessible rooms available', 'Accessible rooms available') : t('Accessibility information not available', 'Accessibility information not available'),
+    rooms: [...building.rooms.map((room) => room.name || room.code), ...building.features.map((feature) => feature.name)],
+    roomsAr: [...building.rooms.map((room) => room.name || room.code), ...building.features.map((feature) => feature.name)],
+    latitude: building.latitude,
+    longitude: building.longitude,
+  })), [campusBuildings, t]);
   const [catFilter, setCatFilter] = useState('All');
   const [query, setQuery] = useState('');
 
   const categories = useMemo(
     () => [
       { id: 'All', en: 'All', ar: 'الكل' },
-      { id: 'Labs & Halls', en: 'Labs & Halls', ar: 'المعامل والقاعات' },
-      { id: 'TAs Rooms', en: 'TAs Rooms', ar: 'غرف المعيدين' },
-      { id: 'Administrators', en: 'Administrators', ar: 'الإدارة والتسجيل' },
-      { id: 'Facilities', en: 'Facilities', ar: 'المرافق والمكتبة' },
+      { id: 'Building', en: 'Buildings', ar: 'المباني' },
     ],
     []
   );
 
   const peopleDirectory = useMemo(
-    () => (Array.isArray(data.directoryUsers) && data.directoryUsers.length ? data.directoryUsers : DIRECTORY_PEOPLE),
+    () => (Array.isArray(data.directoryUsers) ? data.directoryUsers : []),
     [data.directoryUsers]
   );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return CAMPUS_LOCATIONS.filter((loc) => {
+    return campusLocations.filter((loc) => {
       const catOk = catFilter === 'All' || loc.category === catFilter;
       if (!catOk) return false;
       if (!q) return true;
@@ -69,13 +91,14 @@ export function MapPage() {
         )
       );
     });
-  }, [catFilter, peopleDirectory, query]);
+  }, [campusLocations, catFilter, peopleDirectory, query]);
 
-  const active =
-    filtered.find((l) => l.id === selectedBuildingId) ||
-    filtered[0] ||
-    CAMPUS_LOCATIONS.find((l) => l.id === selectedBuildingId) ||
-    CAMPUS_LOCATIONS[0];
+  const active = filtered.find((l) => l.id === selectedBuildingId) || filtered[0] || campusLocations.find((l) => l.id === selectedBuildingId) || campusLocations[0] || {
+    id: '', code: '', name: '', nameAr: '', category: 'Building', zone: '', zoneAr: '', hours: '', accessibility: '', rooms: [], roomsAr: [],
+  };
+  const zoneLayout = useMemo(() => filtered.slice(0, 5).map((building, index) => ({
+    ...building, gridPos: ZONE_POSITIONS[index], wingEn: building.zone, wingAr: building.zone,
+  })), [filtered]);
 
   const peopleInBuilding = useMemo(
     () =>
@@ -89,7 +112,7 @@ export function MapPage() {
     () =>
       data.schedule.filter(
         (s) =>
-          s.buildingId === active.id &&
+          (s.buildingId === active.id || (s.location && (s.location.toLowerCase().includes(active.name.toLowerCase()) || s.location.toLowerCase().includes(active.code.toLowerCase())))) &&
           (role === 'Administrator'
             ? true
             : role === 'Academic Staff'
@@ -158,9 +181,8 @@ export function MapPage() {
             </div>
 
             <div className="grid grid-cols-2 grid-rows-3 gap-2.5 rounded-2xl border border-[#E8E3D9] bg-[#FCFBF6] p-3.5">
-              {ZONE_LAYOUT.map((zone) => {
-                const bldg = CAMPUS_LOCATIONS.find((l) => l.id === zone.id);
-                if (!bldg) return null;
+              {zoneLayout.map((zone) => {
+                const bldg = zone;
                 const isSelected = active.id === bldg.id;
                 const inFiltered = filtered.some((f) => f.id === bldg.id);
                 return (
@@ -196,7 +218,11 @@ export function MapPage() {
             </div>
           </div>
 
-          {filtered.length === 0 ? (
+          {mapStatus === 'loading' ? (
+            <div className="cohort-card p-8 text-center text-sm text-[#6E645D]">{t('Loading university campus data…', 'Loading university campus data…')}</div>
+          ) : mapStatus === 'error' ? (
+            <div className="cohort-card p-8 text-center text-sm text-[#960D03]">{t('Campus data could not be loaded. Please try again later.', 'Campus data could not be loaded. Please try again later.')}</div>
+          ) : filtered.length === 0 ? (
             <div className="cohort-card p-8 text-center text-sm text-[#6E645D]">
               {t('No buildings, rooms, or staff matched your search.', 'لم يتم العثور على مبنى أو قاعة مطابقة.')}
             </div>

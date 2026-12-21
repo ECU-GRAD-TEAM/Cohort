@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Bell, BellOff, CheckCheck, ExternalLink, Moon, Settings } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, BellOff, CheckCheck, ExternalLink, Moon, Settings, ShieldAlert } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
 export function NotificationsPage() {
@@ -13,9 +13,50 @@ export function NotificationsPage() {
     markAllNotificationsRead,
     markNotificationRead,
     navigate,
+    api,
+    showToast,
   } = useCohort();
 
   const [filter, setFilter] = useState('all');
+  const [emergencyAlerts, setEmergencyAlerts] = useState([]);
+  const [acknowledging, setAcknowledging] = useState('');
+  const [desktopPermission, setDesktopPermission] = useState(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+  const seenEmergencyIds = useRef(new Set());
+
+  useEffect(() => {
+    let active = true;
+    const load = () => api.emergencyAlerts().then((rows) => {
+      if (!active) return;
+      const activeRows = rows.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now()));
+      if (seenEmergencyIds.current.size && desktopPermission === 'granted' && prefs?.pushAlerts !== false) {
+        activeRows.filter((alert) => !seenEmergencyIds.current.has(alert.id)).forEach((alert) => {
+          try { new Notification(alert.title, { body: alert.body, tag: `cohort-emergency-${alert.id}`, requireInteraction: true }); } catch { /* Browser notifications are an optional enhancement. */ }
+        });
+      }
+      seenEmergencyIds.current = new Set(activeRows.map((alert) => alert.id));
+      setEmergencyAlerts(rows);
+    }).catch((error) => { if (active) showToast(error?.message || t('Emergency alerts could not be loaded.', 'Emergency alerts could not be loaded.')); });
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [api, desktopPermission, prefs?.pushAlerts, showToast, t]);
+
+  async function enableDesktopAlerts() {
+    if (typeof Notification === 'undefined') { setDesktopPermission('unsupported'); return; }
+    const permission = await Notification.requestPermission();
+    setDesktopPermission(permission);
+    if (permission === 'granted') showToast(t('Desktop emergency alerts enabled while Cohort is open.', '?? ????? ??????? ??? ?????? ????? ??? ??????.'));
+  }
+
+  async function acknowledgeEmergency(id) {
+    setAcknowledging(id);
+    try {
+      await api.acknowledgeEmergencyAlert(id);
+      setEmergencyAlerts((items) => items.map((item) => item.id === id ? { ...item, acknowledged_at: new Date().toISOString() } : item));
+      showToast(t('Emergency alert acknowledged.', 'Emergency alert acknowledged.'));
+    } catch (error) { showToast(error?.message || t('Could not acknowledge this alert.', 'Could not acknowledge this alert.')); }
+    finally { setAcknowledging(''); }
+  }
 
   const roleNotifications = useMemo(
     () =>
@@ -43,6 +84,7 @@ export function NotificationsPage() {
 
   const categoryPills = useMemo(() => {
     const base = [
+      { id: 'groups', label: t('Group activity', 'نشاط المجموعات') },
       { id: 'all', label: t(`All (${activeNotifications.length})`, `الكل (${activeNotifications.length})`) },
       { id: 'unread', label: t(`Unread (${unreadCount})`, `غير مقروء (${unreadCount})`) },
     ];
@@ -76,6 +118,7 @@ export function NotificationsPage() {
   const items = useMemo(() => {
     if (filter === 'all') return activeNotifications;
     if (filter === 'unread') return activeNotifications.filter((n) => !n.read);
+    if (filter === 'groups') return activeNotifications.filter((n) => n.category === 'groups');
     if (filter === 'quizzes') {
       return activeNotifications.filter(
         (n) => ['quizzes', 'exams'].includes(n.category) || ['quizzes', 'exams'].includes(n.prefKey)
@@ -117,6 +160,7 @@ export function NotificationsPage() {
             <Settings className="w-3.5 h-3.5 text-[#B81104]" aria-hidden="true" />
             <span>{t('Preferences', 'التفضيلات')}</span>
           </button>
+          {desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DCCF] bg-white px-3.5 py-2 text-xs font-bold text-[#1A1715]">{t('Enable desktop alerts','????? ??????? ??? ??????')}</button> : null}
           <button
             type="button"
             onClick={markAllNotificationsRead}
@@ -188,6 +232,19 @@ export function NotificationsPage() {
         ))}
       </div>
 
+      {emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).length > 0 ? (
+        <section aria-labelledby="emergency-alerts-heading" className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-red-700"/><h2 id="emergency-alerts-heading" className="font-extrabold text-red-900">{t('Active emergency alerts', '??????? ??????? ??????')}</h2></div>{desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-bold text-red-800">{t('Enable desktop alerts','????? ??????? ??? ??????')}</button> : desktopPermission === 'granted' ? <span className="text-xs font-semibold text-emerald-700">{t('Desktop alerts enabled','??????? ??? ?????? ?????')}</span> : null}</div>
+          <div className="mt-3 space-y-3">{emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).map((alert) => (
+            <article key={alert.id} className="rounded-xl border border-red-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-bold text-red-900">{alert.title}</p><span className="rounded-full bg-red-100 px-2 py-1 text-[11px] font-bold uppercase text-red-800">{alert.severity}</span></div>
+              <p className="mt-2 whitespace-pre-wrap text-sm text-[#302521]">{alert.body}</p>
+              <p className="mt-2 text-xs text-[#6E645D]">{t('Issued', '??? ??')}: {new Date(alert.issued_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en')}</p>
+              <div className="mt-3">{alert.acknowledged_at ? <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700"><CheckCheck className="h-4 w-4"/>{t('Acknowledged', '?? ???????')}</span> : <button type="button" onClick={() => acknowledgeEmergency(alert.id)} disabled={acknowledging === alert.id} className="min-h-10 rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{acknowledging === alert.id ? t('Saving?', '???? ??????') : t('Acknowledge receipt', '????? ?????? ???????')}</button>}</div>
+            </article>
+          ))}</div>
+        </section>
+      ) : null}
       <div className="space-y-2.5">
         {items.length === 0 ? (
           <div className="cohort-card rounded-2xl p-8 text-center text-sm text-[#6E645D]">
@@ -222,7 +279,7 @@ export function NotificationsPage() {
                   ) : null}
                   <div className="flex items-center gap-2 text-xs text-[#6E645D] mt-1">
                     <span className="px-2 py-0.5 rounded-full bg-[#F4EFE6] font-semibold">
-                      {n.category}
+                      {n.category === 'groups' ? t('Group activity', 'Group activity') : n.category}
                     </span>
                     <span>{n.time}</span>
                   </div>
@@ -246,6 +303,7 @@ export function NotificationsPage() {
                     navigate(n.page || 'dashboard', {
                       courseId: n.courseId,
                       courseTab: n.courseTab,
+                      chatThread: n.chatThread,
                     });
                   }}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#B81104]/10 text-[#960D03] text-xs font-bold hover:bg-[#B81104]/20"

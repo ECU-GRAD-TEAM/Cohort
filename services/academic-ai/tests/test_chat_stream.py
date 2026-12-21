@@ -55,6 +55,12 @@ def sse_events(body):
 
 
 class ChatStreamTests(unittest.TestCase):
+    def test_generation_config_does_not_set_an_output_token_cap(self):
+        with mock.patch.dict("os.environ", {"GEMINI_THINKING_LEVEL": "minimal", "GEMINI_MAX_OUTPUT_TOKENS": "64"}):
+            config = main._generation_config()
+        self.assertEqual(config, {"thinking_level": "minimal"})
+        self.assertNotIn("max_output_tokens", config)
+
     def setUp(self):
         env = mock.patch.dict("os.environ", {"COHORT_AI_INTERNAL_KEY": "test-internal-key", "GEMINI_API_KEY": "test-gemini-key"})
         env.start()
@@ -112,7 +118,7 @@ class ChatStreamTests(unittest.TestCase):
         messages = [{"role": "system", "content": "Evidence: [SOURCE 1] official deadline is 20 September 2026."}]
         with mock.patch.object(main, "_call_gemini", fake_call):
             result = __import__("asyncio").run(main._verify_and_cite_answer(
-                "test-model", messages, "draft answer", main.OPTIMIZATION_DEFAULTS
+                "test-model", messages, "draft answer", {"depth": "standard", "format": "prose"}
             ))
         self.assertIn("[SOURCE 1]", result)
 

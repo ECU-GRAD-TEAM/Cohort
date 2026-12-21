@@ -18,6 +18,8 @@ import { supabase } from '../../lib/supabase';
 import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
 import { MarkdownText } from '../common/MarkdownText';
 import { PreviewTag } from '../common/PreviewTag';
+import { StudyCompanion } from './StudyCompanion';
+import { TeachingPreparationWorkspace } from './TeachingPreparationWorkspace';
 
 const FILTER_MODES = [
   { id: 'General', labelEn: 'General University', labelAr: 'عام (الجامعة)' },
@@ -31,7 +33,7 @@ const FILTER_MODES = [
 const COURSE_SCOPED_MODES = ['Course', 'Materials', 'Assignments', 'Exams'];
 
 // Modes answered by the real Cohort assistant. The others still answer from sample data.
-const LIVE_MODES = ['General', 'Course'];
+const LIVE_MODES = FILTER_MODES.map((mode) => mode.id);
 
 /** A saved message from the API as a turn on this page. */
 const toTurn = (message) => ({
@@ -559,10 +561,16 @@ export function AssistantPage() {
   };
 
   const askAssistant = async (question, filterLabel, chatAttachments = []) => {
-    const message =
-      filterMode === 'Course' && courseObj
-        ? `[${t('About my course', 'عن مقرري')} ${courseObj.id} · ${courseObj.name}] ${question}`
-        : question;
+    const scope = {
+      filter: filterMode,
+      course: COURSE_SCOPED_MODES.includes(filterMode) && courseObj
+        ? { id: courseObj.id, name: courseObj.name, nameAr: courseObj.nameAr }
+        : null,
+      item: focusedSpecificItem
+        ? { title: lang === 'ar' && focusedSpecificItem.titleAr ? focusedSpecificItem.titleAr : focusedSpecificItem.title }
+        : null,
+    };
+    const message = question;
     const replyId = `a-${Date.now()}`;
     const update = (changes) =>
       setHistory((prev) => prev.map((m) => (m.id === replyId ? { ...m, ...changes } : m)));
@@ -578,7 +586,7 @@ export function AssistantPage() {
           .slice(-20)
           .map((turn) => ({ role: turn.who, content: turn.text }));
         await api.teachingStaffChatStream(
-          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', history: staffHistory, attachments: chatAttachments },
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', context: [`FRONTEND_SCOPE: ${JSON.stringify(scope)}`], history: staffHistory, attachments: chatAttachments },
           (event) => {
             if (event.type === 'conversation' && event.conversationId) setConversationId(event.conversationId);
             if (event.type === 'delta' && event.text) {
@@ -599,7 +607,7 @@ export function AssistantPage() {
         loadConversations();
       } else {
         await api.chatStream(
-          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', context: [`FRONTEND_SCOPE: ${JSON.stringify(scope)}`], attachments: chatAttachments },
           (event) => {
             if (event.type === 'conversation') setConversationId(event.conversationId);
             if (event.type === 'delta' && event.text) {
@@ -1072,6 +1080,8 @@ export function AssistantPage() {
           </div>
         ) : null}
 
+        {isStaff ? <TeachingPreparationWorkspace /> : null}
+
         {!isStaff ? (
           <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1091,6 +1101,8 @@ export function AssistantPage() {
             </div>
           </div>
         ) : null}
+
+        {role === 'Student' && !studentAiLocked ? <StudyCompanion /> : null}
 
         {/* Quick prompts */}
         <div className="flex flex-wrap gap-2 pt-2 border-t border-[#EFE7DA]">

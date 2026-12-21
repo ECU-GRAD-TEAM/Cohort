@@ -11,7 +11,7 @@ from app.shared.intent_detection import (
 )
 
 
-def test_parse_plan_accepts_only_fully_valid_intent_lists_and_bounds_budgets():
+def test_parse_plan_uses_fixed_complete_response_budgets_and_validates_intents():
     parsed = _parse_plan(json.dumps({
         "intents": ["gpa", "grades", "gpa"],
         "response_plan": {
@@ -25,12 +25,12 @@ def test_parse_plan_accepts_only_fully_valid_intent_lists_and_bounds_budgets():
     }), "student")
 
     assert parsed["intents"] == ["gpa", "grades"]
-    assert parsed["depth"] == "detailed"
-    assert parsed["format"] == "table"
-    assert parsed["output_tokens"] == 4096
-    assert parsed["context_chars"] == 2000
-    assert parsed["history_chars"] == 5000
-    assert parsed["history_messages"] == 4
+    assert parsed["depth"] == "standard"
+    assert parsed["format"] == "prose"
+    assert parsed["output_tokens"] == 8192
+    assert parsed["context_chars"] == 40000
+    assert parsed["history_chars"] == 12000
+    assert parsed["history_messages"] == 1000
 
 
 def test_parse_plan_fails_closed_for_mixed_role_or_unknown_intents():
@@ -42,13 +42,13 @@ def test_parse_plan_fails_closed_for_mixed_role_or_unknown_intents():
     assert parsed["intents"] == []
     assert parsed["depth"] == "standard"
     assert parsed["format"] == "prose"
-    assert parsed["output_tokens"] == 1024
+    assert parsed["output_tokens"] == 8192
 
 
-def test_parse_plan_supports_fenced_json():
+def test_parse_plan_ignores_adaptive_depth_and_supports_fenced_json():
     parsed = _parse_plan(' ```json\n{"intents":["attendance"],"response_plan":{"depth":"concise"}}\n``` ', "student")
     assert parsed["intents"] == ["attendance"]
-    assert parsed["depth"] == "concise"
+    assert parsed["depth"] == "standard"
 
 
 def test_role_intent_allowlists_are_explicit_and_disjoint():
@@ -78,7 +78,8 @@ def test_classify_request_delegates_semantic_decision_to_model():
     result = asyncio.run(classify_request("Can you help me understand this?", "student", fake_model))
 
     assert result["intents"] == ["assignments"]
-    assert result["depth"] == "detailed"
+    assert result["depth"] == "standard"
+    assert result["output_tokens"] == 8192
     assert len(calls) == 1
     assert "never keyword matching" in calls[0][0]["content"].lower()
     assert calls[0][1]["content"] == "Can you help me understand this?"
@@ -90,3 +91,23 @@ def test_classify_request_rejects_unsupported_role():
 
     with pytest.raises(ValueError):
         asyncio.run(classify_request("hello", "admin", fake_model))
+
+
+def test_gpa_retrieval_ignores_planner_output_budget():
+    from app.shared.intent_detection import _parse_plan
+
+    parsed = _parse_plan(
+        '{"intents":["gpa"],"response_plan":{"depth":"concise","format":"prose","output_tokens":128}}',
+        "student",
+    )
+    assert parsed["output_tokens"] == 8192
+
+
+def test_record_answers_use_fixed_complete_output_budget():
+    from app.shared.intent_detection import _parse_plan
+
+    parsed = _parse_plan(
+        '{"intents":["attendance"],"response_plan":{"depth":"concise","format":"prose","output_tokens":128}}',
+        "student",
+    )
+    assert parsed["output_tokens"] == 8192

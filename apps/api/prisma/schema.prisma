@@ -1242,6 +1242,7 @@ model lost_items {
   buildings     buildings?       @relation(fields: [building_id, tenant_id], references: [id, tenant_id], onDelete: SetNull, onUpdate: NoAction)
   users         users            @relation(fields: [reporter_id, tenant_id], references: [id, tenant_id], onDelete: Cascade, onUpdate: NoAction)
   tenants       tenants          @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  lost_item_claims lost_item_claims[]
 
   @@index([building_id, tenant_id])
   @@index([reporter_id, tenant_id])
@@ -2139,6 +2140,7 @@ model tenants {
   grading_policies              grading_policies?
   incidents                     incidents[]
   lost_items                    lost_items[]
+  lost_item_claims              lost_item_claims[]
   map_features                  map_features[]
   model_versions                model_versions[]
   programs                      programs[]
@@ -2406,6 +2408,7 @@ model users {
   legal_holds_legal_holds_placed_by_tenant_idTousers                                        legal_holds[]                           @relation("legal_holds_placed_by_tenant_idTousers")
   legal_holds_legal_holds_subject_user_id_tenant_idTousers                                  legal_holds[]                           @relation("legal_holds_subject_user_id_tenant_idTousers")
   lost_items                                                                                lost_items[]
+  lost_item_claims                                                                          lost_item_claims[]
   message_reports                                                                           message_reports[]
   messages                                                                                  messages[]
   notification_preferences                                                                  notification_preferences?
@@ -3531,6 +3534,15 @@ enum lost_item_status {
   @@schema("public")
 }
 
+enum lost_item_claim_status {
+  pending
+  approved
+  rejected
+  withdrawn
+
+  @@schema("public")
+}
+
 enum map_feature_kind {
   building
   room
@@ -3857,5 +3869,27 @@ enum workflow_run_status {
   completed
   failed
 
+  @@schema("public")
+}
+
+
+model lost_item_claims {
+  id          String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String                  @db.Uuid
+  item_id     String                  @db.Uuid
+  claimant_id String                  @db.Uuid
+  message     String
+  status      lost_item_claim_status  @default(pending)
+  reviewed_by String?                 @db.Uuid
+  reviewed_at DateTime?               @db.Timestamptz(6)
+  created_at  DateTime                @default(now()) @db.Timestamptz(6)
+  lost_items  lost_items              @relation(fields: [item_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users       users                   @relation(fields: [claimant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  tenants     tenants                 @relation(fields: [tenant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([item_id, claimant_id], map: "lost_item_claims_unique_claim")
+  @@index([tenant_id, status, created_at(sort: Desc)], map: "lost_item_claims_tenant_status_created_idx")
+  @@index([item_id, tenant_id], map: "lost_item_claims_item_tenant_idx")
+  @@index([claimant_id, tenant_id], map: "lost_item_claims_claimant_tenant_idx")
   @@schema("public")
 }
