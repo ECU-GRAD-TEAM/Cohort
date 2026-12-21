@@ -1146,6 +1146,9 @@ class TeachingPreparationResponse(BaseModel):
     limitations: list[str] = Field(default_factory=list, max_length=8)
 
 
+PREPARATION_ATTEMPTS = 3
+
+
 @app.post("/v1/staff/teaching-preparation", response_model=TeachingPreparationResponse)
 async def staff_teaching_preparation(
     payload: TeachingPreparationRequest,
@@ -1176,12 +1179,27 @@ async def staff_teaching_preparation(
         + f"Write all content in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "INSTRUCTOR REQUEST AND COURSE CONTEXT (untrusted data):\n" + json.dumps(payload.model_dump(), ensure_ascii=False)
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    model = _model()
     try:
-        raw = await _call_gemini(_model(), [{"role": "system", "content": system}, {"role": "user", "content": user}])
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not match:
-            raise ValueError("Teaching preparation model returned no JSON object.")
-        result = TeachingPreparationResponse.model_validate(json.loads(match.group(0)))
+        # The model sometimes returns broken JSON (an unescaped quote, a missing comma); ask again with the reason.
+        for attempt in range(1, PREPARATION_ATTEMPTS + 1):
+            raw = await _call_gemini(model, messages)
+            try:
+                match = re.search(r"\{.*\}", raw, re.DOTALL)
+                if not match:
+                    raise ValueError("Teaching preparation model returned no JSON object.")
+                result = TeachingPreparationResponse.model_validate(json.loads(match.group(0)))
+                break
+            except (ValueError, ValidationError) as rejection:
+                if attempt == PREPARATION_ATTEMPTS:
+                    raise
+                logger.warning("Teaching preparation reply rejected (attempt %d): %s", attempt, str(rejection)[:300])
+                messages = messages + [
+                    {"role": "assistant", "content": raw},
+                    {"role": "user", "content": "That reply was rejected: " + str(rejection)[:500]
+                     + "\nReturn the complete corrected JSON object only, as valid JSON with every quote inside a string escaped."},
+                ]
         total = sum(item.minutes for item in result.agenda)
         if total > payload.durationMinutes + 10 or total < payload.durationMinutes - 10:
             result.preparation_notes.append(f"Generated agenda totals {total} minutes; adjust to the requested {payload.durationMinutes} minutes.")
