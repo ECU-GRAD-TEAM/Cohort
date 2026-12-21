@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useCohort } from '../../context/CohortContext';
 
+// Drafts the AI wrote, edited or not, need a teacher's approval; teacher-written answers do not.
+const isAiDraft = (item) => item.origin === 'ai_generated' || item.origin === 'ai_edited';
+
 export function ModelAnswerApproval() {
   const { api, t, lang } = useCohort();
   const [items, setItems] = useState([]);
@@ -101,7 +104,7 @@ export function ModelAnswerApproval() {
       return <article key={item.id} className="space-y-2 rounded-xl border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong className="text-sm">{assessment.title || t('Assessment', 'التقييم')}</strong>
-          <span className="text-xs font-semibold">{item.origin === 'ai' ? 'AI' : t('Teacher', 'المعلم')} · {approved ? t('Approved', 'معتمد') : t('Awaiting approval', 'بانتظار الاعتماد')}</span>
+          <span className="text-xs font-semibold">{isAiDraft(item) ? 'AI' : t('Teacher', 'المعلم')} · {approved ? t('Approved', 'معتمد') : t('Awaiting approval', 'بانتظار الاعتماد')}</span>
         </div>
         {item.questions?.stem && <p className="text-sm font-semibold text-[#514740]">{item.questions.stem}</p>}
         {!approved && item.body && <textarea value={drafts[item.id] ?? item.body} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: event.target.value }))} rows={5} className="w-full rounded-lg border border-[#E5DCCF] bg-white p-3 text-sm leading-6" aria-label={t('Edit model answer', 'تعديل الإجابة النموذجية')} />}
@@ -110,7 +113,7 @@ export function ModelAnswerApproval() {
         <p className="text-xs text-[#6E645D]">{released ? t('Released to students', 'تم إتاحتها للطلاب') : assessment.model_answers_release_at ? t('Release scheduled', 'موعد الإتاحة مجدول') : t('Not released', 'لم تُتح للطلاب')}</p>
         <div className="flex flex-wrap gap-2">
           {!approved && <button type="button" disabled={!!busy} onClick={() => save(item)} className="rounded-lg border border-[#B81104] px-3 py-2 text-xs font-bold text-[#960D03] disabled:opacity-50">{busy === item.id ? t('Saving…', 'جارٍ الحفظ…') : t('Save edits', 'حفظ التعديلات')}</button>}
-          {item.origin === 'ai' && !approved && <button type="button" disabled={!!busy} onClick={() => approve(item)} className="rounded-lg bg-[#176B45] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy === item.id ? t('Saving…', 'جارٍ الحفظ…') : t('Approve answer', 'اعتماد الإجابة')}</button>}
+          {isAiDraft(item) && !approved && <button type="button" disabled={!!busy} onClick={() => approve(item)} className="rounded-lg bg-[#176B45] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy === item.id ? t('Saving…', 'جارٍ الحفظ…') : t('Approve answer', 'اعتماد الإجابة')}</button>}
           {approved && !released && <button type="button" disabled={!!busy} onClick={() => release(item)} className="rounded-lg border border-[#B81104] px-3 py-2 text-xs font-bold text-[#960D03] disabled:opacity-50">{busy === item.id ? t('Saving…', 'جارٍ الحفظ…') : t('Release to students now', 'إتاحة الإجابة للطلاب الآن')}</button>}
         </div>
       </article>;

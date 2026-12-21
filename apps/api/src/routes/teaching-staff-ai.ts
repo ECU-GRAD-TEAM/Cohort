@@ -372,7 +372,7 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
       for (const answer of parsed.data.answers) {
         const existing = await tx.$queryRaw<{ id: string }[]>`select id::text as id from public.model_answers
           where tenant_id=${prepared.tenant_id}::uuid and assessment_id=${request.body.assessmentId}::uuid
-            and question_id=${answer.question_id}::uuid and origin='ai' and approved_at is null
+            and question_id=${answer.question_id}::uuid and origin in ('ai_generated','ai_edited') and approved_at is null
           order by created_at desc limit 1`;
         if (existing[0]) {
           const updated = await tx.$queryRaw<{ id: string }[]>`update public.model_answers set body=${answer.body}
@@ -382,7 +382,7 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
         } else {
           const inserted = await tx.$queryRaw<{ id: string }[]>`insert into public.model_answers
             (tenant_id,assessment_id,question_id,body,origin,created_by)
-            values (${prepared.tenant_id}::uuid,${request.body.assessmentId}::uuid,${answer.question_id}::uuid,${answer.body},'ai',${request.user.sub}::uuid)
+            values (${prepared.tenant_id}::uuid,${request.body.assessmentId}::uuid,${answer.question_id}::uuid,${answer.body},'ai_generated',${request.user.sub}::uuid)
             returning id::text as id`;
           if (!inserted[0]) throw new ApiError(500, "internal", "A model-answer draft could not be saved.");
           result.push({ id: inserted[0].id, question_id: answer.question_id, body: answer.body });
