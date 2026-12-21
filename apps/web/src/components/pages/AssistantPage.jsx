@@ -690,7 +690,7 @@ export function AssistantPage() {
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1A1715] mt-1">{t('AI Assistant', 'AI Assistant')}</h1>
           <p className="text-sm text-[#6E645D] mt-1">
             {t(
-              'Switch between General university answers or Specific Course, Materials, Assignments, Exams, and Campus Directory filters â€” every reply cites its source.',
+              'Switch between General university answers or Specific Course, Materials, Assignments, Exams, and Campus Directory filters — every reply cites its source.',
               'Ø¨Ø¯Ù‘Ù„ Ø¨ÙŠÙ† Ø§Ù„Ø£Ø³Ø¦Ù„Ø© Ø§Ù„Ø¹Ø§Ù…Ø© Ø£Ùˆ Ø§Ù„ØªØµÙÙŠØ© Ø­Ø³Ø¨ Ù…Ù‚Ø±Ø± Ø£Ùˆ Ù…Ø§Ø¯Ø© Ø£Ùˆ ØªÙƒÙ„ÙŠÙ Ø£Ùˆ Ø§Ø®ØªØ¨Ø§Ø± Ø£Ùˆ Ø§Ù„Ø¯Ù„ÙŠÙ„ Ù…Ø¹ Ø¥Ø¸Ù‡Ø§Ø± Ø§Ù„Ù…ØµØ¯Ø± Ø§Ù„Ù…ÙˆØ«Ù‚ Ù„ÙƒÙ„ Ø¥Ø¬Ø§Ø¨Ø©.'
             )}
           </p>
@@ -801,7 +801,7 @@ export function AssistantPage() {
             <span className="text-[#6E645D]">
               <strong className="text-[#302521]">{t('Active Scope:', 'Ø§Ù„Ù†Ø·Ø§Ù‚ Ø§Ù„Ù†Ø´Ø·:')}</strong>{' '}
               {t(
-                `${data.courses.length} active courses Â· ${data.assignments.length} assignments Â· ${data.quizzes.length} quizzes/exams Â· 7-course registration rules.`,
+                `${data.courses.length} active courses · ${data.assignments.length} assignments · ${data.quizzes.length} quizzes/exams · 7-course registration rules.`,
                 `${data.courses.length} Ù…Ù‚Ø±Ø±Ø§Øª Ù†Ø´Ø·Ø© Â· ${data.assignments.length} ØªÙƒÙ„ÙŠÙØ§Øª Â· ${data.quizzes.length} Ø§Ø®ØªØ¨Ø§Ø±Ø§Øª Â· Ù„Ø§Ø¦Ø­Ø© Ø§Ù„Ù€ Ù§ Ù…Ù‚Ø±Ø±Ø§Øª.`
               )}
             </span>
