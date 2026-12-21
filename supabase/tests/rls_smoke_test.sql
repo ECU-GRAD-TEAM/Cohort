@@ -1104,6 +1104,84 @@ end;
 $$;
 reset role;
 
+-- Academic petitions are tenant-scoped; students see decisions but never private staff notes.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid;
+begin
+  insert into public.academic_petitions(tenant_id,student_id,petition_type,detail)
+  values (private.tenant_id(),auth.uid(),'grade_review','Please review the published assessment result.')
+  returning id into v_petition;
+  perform set_config('smoke.petition_id',v_petition::text,true);
+  assert (select count(*) from public.academic_petitions where id=v_petition)=1,
+    'a student can create and read their own academic petition';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid := current_setting('smoke.petition_id')::uuid;
+begin
+  assert (select count(*) from public.academic_petitions where id=v_petition)=1,
+    'an academic manager can read a petition in their university';
+  update public.academic_petitions set status='approved',resolution_note='The grade review was approved.',resolved_at=now(),updated_at=now()
+    where id=v_petition;
+  insert into public.academic_petition_notes(tenant_id,petition_id,author_id,body)
+    values (private.tenant_id(),v_petition,auth.uid(),'Verified the assessment evidence before approval.');
+  assert (select count(*) from public.academic_petition_notes where petition_id=v_petition)=1,
+    'an academic manager can add and read private review notes';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid := current_setting('smoke.petition_id')::uuid;
+begin
+  assert (select status from public.academic_petitions where id=v_petition)='approved',
+    'the requester can see the published petition decision';
+  assert (select count(*) from public.academic_petition_notes where petition_id=v_petition)=0,
+    'the requester cannot read private academic staff notes';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid := current_setting('smoke.petition_id')::uuid;
+  v_affected integer;
+begin
+  assert (select count(*) from public.academic_petitions)=0,
+    'a user at another university cannot read academic petitions';
+  update public.academic_petitions set status='rejected' where id=v_petition;
+  get diagnostics v_affected = row_count;
+  assert v_affected=0, 'a user at another university cannot mutate a known petition id';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000007", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.audit_log where table_name='academic_petitions'
+    and record_id=current_setting('smoke.petition_id') and action in ('insert','update')) >= 2,
+    'academic petition submission and review are audited';
+  assert (select count(*) from public.audit_log where table_name='academic_petition_notes' and action='insert') >= 1,
+    'private academic petition notes are audited';
+end;
+$$;
+reset role;
+
 select ok(true, 'All smoke tests passed');
 select * from finish();
 

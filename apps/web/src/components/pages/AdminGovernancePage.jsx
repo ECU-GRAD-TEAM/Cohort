@@ -17,10 +17,9 @@ import { StatusBadge } from '../common/StatusBadge';
 import { AdminSlideOver } from '../admin/AdminSlideOver';
 import { downloadSafeCsv } from '../../utils/exportCsv';
 
-const ADMIN_ASSIGNEES = ['Dr. Elena Vance', 'Mr. Tarek Mansour', 'Dr. Leila Hassan'];
 
 export function AdminGovernancePage() {
-  const { lang, t, data, setData, showToast, logAudit, updatePetitionStatus, api } = useCohort();
+  const { lang, t, data, setData, showToast, logAudit, api } = useCohort();
   const [activeTab, setActiveTab] = useState('requests');
   const [tenantForm, setTenantForm] = useState(null);
   const [tenantLoading, setTenantLoading] = useState(false);
@@ -34,6 +33,11 @@ export function AdminGovernancePage() {
   const [publicReplyInput, setPublicReplyInput] = useState('');
   const [pendingAction, setPendingAction] = useState(null); // { status, label }
   const [liveTickets, setLiveTickets] = useState([]);
+  const [livePetitions, setLivePetitions] = useState([]);
+  const [petitionAssignees, setPetitionAssignees] = useState([]);
+  const [canAssignPetitions, setCanAssignPetitions] = useState(false);
+  const [petitionLoading, setPetitionLoading] = useState(false);
+  const [petitionError, setPetitionError] = useState('');
   const [ticketAssignees, setTicketAssignees] = useState([]);
   const [canAssignTickets, setCanAssignTickets] = useState(false);
   const [ticketLoading, setTicketLoading] = useState(false);
@@ -57,8 +61,26 @@ export function AdminGovernancePage() {
   // Tab 4: Audit Log filter
   const [auditQuery, setAuditQuery] = useState('');
 
-  const petitions = useMemo(() => data.petitions || [], [data.petitions]);
+  const petitions = useMemo(() => livePetitions, [livePetitions]);
   const tickets = useMemo(() => liveTickets, [liveTickets]);
+
+  const loadAdminPetitions = useCallback(async () => {
+    setPetitionLoading(true); setPetitionError('');
+    try {
+      const result = await api.adminPetitions();
+      const typeLabels = { course_overload: 'Course Overload / Schedule Adjustment', grade_review: 'Grade Review Request', attendance_excuse: 'Attendance Excuse (Medical)', profile_correction: 'Profile Record Correction' };
+      const typeLabelsAr = { course_overload: '\u062a\u0639\u062f\u064a\u0644 \u062c\u062f\u0648\u0644 / \u062a\u0633\u062c\u064a\u0644 \u0645\u0642\u0631\u0631', grade_review: '\u0637\u0644\u0628 \u0645\u0631\u0627\u062c\u0639\u0629 \u062f\u0631\u062c\u0629', attendance_excuse: '\u0639\u0630\u0631 \u063a\u064a\u0627\u0628 \u0637\u0628\u064a', profile_correction: '\u062a\u0635\u062d\u064a\u062d \u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u0633\u062c\u0644 \u0627\u0644\u0623\u0643\u0627\u062f\u064a\u0645\u064a' };
+      const statusLabels = { submitted: 'Submitted', under_review: 'Under Review', needs_information: 'Needs Information', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' };
+      setLivePetitions((result.petitions || []).map((petition) => ({
+        ...petition, type: typeLabels[petition.type] || petition.type, typeAr: typeLabelsAr[petition.type] || petition.type,
+        status: statusLabels[petition.status] || petition.status, assignedTo: petition.assigneeName || 'Unassigned',
+        assigneeId: petition.assignedTo, internalNotes: (petition.notes || []).map((note) => `${note.authorName} \u00b7 ${new Date(note.createdAt).toLocaleString()} \u00b7 ${note.body}`),
+      })));
+      setPetitionAssignees(result.assignees || []);
+      setCanAssignPetitions(Boolean(result.canAssign));
+    } catch (cause) { setPetitionError(cause?.message || t('Academic petitions could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u062a\u0645\u0627\u0633\u0627\u062a.')); }
+    finally { setPetitionLoading(false); }
+  }, [api, t]);
 
   const loadSupportTickets = useCallback(async () => {
     setTicketLoading(true); setTicketError('');
@@ -81,7 +103,7 @@ export function AdminGovernancePage() {
       setTicketError(cause?.message || t('Support tickets could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u062a\u0630\u0627\u0643\u0631 \u0627\u0644\u062f\u0639\u0645.'));
     } finally { setTicketLoading(false); }
   }, [api, t]);
-  useEffect(() => { if (activeTab === 'requests') loadSupportTickets(); }, [activeTab, loadSupportTickets]);
+  useEffect(() => { if (activeTab === 'requests') { loadSupportTickets(); loadAdminPetitions(); } }, [activeTab, loadSupportTickets, loadAdminPetitions]);
   const regulations = useMemo(() => data.regulations || [], [data.regulations]);
   const aiGov = useMemo(() => data.aiGovernance || {}, [data.aiGovernance]);
   const auditLog = useMemo(() => data.auditLog || [], [data.auditLog]);
@@ -90,7 +112,7 @@ export function AdminGovernancePage() {
     const petRows = petitions.map((p) => ({
       id: p.id,
       kind: 'petition',
-      code: p.id.toUpperCase(),
+      code: `P-${p.id.slice(0, 8).toUpperCase()}`,
       title: lang === 'ar' ? p.typeAr || p.type : p.type,
       requester: lang === 'ar' ? p.studentAr || p.student : p.student,
       requesterRole: 'Student',
@@ -98,7 +120,9 @@ export function AdminGovernancePage() {
       status: p.status,
       date: p.date || '2026-11-14',
       priority: p.type?.includes('Medical') ? 'High' : 'Normal',
-      assignedTo: p.assignedTo || 'Dr. Leila Hassan',
+      assignedTo: p.assignedTo || 'Unassigned',
+      assigneeId: p.assigneeId || null,
+      resolutionNote: p.resolutionNote || null,
       internalNotes: p.internalNotes || [],
     }));
     const tkRows = tickets.map((tk) => ({
@@ -123,10 +147,10 @@ export function AdminGovernancePage() {
     const all = [...petRows, ...tkRows];
     if (queueFilter === 'All') return all;
     if (queueFilter === 'Pending') {
-      return all.filter((item) => !['Approved', 'Rejected', 'Resolved', 'Closed'].includes(item.status));
+      return all.filter((item) => !['Approved', 'Rejected', 'Resolved', 'Closed', 'Withdrawn'].includes(item.status));
     }
     if (queueFilter === 'Completed') {
-      return all.filter((item) => ['Approved', 'Rejected', 'Resolved', 'Closed'].includes(item.status));
+      return all.filter((item) => ['Approved', 'Rejected', 'Resolved', 'Closed', 'Withdrawn'].includes(item.status));
     }
     return all.filter((item) => item.kind === queueFilter);
   }, [lang, petitions, queueFilter, tickets]);
@@ -146,6 +170,15 @@ export function AdminGovernancePage() {
   const handleSaveInternalNote = async (e) => {
     e.preventDefault();
     if (!activeCase || !internalNoteInput.trim()) return;
+    if (activeCase.kind === 'petition') {
+      try {
+        await api.addAcademicPetitionNote(activeCase.id, internalNoteInput.trim());
+        await loadAdminPetitions();
+        setInternalNoteInput('');
+        showToast(t('Private academic review note saved.', '\u062a\u0645 \u062d\u0641\u0638 \u0645\u0644\u0627\u062d\u0638\u0629 \u0627\u0644\u0645\u0631\u0627\u062c\u0639\u0629 \u0627\u0644\u0623\u0643\u0627\u062f\u064a\u0645\u064a\u0629.'));
+      } catch (cause) { showToast(cause?.message || t('The review note could not be saved.', '\u062a\u0639\u0630\u0631 \u062d\u0641\u0638 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629.')); }
+      return;
+    }
     if (activeCase.kind === 'ticket') {
       try {
         await api.addSupportTicketComment(activeCase.id, internalNoteInput.trim(), true);
@@ -176,6 +209,15 @@ export function AdminGovernancePage() {
 
   const handleAssignOwner = async (nextOwner) => {
     if (!activeCase) return;
+    if (activeCase.kind === 'petition') {
+      if (!canAssignPetitions) return;
+      try {
+        await api.updateAcademicPetition(activeCase.id, { assignedTo: nextOwner || null });
+        await loadAdminPetitions();
+        showToast(t('Petition owner updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.'));
+      } catch (cause) { showToast(cause?.message || t('Petition owner could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.')); }
+      return;
+    }
     if (activeCase.kind === 'ticket') {
       if (!canAssignTickets) return;
       try {
@@ -196,7 +238,10 @@ export function AdminGovernancePage() {
     const nextStatus = pendingAction.status;
     try {
       if (activeCase.kind === 'petition') {
-        updatePetitionStatus(activeCase.id, nextStatus, { resolutionNote: `Registrar decision: ${nextStatus}` });
+        const petitionStatus = { Approved: 'approved', 'Under Review': 'under_review', Rejected: 'rejected' }[nextStatus];
+        await api.updateAcademicPetition(activeCase.id, { status: petitionStatus, resolutionNote: `Academic Affairs decision: ${nextStatus}` });
+        await loadAdminPetitions();
+        showToast(t('Academic petition status updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u062d\u0627\u0644\u0629 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.'));
       } else {
         await api.updateSupportTicket(activeCase.id, { status: nextStatus });
         await loadSupportTickets();
@@ -413,10 +458,11 @@ export function AdminGovernancePage() {
               </button>
             ))}
             </div>
-            <button type="button" onClick={loadSupportTickets} disabled={ticketLoading} className="rounded-xl border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold disabled:opacity-50">{ticketLoading ? t('Refreshing...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u062d\u062f\u064a\u062b...') : t('Refresh tickets', '\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u062a\u0630\u0627\u0643\u0631')}</button>
+            <button type="button" onClick={() => { loadSupportTickets(); loadAdminPetitions(); }} disabled={ticketLoading} className="rounded-xl border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold disabled:opacity-50">{ticketLoading ? t('Refreshing...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u062d\u062f\u064a\u062b...') : t('Refresh tickets', '\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u062a\u0630\u0627\u0643\u0631')}</button>
           </div>
           {ticketError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{ticketError}</p>}
-          {ticketLoading && <p role="status" className="text-center text-xs text-[#6E645D]">{t('Loading support tickets...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u062a\u0630\u0627\u0643\u0631 \u0627\u0644\u062f\u0639\u0645...')}</p>}
+          {petitionError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{petitionError}</p>}
+          {(ticketLoading || petitionLoading) && <p role="status" className="text-center text-xs text-[#6E645D]">{t('Refreshing request queues...', '\u062c\u0627\u0631\u064d \u062a\u062d\u062f\u064a\u062b \u0642\u0648\u0627\u0626\u0645 \u0627\u0644\u0637\u0644\u0628\u0627\u062a...')}</p>}
 
           <div className="cohort-card overflow-hidden">
             <div className="overflow-x-auto">
@@ -833,6 +879,7 @@ export function AdminGovernancePage() {
                 {t('Submission Details', 'تفاصيل الطلب')}
               </p>
               <p className="text-xs leading-relaxed text-[#302521]">{activeCase.detail}</p>
+              {activeCase.kind === 'petition' && activeCase.resolutionNote ? <p className="rounded-lg border border-[#E8E3D9] bg-[#FCFBF6] p-3 text-xs text-[#514740]"><strong>{t('Decision note', '\u0645\u0644\u0627\u062d\u0638\u0629 \u0627\u0644\u0642\u0631\u0627\u0631')}:</strong> {activeCase.resolutionNote}</p> : null}
               {activeCase.kind === 'ticket' ? <div className="flex flex-wrap gap-3 border-t border-[#E8E3D9] pt-2 text-[11px] text-[#6E645D]">
                 {activeCase.departmentName ? <span>{t('Department', '\u0627\u0644\u0642\u0633\u0645')}: {activeCase.departmentName}</span> : null}
                 {activeCase.slaDueAt ? <span>{t('SLA due', '\u0645\u0648\u0639\u062f \u0627\u0644\u0627\u0633\u062a\u062d\u0642\u0627\u0642')}: {new Date(activeCase.slaDueAt).toLocaleString()}</span> : null}
@@ -855,18 +902,18 @@ export function AdminGovernancePage() {
               </label>
               <select
                 id="case-owner"
-                value={activeCase.kind === 'ticket' ? (activeCase.assigneeId || '') : activeCase.assignedTo}
+                value={activeCase.kind === 'ticket' || activeCase.kind === 'petition' ? (activeCase.assigneeId || '') : activeCase.assignedTo}
                 onChange={(e) => handleAssignOwner(e.target.value)}
-                disabled={activeCase.kind === 'ticket' && !canAssignTickets}
+                disabled={(activeCase.kind === 'ticket' && !canAssignTickets) || (activeCase.kind === 'petition' && !canAssignPetitions)}
                 className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold disabled:opacity-50"
               >
-                {activeCase.kind === 'ticket' ? <>
+                {activeCase.kind === 'ticket' || activeCase.kind === 'petition' ? <>
                   <option value="">{t('Unassigned', '\u063a\u064a\u0631 \u0645\u0633\u0646\u062f')}</option>
-                  {activeCase.assigneeId && !ticketAssignees.some((person) => person.id === activeCase.assigneeId) ? <option value={activeCase.assigneeId}>{activeCase.assignedTo}</option> : null}
-                  {ticketAssignees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-                </> : ADMIN_ASSIGNEES.map((person) => <option key={person} value={person}>{person}</option>)}
+                  {activeCase.assigneeId && !(activeCase.kind === 'ticket' ? ticketAssignees : petitionAssignees).some((person) => person.id === activeCase.assigneeId) ? <option value={activeCase.assigneeId}>{activeCase.assignedTo}</option> : null}
+                  {(activeCase.kind === 'ticket' ? ticketAssignees : petitionAssignees).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+                </> : null}
               </select>
-              {activeCase.kind === 'ticket' && !canAssignTickets ? <p className="text-[10px] text-[#8A8178]">{t('Account-management permission is required to reassign ticket owners.', '\u064a\u062a\u0637\u0644\u0628 \u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u0645\u0633\u0624\u0648\u0644 \u0635\u0644\u0627\u062d\u064a\u0629 \u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u062d\u0633\u0627\u0628\u0627\u062a.')}</p> : null}
+              {((activeCase.kind === 'ticket' && !canAssignTickets) || (activeCase.kind === 'petition' && !canAssignPetitions)) ? <p className="text-[10px] text-[#8A8178]">{t('Account-management permission is required to reassign owners.', '\u064a\u062a\u0637\u0644\u0628 \u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u0645\u0633\u0624\u0648\u0644 \u0635\u0644\u0627\u062d\u064a\u0629 \u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u062d\u0633\u0627\u0628\u0627\u062a.')}</p> : null}
             </div>
 
             <div className="cohort-card p-4 space-y-3">

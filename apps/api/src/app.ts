@@ -34,6 +34,7 @@ import { adminAcademicStructureRoutes } from "./routes/admin-academic-structure.
 import { adminEnrollmentRoutes } from "./routes/admin-enrollments.ts";
 import { tenantSettingsRoutes } from "./routes/tenant-settings.ts";
 import { adminSupportTicketRoutes } from "./routes/admin-support-tickets.ts";
+import { academicPetitionRoutes } from "./routes/academic-petitions.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -118,6 +119,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     await scope.register(adminEnrollmentRoutes);
     await scope.register(tenantSettingsRoutes);
     await scope.register(adminSupportTicketRoutes);
+    await scope.register(academicPetitionRoutes);
     await scope.register(catalogueRoutes);
     await scope.register(enrollmentRoutes);
     await scope.register(gradeRoutes);
