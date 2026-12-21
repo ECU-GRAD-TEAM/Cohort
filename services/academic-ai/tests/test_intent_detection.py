@@ -85,6 +85,23 @@ def test_classify_request_delegates_semantic_decision_to_model():
     assert calls[0][1]["content"] == "Can you help me understand this?"
 
 
+def test_classify_request_passes_verified_student_identity_as_trusted_system_context():
+    calls = []
+
+    async def fake_model(messages):
+        calls.append(messages)
+        return '{"intents":["gpa"]}'
+
+    identity = "Official Cohort profile: institutional_id=STU-12345, full_name=Example Student"
+    result = asyncio.run(classify_request("What is the GPA for my ID STU-12345?", "student", fake_model, identity_context=identity))
+
+    assert result["intents"] == ["gpa"]
+    assert identity in calls[0][0]["content"]
+    assert "verified authenticated student identity" in calls[0][0]["content"].lower()
+    assert calls[0][1]["content"] == "What is the GPA for my ID STU-12345?"
+    assert "caller own record" in calls[0][0]["content"].lower()
+
+
 def test_classify_request_rejects_unsupported_role():
     async def fake_model(_):
         raise AssertionError("model should not be called")

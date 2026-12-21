@@ -66,7 +66,7 @@ class ChatStreamTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-        async def no_retrieval_plan(_message, _role, _model):
+        async def no_retrieval_plan(_message, _role, _model, identity_context=None):
             return {
                 "intents": [],
                 "depth": "standard",
@@ -85,7 +85,10 @@ class ChatStreamTests(unittest.TestCase):
         async def audit_identity(_model, _messages, answer, _plan):
             return answer
 
-        with mock.patch.object(main.genai, "Client", lambda **_kwargs: FakeClient(events)), mock.patch.object(main, "_verify_and_cite_answer", audit_identity):
+        async def own_profile(_intent, _token, _student_id):
+            return ("Official Cohort profile: institutional_id=STU-12345, full_name=Example Student", ["student_profile"])
+
+        with mock.patch.object(main.genai, "Client", lambda **_kwargs: FakeClient(events)), mock.patch.object(main, "_verify_and_cite_answer", audit_identity), mock.patch.object(main.record_retriever, "retrieve", own_profile):
             response = TestClient(main.app).post("/v1/chat/stream", json={"message": "What is my GPA?"}, headers=HEADERS)
         self.assertEqual(response.status_code, 200)
         return sse_events(response.text)
