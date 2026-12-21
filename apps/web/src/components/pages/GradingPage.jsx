@@ -19,7 +19,8 @@ export function GradingPage() {
   const { role, lang, t, profile, data, setData, showToast, navigate } = useCohort();
   const isStaff = role === 'Academic Staff' || role === 'Administrator';
 
-  const [activeTab, setActiveTab] = useState('gradebook');
+  // Students land on their live online assessments; staff start in the gradebook.
+  const [activeTab, setActiveTab] = useState(role === 'Student' ? 'assessments' : 'gradebook');
   const [statusFilter, setStatusFilter] = useState('All');
 
   // Interactive Player Selection (Assignments + Quizzes)

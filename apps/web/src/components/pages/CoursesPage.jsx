@@ -940,7 +940,16 @@ function CourseWorkspace() {
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
-              ) : null}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigate('grading')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#B81104] px-3.5 py-2 text-xs font-bold text-[#FFFACD]"
+                >
+                  <span>{t('My online assessments', 'تقييماتي الإلكترونية')}</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             {isStaff && showQuizBuilder ? (
