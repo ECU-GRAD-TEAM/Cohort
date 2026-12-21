@@ -138,7 +138,8 @@ export function StudentAssessmentWorkspace() {
               {assessment.instructions && <p className="text-sm text-[#6E645D] line-clamp-3">{assessment.instructions}</p>}
               <div className="grid grid-cols-2 gap-2 text-xs text-[#6E645D]">
                 <span>{t('Attempts used', 'المحاولات المستخدمة')}: {assessment.attemptsUsed}/{assessment.maxAttempts}</span>
-                <span>{t('Questions', 'الأسئلة')}: {assessment.questionCount}</span>
+                {/* Questions are only readable once an attempt deals them, so 0 means "not known yet". */}
+                {assessment.questionCount > 0 && <span>{t('Questions', 'الأسئلة')}: {assessment.questionCount}</span>}
                 <span>{t('Due', 'التسليم')}: {assessment.dueAt ? new Date(assessment.dueAt).toLocaleString() : t('No due date', 'بلا موعد')}</span>
                 <span>{t('Time limit', 'المدة')}: {assessment.timeLimitMinutes ? assessment.timeLimitMinutes + ' min' : t('None', 'بدون')}</span>
               </div>
