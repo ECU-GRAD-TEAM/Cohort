@@ -986,6 +986,45 @@ end;
 $$;
 reset role;
 
+-- Registrar drop/withdrawal is scoped and removes the student's future meeting assignments.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_enrollment uuid;
+  v_deleted integer;
+begin
+  select id into v_enrollment from public.enrollments
+  where student_id = 'a0000000-0000-4000-8000-000000000005'
+    and offering_id = '20000000-0000-4000-8000-000000000011' and status = 'enrolled';
+  assert v_enrollment is not null, 'the registrar can find the student's active enrolment';
+  update public.enrollments set status = 'dropped', status_changed_at = now() where id = v_enrollment;
+  assert (select status from public.enrollments where id = v_enrollment) = 'dropped',
+    'the registrar can drop an active enrolment';
+  delete from public.student_meetings where enrollment_id = v_enrollment;
+  get diagnostics v_deleted = row_count;
+  assert v_deleted = 1, 'the registrar clears assigned future meetings when dropping a course';
+end;
+$$;
+reset role;
+
+-- A user at University B cannot read or mutate University A's enrolments, even with a known id.
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_affected integer;
+begin
+  assert (select count(*) from public.enrollments) = 0,
+    'a student at another university cannot read enrolments from this university';
+  update public.enrollments set status = 'withdrawn'
+    where id = current_setting('smoke.enrollment_id')::uuid;
+  get diagnostics v_affected = row_count;
+  assert v_affected = 0, 'a student at another university cannot mutate a known enrolment id';
+end;
+$$;
+reset role;
+
 select ok(true, 'All smoke tests passed');
 select * from finish();
 
