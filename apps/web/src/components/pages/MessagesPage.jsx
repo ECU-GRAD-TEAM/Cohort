@@ -796,12 +796,12 @@ export function MessagesPage() {
           <p className="text-xs sm:text-sm text-[#6E645D] mt-1">
             {isStaff
               ? t(
-                  `Signed in as ${lang === 'ar' ? profile.nameAr : profile.name} (${profile.id}) · Respond to advisees, TAs, colleagues, and course channels.`,
-                  `مسجل بصفتك ${profile.nameAr} (${profile.id}) · متابعة طلاب الإرشاد والمعيدين والزملاء وقنوات المقررات.`
+                  'Respond to advisees, TAs, colleagues, and course channels.',
+                  'متابعة طلاب الإرشاد والمعيدين والزملاء وقنوات المقررات.'
                 )
               : t(
-                  `Signed in as ${lang === 'ar' ? profile.nameAr : profile.name} (${profile.id}) · Default channel connects directly to your Academic Advisor.`,
-                  `مسجل بصفتك ${profile.nameAr} (${profile.id}) · القناة الافتراضية متصلة بمرشدك الأكاديمي.`
+                  'Default channel connects directly to your Academic Advisor.',
+                  'القناة الافتراضية متصلة بمرشدك الأكاديمي.'
                 )}
           </p>
         </div>
