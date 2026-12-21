@@ -71,7 +71,7 @@ export function AssistantPage() {
   const [busy, setBusy] = useState(false);
   const [conversationId, setConversationId] = useState(null);
   const [conversations, setConversations] = useState([]);
-  // A reply that hasn't started yet shows as "Thinkingâ€¦" instead of an empty bubble.
+  // A reply that hasn't started yet shows as "Thinking..." instead of an empty bubble.
   const messages = [greeting, ...history.filter((m) => m.text || m.failed)];
 
   // The conversation stays scrolled to the newest message while the reader is at the bottom.
@@ -964,7 +964,7 @@ export function AssistantPage() {
           {busy && !history[history.length - 1]?.text ? (
             <p role="status" className="flex items-center gap-2 text-xs font-semibold text-[#6E645D]">
               <Sparkles className="h-3.5 w-3.5 animate-pulse text-[#B81104]" aria-hidden="true" />
-              {t('Thinkingâ€¦', 'Ø¬Ø§Ø±Ù Ø§Ù„ØªÙÙƒÙŠØ±â€¦')}
+              {t('Thinking...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u0641\u0643\u064a\u0631...')}
             </p>
           ) : null}
         </div>
