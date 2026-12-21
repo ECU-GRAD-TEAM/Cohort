@@ -151,6 +151,35 @@ class StaffGradingTests(unittest.TestCase):
         response = self.post("not json")
         self.assertEqual(response.status_code, 502)
 
+    def post_sequence(self, outputs):
+        calls = []
+
+        async def fake_call(model, messages, plan=None):
+            calls.append([dict(item) for item in messages])
+            return outputs[min(len(calls), len(outputs)) - 1]
+
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            response = TestClient(main.app).post("/v1/staff/grade", json=PAYLOAD, headers=HEADERS)
+        return response, calls
+
+    def test_retries_with_the_rejection_reason_when_criteria_do_not_sum_to_the_question_score(self):
+        inconsistent = json.loads(valid_output())
+        inconsistent["answer_scores"][0]["criterion_scores"][0]["points"] = 5
+        response, calls = self.post_sequence([json.dumps(inconsistent), valid_output()])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["total_points"], 7)
+        self.assertEqual(len(calls), 2)
+        retry = calls[1]
+        self.assertEqual(retry[-2]["role"], "assistant")
+        self.assertIn("does not equal its rubric criterion scores", retry[-1]["content"])
+
+    def test_gives_up_after_three_invalid_answers(self):
+        inconsistent = json.loads(valid_output())
+        inconsistent["total_points"] = 8
+        response, calls = self.post_sequence([json.dumps(inconsistent)])
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(len(calls), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
