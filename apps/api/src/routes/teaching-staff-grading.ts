@@ -174,4 +174,116 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
       suggestions,
     };
   });
+  const SuggestionParams = z.object({ id: z.string().uuid() }).strict();
+  const SuggestionDecision = z.object({ status: z.enum(["accepted", "rejected"]) }).strict();
+
+  // Acceptance records a teacher-approved answer score. It never publishes a grade.
+  api.patch("/teaching-staff-ai/grade-suggestions/:id", {
+    schema: { params: SuggestionParams, body: SuggestionDecision },
+  }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{
+      id: string; tenant_id: string; submission_answer_id: string; offering_id: string;
+      total_points: number; criterion_scores: unknown; maximum_points: number;
+      submission_status: string; rubric_id: string | null;
+    }[]>`
+      select gs.id, gs.tenant_id, gs.submission_answer_id, gs.offering_id,
+        gs.total_points::float8 as total_points, gs.criterion_scores,
+        aq.points::float8 as maximum_points, sub.status::text as submission_status,
+        coalesce(aq.rubric_id, a.rubric_id)::text as rubric_id
+      from public.ai_grade_suggestions gs
+      join public.submission_answers sa on sa.id=gs.submission_answer_id and sa.tenant_id=gs.tenant_id
+      join public.submissions sub on sub.id=sa.submission_id and sub.tenant_id=sa.tenant_id
+      join public.assessments a on a.id=sub.assessment_id and a.tenant_id=sub.tenant_id
+      join public.assessment_questions aq on aq.id=sa.assessment_question_id and aq.tenant_id=sa.tenant_id
+      where gs.id=\${request.params.id}::uuid
+        and gs.status='pending_review'
+        and gs.tenant_id=private.tenant_id()
+        and private.teaches_offering(gs.offering_id)
+      for update of gs
+    `;
+    const suggestion = rows[0];
+    if (!suggestion) throw new ApiError(404, "not_found", "A pending grading suggestion was not found in your assigned sections.");
+
+    if (request.body.status === "rejected") {
+      const rejected = await tx.$queryRaw<{ id: string }[]>`
+        update public.ai_grade_suggestions
+        set status='rejected', reviewed_by=\${request.user.sub}::uuid, reviewed_at=now()
+        where id=\${suggestion.id}::uuid and status='pending_review'
+        returning id
+      `;
+      if (!rejected[0]) throw new ApiError(409, "conflict", "This suggestion was already reviewed.");
+      return { id: suggestion.id, status: "rejected", scoreApplied: false, published: false };
+    }
+
+    if (suggestion.submission_status !== "submitted" ||
+        !Number.isFinite(suggestion.maximum_points) || suggestion.total_points > suggestion.maximum_points) {
+      throw new ApiError(409, "conflict", "The submission is no longer eligible for this suggested score.");
+    }
+
+    const existingScore = await tx.$queryRaw<{ submission_answer_id: string }[]>`
+      select submission_answer_id from public.answer_scores
+      where submission_answer_id=\${suggestion.submission_answer_id}::uuid
+        and tenant_id=\${suggestion.tenant_id}::uuid
+      for update
+    `;
+    if (existingScore.length) {
+      throw new ApiError(409, "conflict", "A teacher score already exists for this answer. Keep the existing score or use the manual grading workflow.");
+    }
+
+    const rawCriteria = Array.isArray(suggestion.criterion_scores)
+      ? suggestion.criterion_scores as Array<{ criterion_id?: unknown; points?: unknown; rationale?: unknown; quote?: unknown }>
+      : [];
+    const criteria = rawCriteria.map((item) => ({
+      id: typeof item.criterion_id === "string" ? item.criterion_id : "",
+      points: typeof item.points === "number" ? item.points : Number.NaN,
+      rationale: typeof item.rationale === "string" ? item.rationale : "",
+      quote: typeof item.quote === "string" ? item.quote : "",
+    }));
+    if (criteria.some((item) => !/^[0-9a-f-]{36}$/i.test(item.id) || !Number.isFinite(item.points) || item.points < 0)) {
+      throw new ApiError(409, "conflict", "The saved rubric evidence is invalid and cannot be accepted.");
+    }
+
+    if (suggestion.rubric_id) {
+      const allowed = await tx.$queryRaw<{ id: string; max_points: number }[]>`
+        select id::text as id, max_points::float8 as max_points
+        from public.rubric_criteria
+        where rubric_id=\${suggestion.rubric_id}::uuid and tenant_id=\${suggestion.tenant_id}::uuid
+      `;
+      const byId = new Map(allowed.map((item) => [item.id, item.max_points]));
+      if (criteria.length !== allowed.length ||
+          criteria.some((item) => !byId.has(item.id) || item.points > byId.get(item.id)!) ||
+          Math.abs(criteria.reduce((sum, item) => sum + item.points, 0) - suggestion.total_points) > 0.05) {
+        throw new ApiError(409, "conflict", "The saved rubric scores no longer match the assessment rubric.");
+      }
+    } else if (criteria.length) {
+      throw new ApiError(409, "conflict", "The suggestion contains rubric scores for an answer without a rubric.");
+    }
+
+    const feedback = criteria.map((item) =>
+      (item.rationale + (item.quote ? \` Evidence: "\${item.quote}"\` : "")).trim()
+    ).filter(Boolean).join("\\n");
+    await tx.$executeRaw`
+      insert into public.answer_scores
+        (submission_answer_id,tenant_id,points,is_correct,source,feedback,scored_by)
+      values (\${suggestion.submission_answer_id}::uuid,\${suggestion.tenant_id}::uuid,
+        \${suggestion.total_points},null,'ai_accepted',nullif(\${feedback},''),\${request.user.sub}::uuid)
+    `;
+    for (const item of criteria) {
+      await tx.$executeRaw`
+        insert into public.rubric_scores
+          (tenant_id,submission_answer_id,criterion_id,points,comment,source,scored_by)
+        values (\${suggestion.tenant_id}::uuid,\${suggestion.submission_answer_id}::uuid,
+          \${item.id}::uuid,\${item.points},nullif(\${item.rationale},''),'ai_accepted',\${request.user.sub}::uuid)
+      `;
+    }
+    const accepted = await tx.$queryRaw<{ id: string }[]>`
+      update public.ai_grade_suggestions
+      set status='accepted', reviewed_by=\${request.user.sub}::uuid, reviewed_at=now()
+      where id=\${suggestion.id}::uuid and status='pending_review'
+      returning id
+    `;
+    if (!accepted[0]) throw new ApiError(409, "conflict", "This suggestion was already reviewed.");
+    return { id: suggestion.id, status: "accepted", scoreApplied: true, published: false };
+  }));
+
 };
