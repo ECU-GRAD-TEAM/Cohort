@@ -24,6 +24,7 @@ import { studentOverviewRoutes } from "./routes/student-overview.ts";
 import { announcementRoutes } from "./routes/announcements.ts";
 import { communicationRoutes } from "./routes/communication.ts";
 import { campusRoutes } from "./routes/campus.ts";
+import { campusMapRoutes } from "./routes/campus-map.ts";
 import { careerRoutes } from "./routes/careers.ts";
 import { adminDirectoryRoutes } from "./routes/admin-directory.ts";
 
@@ -103,6 +104,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     await scope.register(announcementRoutes);
     await scope.register(communicationRoutes);
     await scope.register(campusRoutes);
+    await scope.register(campusMapRoutes);
     await scope.register(careerRoutes);
     await scope.register(adminDirectoryRoutes);
     await scope.register(catalogueRoutes);

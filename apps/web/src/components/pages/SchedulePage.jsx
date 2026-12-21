@@ -4,6 +4,8 @@ import {
   CalendarDays,
   CalendarPlus,
   Clock,
+  ChevronLeft,
+  ChevronRight,
   Download,
   LayoutGrid,
   Lock,
@@ -20,13 +22,18 @@ import { StatusBadge } from '../common/StatusBadge';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 const ALL_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DAY_DATE_MAP = {
-  Sun: '2026-11-15',
-  Mon: '2026-11-16',
-  Tue: '2026-11-17',
-  Wed: '2026-11-18',
-  Thu: '2026-11-19',
-};
+function localIsoDate(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+const DAY_DATE_MAP = Object.fromEntries(ALL_WEEKDAYS.map((day) => {
+  const date = new Date();
+  date.setDate(date.getDate() + ((ALL_WEEKDAYS.indexOf(day) - date.getDay() + 7) % 7));
+  return [day, localIsoDate(date)];
+}));
 
 function computeMinutesLabel(start, end) {
   const [sh, sm] = start.split(':').map(Number);
@@ -64,11 +71,7 @@ const TYPE_LABELS_AR = {
 
 function resolveAppointmentDate(apt) {
   if (apt.date) return apt.date.slice(0, 10);
-  const match = String(apt.slot || '').match(/Nov\s+(\d{1,2})/i);
-  if (match) {
-    return `2026-11-${match[1].padStart(2, '0')}`;
-  }
-  return '2026-11-17';
+  return localIsoDate(new Date());
 }
 
 const EVENT_TYPE_STYLES = {
@@ -106,8 +109,12 @@ export function SchedulePage() {
   const [viewMode, setViewMode] = useState('table');
 
   // Monthly calendar & student-only manual date state
-  const [selectedDate, setSelectedDate] = useState('2026-11-17');
-  const [personalDate, setPersonalDate] = useState('2026-11-18');
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedDate, setSelectedDate] = useState(() => localIsoDate(new Date()));
+  const [personalDate, setPersonalDate] = useState(() => localIsoDate(new Date()));
   const [personalTime, setPersonalTime] = useState('17:00');
   const [personalCategory, setPersonalCategory] = useState('Study Goal');
   const [personalTitle, setPersonalTitle] = useState('');
@@ -152,21 +159,24 @@ export function SchedulePage() {
     [courseFilter, dayFilter, roleSchedule, typeFilter]
   );
 
-  // Build November 2026 Monthly Calendar Matrix & Events
-  const novemberDays = useMemo(() => {
-    const firstWeekday = new Date(2026, 10, 1).getDay(); // 0 = Sun
-    const leadingBlanks = Array.from({ length: firstWeekday }, (_, i) => ({
-      key: `blank-${i}`,
-      empty: true,
-    }));
-    const days = Array.from({ length: 30 }, (_, idx) => {
+  // Calendar month is date-driven; users can move across academic terms without a fixed demo month.
+  const calendarDays = useMemo(() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstWeekday = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const leadingBlanks = Array.from({ length: firstWeekday }, (_, i) => ({ key: `blank-${i}`, empty: true }));
+    const days = Array.from({ length: daysInMonth }, (_, idx) => {
       const dayNum = idx + 1;
-      const iso = `2026-11-${String(dayNum).padStart(2, '0')}`;
-      const weekday = ALL_WEEKDAYS[new Date(2026, 10, dayNum).getDay()];
-      return { key: iso, empty: false, dayNum, iso, weekday };
+      const date = new Date(year, month, dayNum);
+      const iso = localIsoDate(date);
+      return { key: iso, empty: false, dayNum, iso, weekday: ALL_WEEKDAYS[date.getDay()] };
     });
     return [...leadingBlanks, ...days];
-  }, []);
+  }, [calendarMonth]);
+  const calendarMonthLabel = useMemo(() => new Intl.DateTimeFormat(lang === 'ar' ? 'ar' : 'en', {
+    month: 'long', year: 'numeric',
+  }).format(calendarMonth), [calendarMonth, lang]);
 
   const eventsByDate = useMemo(() => {
     const map = {};
@@ -300,13 +310,13 @@ export function SchedulePage() {
   };
 
   const handleExportICS = () => {
-    const dtStamp = '20261115T090000Z';
+    const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
     const lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
       'PRODID:-//Cohort LMS//Weekly Timetable//EN',
       ...rows.flatMap((row) => {
-        const ymd = (row.date || DAY_DATE_MAP[row.day] || '2026-11-15').replaceAll('-', '');
+        const ymd = (row.date || DAY_DATE_MAP[row.day] || localIsoDate(new Date())).replaceAll('-', '');
         const dtStart = `${ymd}T${row.start.replace(':', '')}00`;
         const dtEnd = `${ymd}T${row.end.replace(':', '')}00`;
         return [
@@ -365,13 +375,13 @@ export function SchedulePage() {
       ADV: { name: 'Academic Advising & Advisee Drop-ins', nameAr: 'الإرشاد الأكاديمي واستقبال الطلاب', enrolled: 12 },
     };
     const courseObj = data.courses.find((c) => c.id === newCourse) || EXTRA_COURSES[newCourse];
-    const mappedDate = DAY_DATE_MAP[newDay] || '2026-11-18';
+    const mappedDate = DAY_DATE_MAP[newDay] || localIsoDate(new Date());
     const cleanRoom = newLocation.trim() || 'Room B-214';
 
     const mappedSchedule = data.schedule.map((s) => ({
       id: s.id,
       course: s.courseCode,
-      date: s.date || DAY_DATE_MAP[s.day] || '2026-11-15',
+      date: s.date || DAY_DATE_MAP[s.day] || localIsoDate(new Date()),
       start: s.start,
       end: s.end,
       room: s.location,
@@ -858,7 +868,7 @@ export function SchedulePage() {
                 <CalendarDays className="h-5 w-5 text-[#B81104]" aria-hidden="true" />
                 <div>
                   <h2 className="text-sm sm:text-base font-extrabold text-[#302521]">
-                    {t('November 2026', 'نوفمبر ٢٠٢٦')}
+                    {calendarMonthLabel}
                   </h2>
                   <p className="text-[11px] text-[#6E645D]">
                     {t(
@@ -868,6 +878,15 @@ export function SchedulePage() {
                   </p>
                 </div>
               </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() - 1, 1))} aria-label={t('Previous month', 'الشهر السابق')} className="rounded-lg border border-[#E8E3D9] bg-white p-2 text-[#302521] hover:border-[#B81104]">
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button type="button" onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() + 1, 1))} aria-label={t('Next month', 'الشهر التالي')} className="rounded-lg border border-[#E8E3D9] bg-white p-2 text-[#302521] hover:border-[#B81104]">
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
 
             {/* Compact Legend */}
@@ -902,13 +921,13 @@ export function SchedulePage() {
                 ))}
               </div>
               <div className="grid grid-cols-7 gap-1">
-                {novemberDays.map((cell) => {
+                {calendarDays.map((cell) => {
                   if (cell.empty) {
                     return <div key={cell.key} className="h-12" />;
                   }
                   const dayEvents = eventsByDate[cell.iso] || [];
                   const isSelected = selectedDate === cell.iso;
-                  const isToday = cell.iso === '2026-11-15';
+                  const isToday = cell.iso === localIsoDate(new Date());
                   const hasPersonal = !isStaff && dayEvents.some((e) => e.kind === 'personal');
                   const dotKinds = Array.from(new Set(dayEvents.map((e) => e.kind))).slice(0, 4);
 
@@ -1036,8 +1055,6 @@ export function SchedulePage() {
                   <input
                     type="date"
                     value={personalDate}
-                    min="2026-11-01"
-                    max="2026-11-30"
                     onChange={(e) => setPersonalDate(e.target.value)}
                     aria-label={t('Personal event date', 'تاريخ الموعد الشخصي')}
                     className="rounded-xl border border-[#D6CFC1] bg-white px-2.5 py-1.5 text-xs tabular-nums"
@@ -1240,7 +1257,7 @@ export function SchedulePage() {
               'مطبوع من نظام كوهورت الجامعي · يشمل الجدول الأسبوعي المحاضرات والمعامل والسكاشن.'
             )}
           </span>
-          <span className="tabular-nums">2026-11-15</span>
+          <span className="tabular-nums">{localIsoDate(new Date())}</span>
         </div>
       </div>
     </section>

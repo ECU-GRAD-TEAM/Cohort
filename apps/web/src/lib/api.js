@@ -89,6 +89,7 @@ export function createApi(getToken, onUnauthorized) {
     careerRecords: () => request('GET', '/careers/records'),
     addCareerParticipation: (id, input) => request('POST', '/careers/applications/' + encodeURIComponent(id) + '/participation', null, input),
     issueCareerCertificate: (id, input) => request('POST', '/careers/applications/' + encodeURIComponent(id) + '/certificates', null, input),
+    campusMap: () => request('GET', '/campus/map'),
     lostFoundItems: () => request('GET', '/campus/lost-found'),
     createLostFoundItem: (input) => request('POST', '/campus/lost-found', null, input),
     updateLostFoundStatus: (id, status) => request('PATCH', `/campus/lost-found/${encodeURIComponent(id)}/status`, null, { status }),
