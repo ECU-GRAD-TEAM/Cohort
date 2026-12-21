@@ -1,13 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCohort } from '../../context/CohortContext';
-import { supabase } from '../../lib/supabase';
 
-const dateLabel = (value, lang) => value ? new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en', { dateStyle: 'medium' }).format(new Date(value)) : '—';
+const dateLabel = (value, lang) => value
+  ? new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en', { dateStyle: 'medium' }).format(new Date(value))
+  : '—';
+
+const STATUS_LABELS = {
+  open: ['Open', 'مفتوح'], claimed: ['Claimed', 'تمت المطالبة'],
+  returned: ['Returned', 'تم التسليم'], closed: ['Closed', 'مغلق'],
+};
 
 export function LostFoundPage() {
-  const { t, lang, profile, showToast } = useCohort();
+  const { t, lang, profile, api, showToast, navigate } = useCohort();
   const [items, setItems] = useState([]);
   const [kind, setKind] = useState('lost');
+  const [filter, setFilter] = useState('all');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('');
@@ -15,45 +22,39 @@ export function LostFoundPage() {
   const [occurredAt, setOccurredAt] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [actionId, setActionId] = useState('');
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    const { data, error: failure } = await supabase.from('lost_and_found')
-      .select('item_id,item_kind,title,description,category,building_name,location_text,occurred_at,status,created_at')
-      .order('created_at', { ascending: false });
-    if (failure) setError(failure.message);
-    else setItems(data ?? []);
-    setLoading(false);
-  }, []);
+    try {
+      setItems(await api.lostFoundItems());
+    } catch (failure) {
+      setError(failure.message || t('Could not load campus reports.', 'تعذر تحميل بلاغات الحرم الجامعي.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [api, t]);
 
   useEffect(() => { load(); }, [load]);
+
+  const visibleItems = useMemo(() => filter === 'all' ? items : items.filter((item) => item.item_kind === filter), [filter, items]);
 
   async function submit(event) {
     event.preventDefault();
     if (title.trim().length < 3 || description.trim().length < 8 || location.trim().length < 2) {
-      setError(t('Add a clear title, description and location.', 'أدخل عنواناً ووصفاً وموقعاً واضحاً.'));
+      setError(t('Add a clear title, description and location.', 'أضف عنواناً ووصفاً وموقعاً واضحاً.'));
       return;
     }
     setSaving(true);
     setError('');
     try {
-      // Tenant identity is read from the signed-in user's own RLS-protected profile row.
-      const { data: account, error: accountError } = await supabase.from('users')
-        .select('tenant_id').eq('id', profile.id).single();
-      if (accountError) throw accountError;
-      const { error: insertError } = await supabase.from('lost_items').insert({
-        tenant_id: account.tenant_id,
-        kind,
-        title: title.trim(),
-        description: description.trim(),
-        category: category.trim() || null,
-        location_text: location.trim(),
-        occurred_at: occurredAt ? new Date(occurredAt).toISOString() : null,
-        reporter_id: profile.id,
+      await api.createLostFoundItem({
+        kind, title: title.trim(), description: description.trim(),
+        category: category.trim() || null, location: location.trim(),
+        occurredAt: occurredAt ? new Date(occurredAt).toISOString() : null,
       });
-      if (insertError) throw insertError;
       setTitle(''); setDescription(''); setCategory(''); setLocation(''); setOccurredAt('');
       showToast(t('Your report has been submitted.', 'تم إرسال بلاغك.'));
       await load();
@@ -64,37 +65,82 @@ export function LostFoundPage() {
     }
   }
 
+  async function contactReporter(item) {
+    setActionId(item.item_id);
+    try {
+      const channel = await api.startDirectChannel(item.reporter_id);
+      navigate('messages', { chatThread: channel.id });
+    } catch (failure) {
+      showToast(failure.message || t('This reporter cannot be contacted.', 'لا يمكن التواصل مع صاحب البلاغ.'));
+    } finally {
+      setActionId('');
+    }
+  }
+
+  async function updateStatus(item, status) {
+    setActionId(item.item_id);
+    try {
+      await api.updateLostFoundStatus(item.item_id, status);
+      showToast(t('Report status updated.', 'تم تحديث حالة البلاغ.'));
+      await load();
+    } catch (failure) {
+      showToast(failure.message || t('Could not update this report.', 'تعذر تحديث البلاغ.'));
+    } finally {
+      setActionId('');
+    }
+  }
+
   return <section className="page-enter space-y-6">
     <header>
       <p className="text-xs font-bold uppercase tracking-widest text-[#B81104]">{t('Campus services', 'خدمات الحرم الجامعي')}</p>
       <h1 className="mt-1 text-2xl font-extrabold text-[#302521]">{t('Lost & found', 'المفقودات والمعثورات')}</h1>
-      <p className="mt-2 text-sm text-[#6E645D]">{t('Browse campus reports and submit a lost or found item. Reports are visible to authenticated members of your university.', 'تصفح البلاغات وأرسل بلاغاً عن غرض مفقود أو تم العثور عليه. البلاغات متاحة لأعضاء جامعتك المسجلين.')}</p>
+      <p className="mt-2 text-sm text-[#6E645D]">{t('Report a lost or found item, browse campus reports, and contact the reporter securely through Cohort messages.', 'أبلغ عن غرض مفقود أو تم العثور عليه، وتصفح البلاغات وتواصل مع صاحب البلاغ بأمان عبر رسائل Cohort.')}</p>
     </header>
     {error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p> : null}
-    <form onSubmit={submit} className="rounded-2xl border border-[#E8E3D9] bg-white p-5 space-y-3">
+    <form onSubmit={submit} className="space-y-3 rounded-2xl border border-[#E8E3D9] bg-white p-5">
       <h2 className="font-bold">{t('Submit a report', 'إرسال بلاغ')}</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-semibold">{t('Report type', 'نوع البلاغ')}
-          <select value={kind} onChange={e => setKind(e.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm">
+          <select value={kind} onChange={(event) => setKind(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm">
             <option value="lost">{t('I lost an item', 'فقدت غرضاً')}</option><option value="found">{t('I found an item', 'عثرت على غرض')}</option>
           </select>
         </label>
-        <label className="text-xs font-semibold">{t('Title', 'العنوان')}<input required maxLength={120} value={title} onChange={e => setTitle(e.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm"/></label>
-        <label className="text-xs font-semibold">{t('Category (optional)', 'الفئة (اختياري)')}<input maxLength={80} value={category} onChange={e => setCategory(e.target.value)} placeholder={t('e.g. Electronics', 'مثال: إلكترونيات')} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm"/></label>
-        <label className="text-xs font-semibold">{t('Location', 'الموقع')}<input required maxLength={180} value={location} onChange={e => setLocation(e.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm"/></label>
-        <label className="text-xs font-semibold">{t('Date (optional)', 'التاريخ (اختياري)')}<input type="datetime-local" value={occurredAt} onChange={e => setOccurredAt(e.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm"/></label>
+        <label className="text-xs font-semibold">{t('Title', 'العنوان')}<input required minLength={3} maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm" /></label>
+        <label className="text-xs font-semibold">{t('Category (optional)', 'الفئة (اختياري)')}<input maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} placeholder={t('e.g. Electronics', 'مثال: إلكترونيات')} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm" /></label>
+        <label className="text-xs font-semibold">{t('Location', 'الموقع')}<input required minLength={2} maxLength={180} value={location} onChange={(event) => setLocation(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm" /></label>
+        <label className="text-xs font-semibold">{t('Date (optional)', 'التاريخ (اختياري)')}<input type="datetime-local" value={occurredAt} onChange={(event) => setOccurredAt(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm" /></label>
       </div>
-      <label className="block text-xs font-semibold">{t('Description', 'الوصف')}<textarea required rows={3} maxLength={1500} value={description} onChange={e => setDescription(e.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm"/></label>
-      <button disabled={saving} className="min-h-11 rounded-xl bg-[#B81104] px-5 py-2 text-sm font-bold text-white disabled:opacity-50">{saving ? t('Submitting…', 'جارٍ الإرسال…') : t('Submit report', 'إرسال البلاغ')}</button>
+      <label className="block text-xs font-semibold">{t('Description', 'الوصف')}<textarea required minLength={8} rows={3} maxLength={1500} value={description} onChange={(event) => setDescription(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E8E3D9] p-3 text-sm" /></label>
+      <button type="submit" disabled={saving} className="min-h-11 rounded-xl bg-[#B81104] px-5 py-2 text-sm font-bold text-white disabled:opacity-50">{saving ? t('Submitting…', 'جارٍ الإرسال…') : t('Submit report', 'إرسال البلاغ')}</button>
     </form>
-    <div className="flex items-center justify-between"><h2 className="font-bold">{t('Recent campus reports', 'أحدث بلاغات الحرم')}</h2><button onClick={load} disabled={loading} className="text-xs font-bold text-[#B81104]">{t('Refresh', 'تحديث')}</button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="font-bold">{t('Campus reports', 'بلاغات الحرم الجامعي')}</h2>
+      <div className="flex gap-2">
+        <select aria-label={t('Filter reports', 'تصفية البلاغات')} value={filter} onChange={(event) => setFilter(event.target.value)} className="rounded-lg border border-[#E8E3D9] bg-white px-3 py-2 text-xs">
+          <option value="all">{t('All reports', 'كل البلاغات')}</option><option value="lost">{t('Lost', 'مفقود')}</option><option value="found">{t('Found', 'معثور عليه')}</option>
+        </select>
+        <button type="button" onClick={load} disabled={loading} className="text-xs font-bold text-[#B81104]">{t('Refresh', 'تحديث')}</button>
+      </div>
+    </div>
     {loading ? <p role="status" className="text-sm text-[#6E645D]">{t('Loading reports…', 'جارٍ تحميل البلاغات…')}</p> : null}
-    {!loading && !items.length ? <p className="rounded-xl border border-dashed border-[#D8CFC2] bg-white p-6 text-center text-sm text-[#6E645D]">{t('No reports have been posted yet.', 'لا توجد بلاغات منشورة بعد.')}</p> : null}
-    <div className="grid gap-3 md:grid-cols-2">{items.map(item => <article key={item.item_id} className="rounded-xl border border-[#E8E3D9] bg-white p-4">
-      <div className="flex justify-between gap-2"><span className="rounded-full bg-[#FFF4D4] px-2 py-1 text-xs font-bold">{item.item_kind === 'lost' ? t('Lost', 'مفقود') : t('Found', 'معثور عليه')}</span><span className="text-xs text-[#6E645D]">{item.status}</span></div>
-      <h3 className="mt-2 font-bold">{item.title}</h3><p className="mt-1 text-sm text-[#6E645D]">{item.description}</p>
-      <p className="mt-2 text-xs text-[#6E645D]">{[item.building_name, item.location_text, dateLabel(item.occurred_at, lang)].filter(Boolean).join(' · ')}</p>
-      {item.category ? <p className="mt-1 text-xs text-[#6E645D]">{item.category}</p> : null}
-    </article>)}</div>
+    {!loading && !visibleItems.length ? <p className="rounded-xl border border-dashed border-[#D8CFC2] bg-white p-6 text-center text-sm text-[#6E645D]">{t('No reports match this filter.', 'لا توجد بلاغات مطابقة لهذا الاختيار.')}</p> : null}
+    <div className="grid gap-3 md:grid-cols-2">{visibleItems.map((item) => {
+      const ownItem = item.reporter_id === profile.id;
+      const statusLabel = STATUS_LABELS[item.status] || STATUS_LABELS.open;
+      return <article key={item.item_id} className="rounded-xl border border-[#E8E3D9] bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-[#FFF4D4] px-2 py-1 text-xs font-bold">{item.item_kind === 'lost' ? t('Lost', 'مفقود') : t('Found', 'معثور عليه')}</span><span className="text-xs text-[#6E645D]">{t(statusLabel[0], statusLabel[1])}</span></div>
+        <h3 className="mt-2 font-bold">{item.title}</h3><p className="mt-1 whitespace-pre-wrap text-sm text-[#6E645D]">{item.description}</p>
+        <p className="mt-2 text-xs text-[#6E645D]">{[item.building_name, item.location_text, dateLabel(item.occurred_at, lang)].filter(Boolean).join(' · ')}</p>
+        {item.category ? <p className="mt-1 text-xs text-[#6E645D]">{item.category}</p> : null}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {!ownItem ? <button type="button" disabled={actionId === item.item_id} onClick={() => contactReporter(item)} className="rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Contact reporter', 'تواصل مع صاحب البلاغ')}</button> : <>
+            <span className="self-center text-xs text-[#6E645D]">{t('Your report', 'بلاغك')}</span>
+            <select aria-label={t('Update report status', 'تحديث حالة البلاغ')} disabled={actionId === item.item_id} value={item.status} onChange={(event) => updateStatus(item, event.target.value)} className="rounded-lg border border-[#E8E3D9] px-2 py-2 text-xs">
+              {Object.entries(STATUS_LABELS).map(([value, labels]) => <option key={value} value={value}>{t(labels[0], labels[1])}</option>)}
+            </select>
+          </>}
+        </div>
+      </article>;
+    })}</div>
   </section>;
 }
