@@ -1182,6 +1182,69 @@ end;
 $$;
 reset role;
 
+-- Teaching preparation drafts are private to the instructor assigned to the section.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000002", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_draft uuid;
+begin
+  insert into public.teaching_preparation_drafts(tenant_id,instructor_id,section_id,topic,duration_minutes,language,content)
+  values (private.tenant_id(),auth.uid(),'20000000-0000-4000-8000-000000000021','Cell transport',60,'en',
+    '{"session_title":"Cell transport","objectives":["Explain membrane transport"],"agenda":[{"minutes":30,"activity":"Concept introduction"},{"minutes":30,"activity":"Group activity"}],"activities":["Think pair share"],"understanding_checks":["Exit ticket"],"preparation_notes":[],"limitations":[]}'::jsonb)
+  returning id into v_draft;
+  perform set_config('smoke.teaching_draft_id',v_draft::text,true);
+  update public.teaching_preparation_drafts set content=jsonb_set(content,'{session_title}','"Revised cell transport"'::jsonb)
+    where id=v_draft;
+  update public.teaching_preparation_drafts set status='archived' where id=v_draft;
+  update public.teaching_preparation_drafts set status='draft' where id=v_draft;
+  assert (select status from public.teaching_preparation_drafts where id=v_draft)='archived',
+    'an instructor can save and archive their assigned-section preparation draft, but cannot reopen it';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.teaching_preparation_drafts)=0,
+    'students cannot read instructor preparation drafts';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.teaching_preparation_drafts)=0,
+    'an unassigned administrator cannot read another instructor private preparation draft';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.teaching_preparation_drafts)=0,
+    'a user at another university cannot read instructor preparation drafts';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000007", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.audit_log where table_name='teaching_preparation_drafts'
+    and record_id=current_setting('smoke.teaching_draft_id') and action in ('insert','update')) >= 3,
+    'teaching preparation draft creation, edits and archiving are audited';
+end;
+$$;
+reset role;
+
 select ok(true, 'All smoke tests passed');
 select * from finish();
 

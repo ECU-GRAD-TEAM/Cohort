@@ -1047,12 +1047,20 @@ class TeachingPreparationAgendaItem(BaseModel):
     activity: str = Field(min_length=3, max_length=1000)
 
 
+class TeachingPreparationContentItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["mini_lecture", "worked_example", "student_handout", "discussion_prompt"]
+    title: str = Field(min_length=3, max_length=180)
+    content: str = Field(min_length=20, max_length=2400)
+
+
 class TeachingPreparationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_title: str = Field(min_length=3, max_length=240)
     objectives: list[str] = Field(min_length=1, max_length=8)
     agenda: list[TeachingPreparationAgendaItem] = Field(min_length=2, max_length=10)
     activities: list[str] = Field(min_length=1, max_length=8)
+    teaching_content: list[TeachingPreparationContentItem] = Field(min_length=2, max_length=6)
     understanding_checks: list[str] = Field(min_length=1, max_length=8)
     preparation_notes: list[str] = Field(default_factory=list, max_length=8)
     limitations: list[str] = Field(default_factory=list, max_length=8)
@@ -1073,8 +1081,11 @@ async def staff_teaching_preparation(
         "claims. Do not invent required readings, policies, deadlines, or resources. If published materials "
         "are absent, state that in preparation_notes and create activities that do not depend on unavailable "
         "materials. Produce measurable learning objectives, a timed agenda whose total is close to the "
-        "requested duration, inclusive active-learning activities, formative checks for understanding, and "
-        "practical instructor preparation notes. Do not create or publish an assessment or claim this plan is "
+        "requested duration, inclusive active-learning activities, and 2-6 reusable teaching-content blocks "
+        "chosen from mini_lecture, worked_example, student_handout, and discussion_prompt. Ground course-specific "
+        "content in the supplied published materials; label generic examples as illustrative when source detail is "
+        "missing. Also provide formative checks for understanding and practical instructor preparation notes. "
+        "Do not invent citations, required readings, or course policies. Do not create or publish an assessment or claim this plan is "
         "official. Return one JSON object matching the requested response fields exactly. "
         f"Write all content in {'Arabic' if payload.language == 'ar' else 'English'}."
     )

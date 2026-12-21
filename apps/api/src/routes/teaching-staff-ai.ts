@@ -32,6 +32,22 @@ const StaffResponse = z.object({
 export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
   const api = app.withTypeProvider<ZodTypeProvider>();
 
+  api.get("/teaching-staff-ai/sections", async (request) => request.withDb(async (tx) => {
+    const sections = await tx.$queryRaw<Array<{ section_id: string; section_code: string; offering_id: string;
+      course_code: string; course_title: string; term_code: string | null }>>`
+      select s.id::text as section_id,s.code as section_code,o.id::text as offering_id,
+        c.code as course_code,c.title as course_title,t.code as term_code
+      from public.section_instructors si
+      join public.sections s on s.id=si.section_id and s.tenant_id=si.tenant_id
+      join public.course_offerings o on o.id=s.offering_id and o.tenant_id=s.tenant_id
+      join public.courses c on c.id=o.course_id and c.tenant_id=o.tenant_id
+      left join public.terms t on t.id=o.term_id and t.tenant_id=o.tenant_id
+      where si.user_id=${request.user.sub}::uuid and si.tenant_id=(select private.tenant_id())
+      order by c.code,s.code limit 200`;
+    return { sections: sections.map((section) => ({ id: section.section_id, code: section.section_code,
+      offeringId: section.offering_id, courseCode: section.course_code, courseTitle: section.course_title, term: section.term_code })) };
+  }));
+
   api.post("/teaching-staff-ai/chat", { schema: { body: ChatBody } }, async (request) => {
     const serviceUrl = (process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL);
     const internalKey = (process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY);
@@ -403,6 +419,10 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
     objectives: z.array(z.string().min(3).max(500)).min(1).max(8),
     agenda: z.array(z.object({ minutes: z.number().int().min(1).max(180), activity: z.string().min(3).max(1000) }).strict()).min(2).max(10),
     activities: z.array(z.string().min(3).max(1000)).min(1).max(8),
+    teaching_content: z.array(z.object({
+      type: z.enum(["mini_lecture", "worked_example", "student_handout", "discussion_prompt"]),
+      title: z.string().min(3).max(180), content: z.string().min(20).max(2400),
+    }).strict()).max(6).default([]),
     understanding_checks: z.array(z.string().min(3).max(500)).min(1).max(8),
     preparation_notes: z.array(z.string().min(3).max(500)).max(8),
     limitations: z.array(z.string().min(3).max(500)).max(8),
@@ -443,9 +463,53 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
     if (!upstream.ok) throw new ApiError(502, "internal", "The teaching preparation service could not complete the request.");
     const parsed = TeachingPreparationResponse.safeParse(await upstream.json());
     if (!parsed.success) throw new ApiError(502, "internal", "The teaching preparation service returned an invalid response.");
-    return { ...parsed.data, course: { code: prepared[0].course_code, title: prepared[0].course_title },
-      limitations: [...parsed.data.limitations, "This is an AI-generated preparation draft. Review it against the official syllabus and your teaching context before use."] };
+    const draft = await request.withDb((tx) => tx.$queryRaw<{ id: string }[]>`
+      insert into public.teaching_preparation_drafts(tenant_id,instructor_id,section_id,topic,duration_minutes,language,content,status)
+      select (select private.tenant_id()),${request.user.sub}::uuid,s.id,${request.body.topic},${request.body.durationMinutes},
+        ${request.body.language},${JSON.stringify(parsed.data)}::jsonb,'draft'
+      from public.sections s join public.section_instructors si on si.section_id=s.id and si.tenant_id=s.tenant_id
+      where s.id=${request.body.sectionId}::uuid and s.tenant_id=(select private.tenant_id())
+        and si.user_id=${request.user.sub}::uuid returning id::text as id`);
+    if (!draft[0]) throw new ApiError(409, "conflict", "Your teaching assignment changed before the preparation draft could be saved.");
+    return { draftId: draft[0].id, ...parsed.data, course: { code: prepared[0].course_code, title: prepared[0].course_title },
+      limitations: [...parsed.data.limitations.slice(0, 7), "This is an AI-generated preparation draft. Review it against the official syllabus and your teaching context before use."] };
   });
+
+  const PreparationDraftParams = z.object({ id: z.string().uuid() }).strict();
+  const PreparationDraftUpdateBody = z.object({ content: TeachingPreparationResponse.optional(), status: z.enum(["archived"]).optional() })
+    .strict().refine((value) => Object.keys(value).length > 0, "Provide draft content or archive the draft.");
+
+  api.get("/teaching-staff-ai/teaching-preparations", async (request) => request.withDb(async (tx) => {
+    const drafts = await tx.$queryRaw<Array<{ id: string; section_id: string; section_code: string; course_code: string;
+      course_title: string; topic: string; duration_minutes: number; language: string; content: unknown;
+      status: string; created_at: Date; updated_at: Date }>>`
+      select d.id::text as id,d.section_id::text as section_id,s.code as section_code,c.code as course_code,
+        c.title as course_title,d.topic,d.duration_minutes,d.language,d.content,d.status,d.created_at,d.updated_at
+      from public.teaching_preparation_drafts d
+      join public.sections s on s.id=d.section_id and s.tenant_id=d.tenant_id
+      join public.course_offerings o on o.id=s.offering_id and o.tenant_id=s.tenant_id
+      join public.courses c on c.id=o.course_id and c.tenant_id=o.tenant_id
+      where d.tenant_id=(select private.tenant_id()) and d.instructor_id=${request.user.sub}::uuid
+      order by d.updated_at desc limit 100`;
+    return { drafts: drafts.map((draft) => ({ ...draft,
+      created_at: draft.created_at.toISOString(), updated_at: draft.updated_at.toISOString(),
+    })) };
+  }));
+
+  api.patch("/teaching-staff-ai/teaching-preparations/:id", { schema: { params: PreparationDraftParams, body: PreparationDraftUpdateBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string; status: string }[]>`
+      update public.teaching_preparation_drafts d set
+        content=case when ${request.body.content !== undefined} then ${request.body.content ? JSON.stringify(request.body.content) : null}::jsonb else d.content end,
+        status=case when ${request.body.status === 'archived'} then 'archived' else d.status end,
+        updated_at=now()
+      where d.id=${request.params.id}::uuid and d.tenant_id=(select private.tenant_id())
+        and d.instructor_id=${request.user.sub}::uuid and d.status='draft'
+        and exists (select 1 from public.section_instructors si where si.section_id=d.section_id
+          and si.tenant_id=d.tenant_id and si.user_id=${request.user.sub}::uuid)
+      returning d.id::text as id,d.status`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "Editable teaching preparation draft not found.");
+    return rows[0];
+  }));
 
 
   const FrequentQuestionsBody = z.object({ sectionId: z.string().uuid(), language: z.enum(["en", "ar"]).default("en") }).strict();

@@ -19,6 +19,7 @@ import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
 import { MarkdownText } from '../common/MarkdownText';
 import { PreviewTag } from '../common/PreviewTag';
 import { StudyCompanion } from './StudyCompanion';
+import { TeachingPreparationWorkspace } from './TeachingPreparationWorkspace';
 
 const FILTER_MODES = [
   { id: 'General', labelEn: 'General University', labelAr: 'عام (الجامعة)' },
@@ -1078,6 +1079,8 @@ export function AssistantPage() {
             </div>
           </div>
         ) : null}
+
+        {isStaff ? <TeachingPreparationWorkspace /> : null}
 
         {!isStaff ? (
           <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-2">
