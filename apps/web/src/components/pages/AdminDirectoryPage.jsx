@@ -17,7 +17,7 @@ import { parseCSV, validateRecord } from '../../utils/validation';
 import { downloadSafeCsv } from '../../utils/exportCsv';
 
 const ROLE_FILTER_OPTIONS = ['All', 'Student', 'Academic Staff', 'Administrator'];
-const LIFECYCLE_OPTIONS = ['All', 'Active', 'Admitted', 'Graduated', 'Archived'];
+const LIFECYCLE_OPTIONS = ['All', 'Active', 'Invited', 'Suspended', 'Graduated', 'Archived'];
 
 const SAMPLE_CSV = `name,email,category,department,room
 Dr. Nadia Farouk,n.farouk@cohort.edu,Academic Staff,Computer Science,Eng Bldg · Room B-225
@@ -27,6 +27,10 @@ export function AdminDirectoryPage() {
   const { lang, t, data, setData, showToast, logAudit, navigate, api } = useCohort();
   const [directoryStatus, setDirectoryStatus] = useState('loading');
   const [directoryError, setDirectoryError] = useState('');
+  const [availableRoles, setAvailableRoles] = useState([]);
+  const [selectedRoleId, setSelectedRoleId] = useState('');
+  const [roleActionError, setRoleActionError] = useState('');
+  const [roleActionBusy, setRoleActionBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -42,6 +46,38 @@ export function AdminDirectoryPage() {
     });
     return () => { active = false; };
   }, [api, setData]);
+  useEffect(() => {
+    let active = true;
+    api.adminRoles().then((result) => { if (active) setAvailableRoles(result); })
+      .catch((error) => { if (active) setRoleActionError(error?.message || 'Could not load assignable roles.'); });
+    return () => { active = false; };
+  }, [api]);
+
+  const refreshDirectory = async () => {
+    const result = await api.adminDirectory();
+    setData((previous) => ({ ...previous, directoryUsers: result.users }));
+  };
+  const assignRole = async (userId) => {
+    if (!selectedRoleId || roleActionBusy) return;
+    setRoleActionBusy(true); setRoleActionError('');
+    try {
+      await api.assignAdminRole(userId, selectedRoleId);
+      await refreshDirectory(); setSelectedRoleId('');
+      showToast(t('Role assigned and recorded in the audit log.', 'Role assigned.'));
+    } catch (error) { setRoleActionError(error?.message || 'Could not assign this role.'); }
+    finally { setRoleActionBusy(false); }
+  };
+  const revokeRole = async (userId, assignmentId) => {
+    if (roleActionBusy) return;
+    setRoleActionBusy(true); setRoleActionError('');
+    try {
+      await api.revokeAdminRole(userId, assignmentId);
+      await refreshDirectory();
+      showToast(t('Role revoked and recorded in the audit log.', 'Role revoked.'));
+    } catch (error) { setRoleActionError(error?.message || 'Could not revoke this role.'); }
+    finally { setRoleActionBusy(false); }
+  };
+
   const [activeTab, setActiveTab] = useState('users');
 
   // Users & Roles state
@@ -850,48 +886,25 @@ export function AdminDirectoryPage() {
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#6E645D]">
                 {t('Role & Secondary Responsibility', 'الدور والصلاحيات')}
               </h3>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="insp-role" className="block text-xs font-bold text-[#6E645D] mb-1">
-                    {t('Primary Role', 'الدور الأساسي')}
-                  </label>
-                  <select
-                    id="insp-role"
-                    disabled
-                    value={inspectedUser.category}
-                    onChange={(e) =>
-                      updateSingleUser(inspectedUser.id, { category: e.target.value }, 'Role Reassigned')
-                    }
-                    className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold"
-                  >
-                    <option value="Student">Student</option>
-                    <option value="Academic Staff">Academic Staff</option>
-                    <option value="Administrator">Administrator</option>
-                  </select>
+              <div className="space-y-3">
+                <p className="text-xs text-[#6E645D]">{t('Account category', 'Account category')}: <strong>{inspectedUser.category}</strong></p>
+                <div className="flex flex-wrap gap-2">
+                  {(inspectedUser.roleAssignments || []).map((assignment) => (
+                    <span key={assignment.assignmentId} className="inline-flex items-center gap-2 rounded-full border border-[#E8E3D9] bg-white px-3 py-1 text-xs font-semibold">
+                      {assignment.key}
+                      <button type="button" disabled={roleActionBusy} onClick={() => revokeRole(inspectedUser.id, assignment.assignmentId)} className="font-bold text-[#B81104] disabled:opacity-40" aria-label={t('Revoke role', 'Revoke role')}>?</button>
+                    </span>
+                  ))}
+                  {!(inspectedUser.roleAssignments || []).length ? <span className="text-xs text-[#8A8178]">{t('No active university roles.', 'No active university roles.')}</span> : null}
                 </div>
-                <div>
-                  <label htmlFor="insp-sec-role" className="block text-xs font-bold text-[#6E645D] mb-1">
-                    {t('Secondary Scope', 'الدور الإضافي')}
-                  </label>
-                  <select
-                    id="insp-sec-role"
-                    disabled
-                    value={inspectedUser.secondaryRole || ''}
-                    onChange={(e) =>
-                      updateSingleUser(
-                        inspectedUser.id,
-                        { secondaryRole: e.target.value },
-                        'Secondary Role Updated'
-                      )
-                    }
-                    className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold"
-                  >
-                    <option value="">{t('None', 'بدون')}</option>
-                    <option value="Academic Advisor">Academic Advisor</option>
-                    <option value="Lab Supervisor">Lab Supervisor</option>
-                    <option value="Exam Committee">Exam Committee</option>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <select value={selectedRoleId} onChange={(e) => setSelectedRoleId(e.target.value)} className="min-h-[40px] flex-1 rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs font-bold">
+                    <option value="">{t('Select a role to assign', 'Select a role to assign')}</option>
+                    {availableRoles.filter((role) => !(inspectedUser.roleAssignments || []).some((item) => item.roleId === role.id)).map((role) => <option key={role.id} value={role.id}>{role.name} ({role.key})</option>)}
                   </select>
+                  <button type="button" disabled={!selectedRoleId || roleActionBusy} onClick={() => assignRole(inspectedUser.id)} className="min-h-[40px] rounded-xl bg-[#B81104] px-4 text-xs font-bold text-white disabled:opacity-40">{roleActionBusy ? t('Saving?', 'Saving?') : t('Assign role', 'Assign role')}</button>
                 </div>
+                {roleActionError ? <p role="alert" className="text-xs font-semibold text-[#9E1C0E]">{roleActionError}</p> : null}
               </div>
             </div>
 
