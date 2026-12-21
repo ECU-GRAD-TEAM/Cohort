@@ -632,40 +632,6 @@ export function MessagesPage() {
     }
   }, [newestMessageId, currentChannel?.id]);
 
-  const quickReplies = useMemo(
-    () =>
-      isAdminOrStaff
-        ? [
-            t(
-              'Your course registration plan has been reviewed and approved.',
-              'تمت مراجعة واعتماد خطة تسجيل المقررات الخاصة بك.'
-            ),
-            t(
-              'Please drop by office hours (Tue/Thu 14:00–16:00, Room B-214) to discuss your progress.',
-              'يرجى الحضور خلال الساعات المكتبية لمناقشة تقدمك الدراسي.'
-            ),
-            t(
-              'Reminder: Lab rubric and starter files are posted in Course Materials.',
-              'تذكير: معايير التقييم وملفات المعمل متاحة في المواد الدراسية.'
-            ),
-          ]
-        : [
-            t(
-              'Can we review my 7-course registration plan?',
-              'هل يمكننا مراجعة خطة تسجيل الـ ٧ مقررات؟'
-            ),
-            t(
-              'I have a question about the upcoming lab deadline.',
-              'لدي استفسار بخصوص موعد تسليم المعمل القادم.'
-            ),
-            t(
-              'Are office hours open this Tuesday?',
-              'هل الساعات المكتبية متاحة يوم الثلاثاء؟'
-            ),
-          ],
-    [isStaff, t]
-  );
-
   const sendMessageText = async (rawText, attachedTag = '', replyToId = null) => {
     const clean = rawText.trim();
     if (!clean || !currentChannel) return false;
@@ -793,17 +759,6 @@ export function MessagesPage() {
                 ? t('Advisees, Courses, Academic Staff & Admin Chats', 'طلاب الإرشاد والمقررات والزملاء والإدارة')
                 : t('Academic Advisor, Courses, Staff & Peer Chats', 'المرشد الأكاديمي والمقررات وهيئة التدريس والأفراد')}
           </h1>
-          <p className="text-xs sm:text-sm text-[#6E645D] mt-1">
-            {isStaff
-              ? t(
-                  'Respond to advisees, TAs, colleagues, and course channels.',
-                  'متابعة طلاب الإرشاد والمعيدين والزملاء وقنوات المقررات.'
-                )
-              : t(
-                  'Default channel connects directly to your Academic Advisor.',
-                  'القناة الافتراضية متصلة بمرشدك الأكاديمي.'
-                )}
-          </p>
         </div>
 
         <span className="self-start inline-flex items-center gap-1.5 rounded-xl border border-[#E8E3D9] bg-white px-3.5 py-2 text-xs font-bold text-[#302521]">
@@ -1196,20 +1151,6 @@ export function MessagesPage() {
 
           <div className="pt-3 border-t border-[#EFE7DA] space-y-2.5">
             {replyTarget ? <div className="flex items-start justify-between gap-3 rounded-xl border border-[#E9DBA9] bg-[#FFFACD]/60 p-2.5"><div className="min-w-0"><p className="text-[10px] font-extrabold text-[#960D03]">{t('Replying to', 'ردًا على')} {replyTarget.sender}</p><p className="truncate text-xs text-[#302521]">{replyTarget.text}</p></div><button type="button" onClick={() => setReplyTarget(null)} className="shrink-0 text-[10px] font-bold text-[#960D03] underline">{t('Cancel', 'إلغاء')}</button></div> : null}
-            {/* Role-specific quick replies */}
-            <div className="flex flex-wrap gap-1.5">
-              {quickReplies.map((reply) => (
-                <button
-                  key={reply}
-                  type="button"
-                  onClick={() => setDraft(reply)}
-                  className="rounded-full border border-[#E9DBA9] bg-[#FFFACD]/60 px-3 py-1 text-[11px] font-semibold text-[#302521] hover:bg-[#FFFACD] text-start transition"
-                >
-                  {reply}
-                </button>
-              ))}
-            </div>
-
             <form onSubmit={handleSend} className="flex flex-wrap sm:flex-nowrap gap-2">
               <div className="flex items-center gap-1.5 rounded-2xl border border-[#E5DCCF] bg-[#FCFBF6] px-2.5 py-2 shrink-0">
                 <Paperclip className="w-3.5 h-3.5 text-[#B81104]" aria-hidden="true" />
