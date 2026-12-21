@@ -15,6 +15,9 @@ export function TeachingPerformanceInsights() {
   const [prepLoading, setPrepLoading] = useState(false);
   const [prepError, setPrepError] = useState('');
   const [prepResult, setPrepResult] = useState(null);
+  const [questionsLoading, setQuestionsLoading] = useState(false);
+  const [questionsError, setQuestionsError] = useState('');
+  const [questionsResult, setQuestionsResult] = useState(null);
 
   const load = useCallback(async (selectedOffering = '') => {
     setLoading(true);
@@ -49,6 +52,13 @@ export function TeachingPerformanceInsights() {
       setPrepResult(data);
     } catch (cause) { setPrepError(cause?.message || 'Teaching preparation could not be generated.'); }
     finally { setPrepLoading(false); }
+  };
+
+  const analyzeQuestions = async () => {
+    setQuestionsLoading(true); setQuestionsError(''); setQuestionsResult(null);
+    try { setQuestionsResult(await api.teachingStaffFrequentQuestions({ sectionId: prepSectionId, language: lang })); }
+    catch (cause) { setQuestionsError(cause?.message || 'Student questions could not be analyzed.'); }
+    finally { setQuestionsLoading(false); }
   };
 
   const offerings = useMemo(() => {
@@ -178,6 +188,24 @@ export function TeachingPerformanceInsights() {
           <div><h5 className="font-bold">{t('Checks for understanding', '\u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0641\u0647\u0645')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.understanding_checks.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
           {prepResult.preparation_notes?.length > 0 && <div><h5 className="font-bold">{t('Instructor preparation notes', '\u0645\u0644\u0627\u062d\u0638\u0627\u062a \u0625\u0639\u062f\u0627\u062f \u0627\u0644\u0645\u062f\u0631\u0651\u0633')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.preparation_notes.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
           {prepResult.limitations?.length > 0 && <p className="text-xs leading-5 text-[#6E645D]">{prepResult.limitations.join(' ')}</p>}
+        </div>}
+      </div>
+
+      <div className="cohort-card rounded-2xl border border-[#E8E3D9] bg-white p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2 text-[#B81104]"><Activity className="h-4 w-4" /><span className="text-[11px] font-bold uppercase tracking-widest">{t('Frequent student questions', '\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0637\u0644\u0627\u0628 \u0627\u0644\u0645\u062a\u0643\u0631\u0631\u0629')}</span></div>
+        <p className="text-sm text-[#6E645D]">{t('Find recurring questions in recent student posts in your assigned course channel. Student identities are not sent to the AI service.', '\u0627\u0643\u062a\u0634\u0641 \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0645\u062a\u0643\u0631\u0631\u0629 \u0641\u064a \u0645\u0634\u0627\u0631\u0643\u0627\u062a \u0627\u0644\u0637\u0644\u0627\u0628 \u0627\u0644\u0623\u062e\u064a\u0631\u0629 \u0641\u064a \u0642\u0646\u0627\u0629 \u0627\u0644\u0645\u0642\u0631\u0631 \u0627\u0644\u0645\u0633\u0646\u062f\u0629 \u0625\u0644\u064a\u0643. \u0644\u0627 \u062a\u064f\u0631\u0633\u0644 \u0647\u0648\u064a\u0627\u062a \u0627\u0644\u0637\u0644\u0627\u0628 \u0625\u0644\u0649 \u062e\u062f\u0645\u0629 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a.')}</p>
+        <button type="button" onClick={analyzeQuestions} disabled={questionsLoading || !prepSectionId} className="rounded-xl border border-[#E5DCCF] px-4 py-2.5 text-sm font-bold disabled:opacity-50">{questionsLoading ? t('Analyzing questions...', '...\u062c\u0627\u0631\u064d \u062a\u062d\u0644\u064a\u0644 \u0627\u0644\u0623\u0633\u0626\u0644\u0629') : t('Analyze recent questions', '\u062a\u062d\u0644\u064a\u0644 \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0623\u062e\u064a\u0631\u0629')}</button>
+        {questionsError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{questionsError}</p>}
+        {questionsResult && <div className="space-y-3">
+          <p className="text-sm leading-6">{questionsResult.summary}</p>
+          {questionsResult.clusters?.length ? questionsResult.clusters.map((item, index) => <article key={`${item.topic}-${index}`} className="rounded-xl border border-[#E8E3D9] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-bold">{item.topic}</h4><span className="rounded-full bg-[#F7F4ED] px-2.5 py-1 text-xs font-bold">{item.question_count} {t('messages', '\u0631\u0633\u0627\u0626\u0644')}</span></div>
+            <p className="text-sm">{item.summary}</p>
+            <div><h5 className="text-xs font-bold text-[#6E645D]">{t('Representative questions', '\u0623\u0633\u0626\u0644\u0629 \u0645\u0645\u062b\u0644\u0629')}</h5><ul className="mt-1 list-disc space-y-1 ps-5 text-sm">{item.sample_questions.map((question, questionIndex) => <li key={questionIndex}>{question}</li>)}</ul></div>
+            <div className="rounded-lg bg-[#F7F4ED] p-3"><h5 className="text-xs font-bold">{t('Suggested instructor response', '\u0631\u062f \u0645\u0642\u062a\u0631\u062d \u0644\u0644\u0645\u062f\u0631\u0651\u0633')}</h5><p className="mt-1 text-sm">{item.recommended_response}</p></div>
+            <div><h5 className="text-xs font-bold">{t('Teaching follow-up', '\u0645\u062a\u0627\u0628\u0639\u0629 \u062a\u0639\u0644\u064a\u0645\u064a\u0629')}</h5><p className="mt-1 text-sm">{item.teaching_follow_up}</p></div>
+          </article>) : <p className="rounded-xl border border-dashed border-[#D8D0C3] p-4 text-sm text-[#6E645D]">{t('No recurring themes were found in the available questions.', '\u0644\u0645 \u064a\u062a\u0645 \u0627\u0644\u0639\u062b\u0648\u0631 \u0639\u0644\u0649 \u0645\u0648\u0636\u0648\u0639\u0627\u062a \u0645\u062a\u0643\u0631\u0631\u0629 \u0641\u064a \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0645\u062a\u0627\u062d\u0629.')}</p>}
+          {questionsResult.limitations?.length > 0 && <ul className="list-disc space-y-1 ps-5 text-xs leading-5 text-[#6E645D]">{questionsResult.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>}
         </div>}
       </div>
     </section>

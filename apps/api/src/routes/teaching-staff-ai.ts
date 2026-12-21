@@ -447,4 +447,68 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
       limitations: [...parsed.data.limitations, "This is an AI-generated preparation draft. Review it against the official syllabus and your teaching context before use."] };
   });
 
+
+  const FrequentQuestionsBody = z.object({ sectionId: z.string().uuid(), language: z.enum(["en", "ar"]).default("en") }).strict();
+  const FrequentQuestionsResponse = z.object({
+    summary: z.string().min(5).max(1200),
+    clusters: z.array(z.object({ topic: z.string().min(2).max(160), summary: z.string().min(5).max(900),
+      message_ids: z.array(z.string().uuid()).min(2).max(100), recommended_response: z.string().min(5).max(1200),
+      teaching_follow_up: z.string().min(5).max(900) }).strict()).max(10),
+    limitations: z.array(z.string().min(5).max(500)).max(8),
+  }).strict();
+
+  api.post("/teaching-staff-ai/frequent-questions", { schema: { body: FrequentQuestionsBody } }, async (request) => {
+    const serviceUrl = process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL;
+    const internalKey = process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY;
+    if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The teaching staff AI service is not configured.");
+    const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
+    const messages = await request.withDb(async (tx) => tx.$queryRaw<{
+      id: string; body: string; created_at: Date; course_code: string; course_title: string;
+    }[]>`select m.id::text as id,left(m.body,1600) as body,m.created_at,c.code as course_code,c.title as course_title
+      from public.section_instructors si
+      join public.sections s on s.id=si.section_id and s.tenant_id=si.tenant_id
+      join public.channels ch on ch.offering_id=s.offering_id and ch.tenant_id=s.tenant_id and ch.kind='course'
+      join public.course_offerings co on co.id=s.offering_id and co.tenant_id=s.tenant_id
+      join public.courses c on c.id=co.course_id and c.tenant_id=co.tenant_id
+      join public.messages m on m.channel_id=ch.id and m.tenant_id=ch.tenant_id
+      join public.users sender on sender.id=m.sender_id and sender.tenant_id=m.tenant_id
+      where si.user_id=${request.user.sub}::uuid and si.tenant_id=private.tenant_id()
+        and s.id=${request.body.sectionId}::uuid and ch.archived_at is null and sender.user_type::text='student'
+        and m.deleted_at is null and not m.is_hidden and m.created_at>=now()-interval '90 days'
+        and (position('?' in m.body)>0 or position(chr(1567) in m.body)>0 or lower(m.body) ~ '(^|[^[:alnum:]])(how|what|why|when|where|can|does|is|are)([^[:alnum:]]|$)')
+      order by m.created_at desc limit 250`);
+    if (messages.length < 2) return { summary: "There are not enough recent question-like messages in this assigned course channel to identify recurring themes.",
+      clusters: [], limitations: ["Only visible student-authored messages from this assigned course channel in the last 90 days are considered.",
+        "Question detection uses question punctuation and common English question openings; unpunctuated Arabic questions may be missed."] };
+    const safeMessages = messages.map((item) => ({ ...item, body: item.body
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
+      .replace(/(?:\+?\d[\d\s().-]{7,}\d)/g, '[redacted phone]')
+      .replace(/\b\d{7,}\b/g, '[redacted number]') }));
+    const payload = { messages: safeMessages.map((item) => ({ id: item.id, text: item.body, course: item.course_code + " - " + item.course_title })), language: request.body.language };
+    if (JSON.stringify(payload).length > 180_000) throw new ApiError(413, "invalid_request", "The recent question data is too large to analyze.");
+    let upstream: globalThis.Response;
+    try { upstream = await fetch(new URL("/v1/staff/frequent-questions", serviceUrl), { method: "POST",
+      headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
+        "x-cohort-staff-access-token": accessToken, "x-cohort-staff-id": request.user.sub },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(90_000) }); }
+    catch { throw new ApiError(502, "internal", "The frequent-question analysis service is temporarily unavailable."); }
+    if (!upstream.ok) throw new ApiError(502, "internal", "The frequent-question analysis service could not complete the request.");
+    const parsed = FrequentQuestionsResponse.safeParse(await upstream.json());
+    if (!parsed.success) throw new ApiError(502, "internal", "The frequent-question analysis service returned an invalid response.");
+    const byId = new Map(safeMessages.map((item) => [item.id, item]));
+    const clusters = parsed.data.clusters.map((cluster) => {
+      const ids = [...new Set(cluster.message_ids)];
+      if (ids.length < 2 || ids.some((id) => !byId.has(id))) throw new ApiError(502, "internal", "A question cluster referenced messages outside your assigned course channel.");
+      const evidence = ids.map((id) => byId.get(id)!);
+      return { topic: cluster.topic, summary: cluster.summary, question_count: ids.length,
+        sample_questions: evidence.slice(0, 3).map((item) => item.body),
+        course: { code: evidence[0]!.course_code, title: evidence[0]!.course_title },
+        recommended_response: cluster.recommended_response, teaching_follow_up: cluster.teaching_follow_up };
+    });
+    return { summary: parsed.data.summary, clusters, limitations: [...parsed.data.limitations,
+      "Counts reflect unique messages grouped by the model, not unique students or a statistically representative survey.",
+      "Only recent visible questions in this assigned course channel are analyzed; direct messages and other channels are excluded."] };
+  });
+
 };

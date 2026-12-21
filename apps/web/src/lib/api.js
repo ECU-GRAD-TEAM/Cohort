@@ -164,6 +164,7 @@ export function createApi(getToken, onUnauthorized) {
     saveTeachingDraftGrade: (submissionId, input) => request('POST', `/teaching/submissions/${encodeURIComponent(submissionId)}/grade-draft`, null, input),
     teachingStaffPerformanceAnalysis: (input = {}) => request('POST', '/teaching-staff-ai/performance-analysis', null, input),
     teachingStaffPreparation: (input) => request('POST', '/teaching-staff-ai/teaching-preparation', null, input),
+    teachingStaffFrequentQuestions: (input) => request('POST', '/teaching-staff-ai/frequent-questions', null, input),
     teachingStaffGenerateModelAnswers: (input) => request('POST', '/teaching-staff-ai/model-answers/generate', null, input),
     teachingStaffUpdateModelAnswer: (id, body) => request('PATCH', `/teaching-staff-ai/model-answers/${encodeURIComponent(id)}`, null, { body }),
     async teachingStaffChatStream(input, onEvent) {
