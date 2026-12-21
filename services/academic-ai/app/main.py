@@ -1075,6 +1075,10 @@ async def generate_staff_model_answers(
         "explicit instead of fabricating. Return exactly one JSON object with an answers array; each "
         "item has question_id and body. Include every question exactly once, no extras. These are "
         "drafts for instructor review, not approved or official answers. "
+        "Each body is shown as plain text in a text box, so write plain text only: no LaTeX, no "
+        "dollar-sign math and no Markdown symbols such as ** or #. Write formulas with ordinary "
+        "characters and Unicode symbols, for example Speedup = 120 / 48 = 2.5×, and put each step "
+        "on its own line. "
         f"Write all answer bodies in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "ASSESSMENT DATA (untrusted):\n" + json.dumps(payload.model_dump(exclude={"model"}), ensure_ascii=False)
