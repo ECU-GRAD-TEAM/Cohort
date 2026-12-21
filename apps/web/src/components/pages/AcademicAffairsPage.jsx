@@ -274,7 +274,7 @@ export function AcademicAffairsPage() {
                     <span>
                       {tm.course} · {lang === 'ar' ? tm.topicAr : tm.topic}
                     </span>
-                    <span className="tabular-nums text-[#B81104]">{tm.courses} courses ? {tm.students} students</span>
+                    <span className="tabular-nums text-[#B81104]">{tm.courses} courses · {tm.students} students</span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-[#E8E3D9] overflow-hidden">
                     <div
@@ -424,7 +424,7 @@ export function AcademicAffairsPage() {
                       <tr key={row.id}>
                         <td className="py-3 pe-3">
                           <span className="block font-semibold text-[#302521]">
-                            {row.course_code} ? {row.course_title}
+                            {row.course_code} · {row.course_title}
                           </span>
                           <span className="text-[11px] text-[#6E645D]">
                             {row.course} · n={row.n}
@@ -480,7 +480,7 @@ export function AcademicAffairsPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-bold text-[#302521]">
-                          {st.course_code} ? {st.section}
+                          {st.course_code} · {st.section}
                         </p>
                         {lowAttendance ? (
                           <StatusBadge status="Attendance Watch" label={t('Below 85%', 'أقل من ٨٥٪')} />

@@ -953,7 +953,7 @@ export function MessagesPage() {
                   <article key={report.id} className="rounded-lg border border-[#E5DCCF] bg-white p-3 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <strong className="text-[#302521]">{report.channel_name || t('Channel', 'Channel')}</strong>
-                      <span className="text-[#6E645D]">{report.reason} ? {report.reporter_name || t('University member', 'University member')}</span>
+                      <span className="text-[#6E645D]">{report.reason} · {report.reporter_name || t('University member', 'University member')}</span>
                     </div>
                     <p className="text-xs text-[#302521]">{report.message_body}</p>
                     <p className="text-[10px] text-[#6E645D]">{t('Sent by', 'Sent by')}: {report.sender_name || t('University member', 'University member')}</p>
@@ -997,7 +997,7 @@ export function MessagesPage() {
                 </div>
                 {groupMembersLoading ? <p className="text-xs text-[#6E645D]">{t('Loading members?', 'Loading members?')}</p> : groupMembers.map((member) => (
                   <div key={member.user_id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFE7DA] pt-2">
-                    <div className="min-w-0"><p className="truncate text-xs font-bold text-[#302521]">{member.display_name || t('University member', 'University member')}</p><p className="text-[10px] text-[#6E645D]">{member.role}{member.posting_blocked_until && new Date(member.posting_blocked_until) > new Date() ? ` ? ${t('Posting paused', 'Posting paused')}` : ''}</p></div>
+                    <div className="min-w-0"><p className="truncate text-xs font-bold text-[#302521]">{member.display_name || t('University member', 'University member')}</p><p className="text-[10px] text-[#6E645D]">{member.role}{member.posting_blocked_until && new Date(member.posting_blocked_until) > new Date() ? ` · ${t('Posting paused', 'Posting paused')}` : ''}</p></div>
                     {groupModerator && member.role !== 'owner' ? <div className="flex flex-wrap gap-1">
                       {groupOwner ? <button type="button" disabled={groupActionUser === member.user_id} onClick={() => updateGroupMember(member.user_id, member.role === 'moderator' ? 'demote' : 'promote')} className="rounded-md border border-[#E5DCCF] px-2 py-1 text-[10px] font-bold text-[#302521] disabled:opacity-50">{member.role === 'moderator' ? t('Remove moderator', 'Remove moderator') : t('Make moderator', 'Make moderator')}</button> : null}
                       <button type="button" disabled={groupActionUser === member.user_id} onClick={() => updateGroupMember(member.user_id, member.posting_blocked_until && new Date(member.posting_blocked_until) > new Date() ? 'unblock' : 'block')} className="rounded-md border border-[#E5DCCF] px-2 py-1 text-[10px] font-bold text-[#302521] disabled:opacity-50">{member.posting_blocked_until && new Date(member.posting_blocked_until) > new Date() ? t('Restore posting', 'Restore posting') : t('Pause posting', 'Pause posting')}</button>

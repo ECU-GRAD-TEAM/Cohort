@@ -928,7 +928,7 @@ export function AdminDirectoryPage({ initialTab = 'users' } = {}) {
                   {(inspectedUser.roleAssignments || []).map((assignment) => (
                     <span key={assignment.assignmentId} className="inline-flex items-center gap-2 rounded-full border border-[#E8E3D9] bg-white px-3 py-1 text-xs font-semibold">
                       {assignment.key}
-                      <button type="button" disabled={roleActionBusy} onClick={() => revokeRole(inspectedUser.id, assignment.assignmentId)} className="font-bold text-[#B81104] disabled:opacity-40" aria-label={t('Revoke role', 'Revoke role')}>?</button>
+                      <button type="button" disabled={roleActionBusy} onClick={() => revokeRole(inspectedUser.id, assignment.assignmentId)} className="font-bold text-[#B81104] disabled:opacity-40" aria-label={t('Revoke role', 'Revoke role')}>×</button>
                     </span>
                   ))}
                   {!(inspectedUser.roleAssignments || []).length ? <span className="text-xs text-[#8A8178]">{t('No active university roles.', 'No active university roles.')}</span> : null}
