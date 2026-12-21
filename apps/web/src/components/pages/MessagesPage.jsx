@@ -229,6 +229,9 @@ export function MessagesPage() {
     if (isAdmin) {
       return [
         { id: 'All', label: t('All', 'الكل') },
+        { id: 'Unread', label: t('Unread', 'غير المقروءة') },
+        { id: 'Pinned', label: t('Pinned', 'المثبتة') },
+        { id: 'Groups', label: t('Groups', 'المجموعات') },
         { id: 'Academic Staff', label: t('Academic Staff & Advisors', 'هيئة التدريس والمرشدون') },
         { id: 'Students', label: t('Students', 'الطلاب') },
         { id: 'Courses', label: t('Courses', 'المقررات') },
@@ -238,6 +241,9 @@ export function MessagesPage() {
     return isStaff
       ? [
           { id: 'All', label: t('All', 'الكل') },
+          { id: 'Unread', label: t('Unread', 'غير المقروءة') },
+          { id: 'Pinned', label: t('Pinned', 'المثبتة') },
+          { id: 'Groups', label: t('Groups', 'المجموعات') },
           { id: 'Advisees', label: t('Advisees', 'طلاب الإرشاد') },
           { id: 'Courses', label: t('Courses', 'المقررات') },
           { id: 'Academic Staff', label: t('Academic Staff & TAs', 'هيئة التدريس والمعيدون') },
@@ -245,6 +251,9 @@ export function MessagesPage() {
         ]
       : [
           { id: 'All', label: t('All', 'الكل') },
+          { id: 'Unread', label: t('Unread', 'غير المقروءة') },
+          { id: 'Pinned', label: t('Pinned', 'المثبتة') },
+          { id: 'Groups', label: t('Groups', 'المجموعات') },
           { id: 'Advisor', label: t('Academic Advisor', 'المرشد الأكاديمي') },
           { id: 'Courses', label: t('Courses', 'المقررات') },
           { id: 'Academic Staff', label: t('Academic Staff', 'هيئة التدريس') },
@@ -453,6 +462,8 @@ export function MessagesPage() {
         subtitle: channel.kind === 'course' ? t('Course discussion', 'Course discussion') : channel.kind === 'group' ? t('University group', 'University group') : roleLabel(channel.other_user_type),
         badge: channel.kind === 'course' ? t('Course', 'Course') : channel.kind === 'group' ? t('Group', 'Group') : roleLabel(channel.other_user_type),
         lastPreview: channel.last_body || '', unreadCount: channel.unread_count || 0,
+        pinned_message_id: channel.pinned_message_id || null, pinned_body: channel.pinned_body || null,
+        pinned_sender_name: channel.pinned_sender_name || null, pinned_created_at: channel.pinned_created_at || null,
       };
     });
     const people = communicationPeople.filter((person) => !communicationChannels.some((channel) => channel.kind === 'direct' && channel.other_user_id === person.id)).map((person) => ({
@@ -467,7 +478,11 @@ export function MessagesPage() {
   const filteredChannels = useMemo(() => {
     const q = channelSearch.trim().toLowerCase();
     return visibleChannels.filter((ch) => {
-      const catOk = channelCategory === 'All' || ch.group === channelCategory;
+      const catOk = channelCategory === 'All'
+        || (channelCategory === 'Unread' && ch.unreadCount > 0)
+        || (channelCategory === 'Pinned' && Boolean(ch.pinned_message_id))
+        || (channelCategory === 'Groups' && ch.kind === 'group')
+        || ch.group === channelCategory;
       const textOk =
         !q ||
         ch.title.toLowerCase().includes(q) ||
@@ -543,6 +558,25 @@ export function MessagesPage() {
     setMessageSearch('');
     setHasMoreHistory(false);
   }, [currentChannel?.id]);
+
+  const findPinnedAnnouncement = async () => {
+    if (!currentChannel?.pinned_message_id || !currentChannel.pinned_body) return;
+    const term = currentChannel.pinned_body.trim().slice(0, 100);
+    setMessageSearch(term);
+    setSearchingMessages(true);
+    try {
+      const rows = await api.communicationMessages(currentChannel.id, { search: term, limit: 100 });
+      setSearchResults(rows.map((row) => ({
+        id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
+        senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'),
+        text: row.body, createdAt: row.created_at,
+        time: new Date(row.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
+        contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
+      })));
+    } catch (error) {
+      showToast(error?.message || t('Could not find the pinned announcement.', 'Could not find the pinned announcement.'));
+    } finally { setSearchingMessages(false); }
+  };
 
   const searchChannelMessages = async (event) => {
     event.preventDefault();
@@ -835,7 +869,10 @@ export function MessagesPage() {
                       </span>
                     </div>
                     <p className="text-[11px] text-[#6E645D] truncate mt-0.5">{ch.subtitle}</p>
-                    {ch.unreadCount > 0 ? <span className="mt-1 inline-flex rounded-full bg-[#B81104] px-2 py-0.5 text-[10px] font-bold text-white">{ch.unreadCount}</span> : null}
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      {ch.unreadCount > 0 ? <span className="inline-flex rounded-full bg-[#B81104] px-2 py-0.5 text-[10px] font-bold text-white">{ch.unreadCount} {t('unread', 'غير مقروء')}</span> : null}
+                      {ch.pinned_message_id ? <span className="inline-flex items-center gap-1 rounded-full bg-[#FFFACD] px-2 py-0.5 text-[10px] font-bold text-[#960D03]"><Pin className="h-3 w-3" aria-hidden="true" />{t('Pinned', 'مثبت')}</span> : null}
+                    </div>
                     {lastPreview ? (
                       <p className="text-[11px] text-[#302521]/80 truncate mt-1">{lastPreview}</p>
                     ) : null}
@@ -917,6 +954,7 @@ export function MessagesPage() {
                   {groupModerator ? <button type="button" disabled={Boolean(pinningMessage)} onClick={() => setPinnedAnnouncement(null)} className="text-[10px] font-bold text-[#960D03] underline disabled:opacity-50">{t('Unpin', 'Unpin')}</button> : null}
                 </div>
                 <p className="text-xs leading-relaxed text-[#302521] whitespace-pre-wrap">{currentChannel.pinned_body}</p>
+                <button type="button" onClick={findPinnedAnnouncement} disabled={searchingMessages} className="text-[10px] font-bold text-[#960D03] underline underline-offset-2 disabled:opacity-50">{searchingMessages ? t('Finding announcement…', 'جاري البحث عن الإعلان…') : t('Find in conversation', 'اعثر عليه في المحادثة')}</button>
                 <p className="text-[10px] text-[#6E645D]">{currentChannel.pinned_sender_name || t('Group member', 'Group member')}{currentChannel.pinned_created_at ? ` · ${new Date(currentChannel.pinned_created_at).toLocaleString()}` : ''}</p>
               </section>
             ) : null}
