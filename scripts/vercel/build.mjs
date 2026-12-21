@@ -1,9 +1,7 @@
 // Builds the Vercel deployment in Vercel's Build Output API format (.vercel/output), which Vercel
 // serves as is:
 // - the web app (apps/web) as static files, with every unknown path falling back to index.html;
-// - the API (apps/api) as one Node.js function that serves every request under /api;
-// - the old vercel.app address permanently redirecting to the custom domain, keeping the path.
-// Routing lives here because Vercel ignores vercel.json routes and redirects for this format.
+// - the API (apps/api) as one Node.js function that serves every request under /api.
 // The API is bundled with esbuild here because Vercel's own TypeScript compilation does not
 // support this repository's TypeScript 7 setup or the Prisma client generated during the build.
 import { execFileSync } from "node:child_process";
@@ -12,8 +10,6 @@ import { build } from "esbuild";
 
 const output = ".vercel/output";
 const apiFunction = `${output}/functions/api.func`;
-const canonicalOrigin = "https://cohortsystem.app";
-const legacyHost = "cohort-nine-mu.vercel.app";
 
 const run = (args) => execFileSync("npm", args, { stdio: "inherit" });
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -50,12 +46,6 @@ writeJson(`${apiFunction}/.vc-config.json`, {
 writeJson(`${output}/config.json`, {
   version: 3,
   routes: [
-    {
-      src: "^/(.*)$",
-      has: [{ type: "host", value: legacyHost }],
-      headers: { Location: `${canonicalOrigin}/$1` },
-      status: 308,
-    },
     { src: "^/api(?:/.*)?$", dest: "/api" },
     { handle: "filesystem" },
     { src: "^/.*$", dest: "/index.html" },
