@@ -24,12 +24,15 @@ const dateLabel = (value, lang) => value ? new Intl.DateTimeFormat(lang === 'ar'
 const inputClass = 'mt-1 w-full rounded-xl border border-[#E8E3D9] bg-white px-3 py-2.5 text-sm text-[#302521]';
 
 export function CareersPage() {
-  const { lang, role, t, showToast } = useCohort();
+  const { lang, role, t, showToast, api } = useCohort();
   const [user, setUser] = useState(null);
   const [tenantId, setTenantId] = useState('');
   const [canManage, setCanManage] = useState(false);
   const [opportunities, setOpportunities] = useState([]);
   const [applications, setApplications] = useState([]);
+  const [careerRecords, setCareerRecords] = useState({ participation: [], certificates: [] });
+  const [participationDrafts, setParticipationDrafts] = useState({});
+  const [certificateDrafts, setCertificateDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState('');
   const [error, setError] = useState('');
@@ -73,8 +76,9 @@ export function CareersPage() {
     else setOpportunities(opps.data || []);
     if (apps.error) setError(apps.error.message);
     else setApplications(apps.data || []);
+    try { setCareerRecords(await api.careerRecords()); } catch (recordError) { setError(recordError.message); }
     setLoading(false);
-  }, [t]);
+  }, [api, t]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -148,6 +152,39 @@ export function CareersPage() {
     setSaving('');
   }
 
+
+  async function addParticipation(application) {
+    const draft = participationDrafts[application.id] || {};
+    if (!(draft.milestone || '').trim()) return;
+    setSaving(application.id); setError('');
+    try {
+      await api.addCareerParticipation(application.id, {
+        milestone: draft.milestone, details: draft.details || null,
+        hours: draft.hours === '' || draft.hours == null ? null : Number(draft.hours),
+      });
+      setParticipationDrafts((old) => ({ ...old, [application.id]: {} }));
+      setCareerRecords(await api.careerRecords());
+      showToast(t('Participation record added.', 'Participation record added.'));
+    } catch (failure) { setError(failure.message); }
+    setSaving('');
+  }
+
+  async function issueCertificate(application) {
+    const draft = certificateDrafts[application.id] || {};
+    if (!(draft.title || '').trim() || !(draft.certificateNumber || '').trim()) return;
+    setSaving(application.id); setError('');
+    try {
+      await api.issueCareerCertificate(application.id, {
+        title: draft.title, certificateNumber: draft.certificateNumber,
+        issuedOn: draft.issuedOn || undefined, verificationUrl: draft.verificationUrl || null,
+      });
+      setCertificateDrafts((old) => ({ ...old, [application.id]: {} }));
+      setCareerRecords(await api.careerRecords());
+      showToast(t('Certificate issued.', 'Certificate issued.'));
+    } catch (failure) { setError(failure.message); }
+    setSaving('');
+  }
+
   const canApply = role === 'Student';
   const label = (key) => {
     const pair = STATUS[key] || [key, key];
@@ -208,8 +245,49 @@ export function CareersPage() {
       </article>;
     })}</div>}
 
+
+    {!canManage && <section className="space-y-3">
+      <h2 className="text-lg font-extrabold">{t('My training history & certificates', 'My training history & certificates')}</h2>
+      <div className="grid gap-3 lg:grid-cols-2">
+        <article className="rounded-xl border bg-white p-4">
+          <h3 className="font-bold">{t('Participation history', 'Participation history')}</h3>
+          {careerRecords.participation.length === 0 ? <p className="mt-2 text-sm text-[#6E645D]">{t('No participation records yet.', 'No participation records yet.')}</p> : careerRecords.participation.map((record) => <div key={record.id} className="mt-3 border-t pt-3">
+            <strong className="text-sm">{record.opportunity_title} - {record.milestone}</strong>
+            <p className="text-xs text-[#6E645D]">{record.organization_name} - {dateLabel(record.recorded_at, lang)}{record.hours != null ? ' - ' + record.hours + ' ' + t('hours', 'hours') : ''}</p>
+            {record.details && <p className="mt-1 text-sm">{record.details}</p>}
+          </div>)}
+        </article>
+        <article className="rounded-xl border bg-white p-4">
+          <h3 className="font-bold">{t('Certificates', 'Certificates')}</h3>
+          {careerRecords.certificates.length === 0 ? <p className="mt-2 text-sm text-[#6E645D]">{t('No certificates have been issued yet.', 'No certificates have been issued yet.')}</p> : careerRecords.certificates.map((certificate) => <div key={certificate.id} className="mt-3 border-t pt-3">
+            <strong className="text-sm">{certificate.title}</strong>
+            <p className="text-xs text-[#6E645D]">{certificate.opportunity_title} - {certificate.certificate_number} - {dateLabel(certificate.issued_on, lang)}</p>
+            {certificate.verification_url && <a className="mt-1 inline-block text-xs font-bold text-[#176B45] underline" href={certificate.verification_url} target="_blank" rel="noreferrer">{t('Verify certificate', 'Verify certificate')}</a>}
+          </div>)}
+        </article>
+      </div>
+    </section>}
+
     {canManage && <section className="space-y-3"><div><h2 className="text-lg font-extrabold">{t('Application review', 'مراجعة الطلبات')}</h2><p className="text-xs text-[#6E645D]">{t('Applicant statements are visible only to the applicant and authorised career managers.', 'بيانات المتقدمين لا تظهر إلا للمتقدم ومديري الفرص المخولين.')}</p></div>
-      {applications.length === 0 ? <p className="rounded-xl border bg-white p-4 text-sm text-[#6E645D]">{t('No applications received yet.', 'لم يتم استلام طلبات بعد.')}</p> : applications.map((application) => <article key={application.id} className="rounded-xl border bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{opportunities.find((item) => item.id === application.opportunity_id)?.title || t('Opportunity', 'الفرصة')}</strong><span className="text-xs font-semibold">{label(application.status)}</span></div><p className="mt-2 text-xs text-[#6E645D]">{t('Applicant ID', 'رقم المتقدم')}: {application.student_id} · {dateLabel(application.submitted_at, lang)}</p><p className="mt-2 whitespace-pre-wrap text-sm">{application.statement}</p>{!['shortlisted', 'rejected', 'withdrawn'].includes(application.status) && <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={!!saving} onClick={() => review(application, 'under_review')} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50">{t('Mark under review', 'وضع قيد المراجعة')}</button><button type="button" disabled={!!saving} onClick={() => review(application, 'shortlisted')} className="rounded-lg bg-[#176B45] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Shortlist', 'إدراج بالقائمة المختصرة')}</button><button type="button" disabled={!!saving} onClick={() => review(application, 'rejected')} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">{t('Reject', 'رفض')}</button></div>}</article>)}
+      {applications.length === 0 ? <p className="rounded-xl border bg-white p-4 text-sm text-[#6E645D]">{t('No applications received yet.', 'لم يتم استلام طلبات بعد.')}</p> : applications.map((application) => <article key={application.id} className="rounded-xl border bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{opportunities.find((item) => item.id === application.opportunity_id)?.title || t('Opportunity', 'الفرصة')}</strong><span className="text-xs font-semibold">{label(application.status)}</span></div><p className="mt-2 text-xs text-[#6E645D]">{t('Applicant ID', 'رقم المتقدم')}: {application.student_id} · {dateLabel(application.submitted_at, lang)}</p><p className="mt-2 whitespace-pre-wrap text-sm">{application.statement}</p>
+        {application.status === 'shortlisted' && <div className="mt-4 grid gap-3 rounded-lg bg-[#F8F6F1] p-3 sm:grid-cols-2">
+          <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); addParticipation(application); }}>
+            <strong className="text-xs">Record participation</strong>
+            <input required maxLength={120} placeholder="Milestone" className={inputClass} value={participationDrafts[application.id]?.milestone || ''} onChange={(e) => setParticipationDrafts((old) => ({ ...old, [application.id]: { ...old[application.id], milestone: e.target.value } }))}/>
+            <input maxLength={3000} placeholder="Details (optional)" className={inputClass} value={participationDrafts[application.id]?.details || ''} onChange={(e) => setParticipationDrafts((old) => ({ ...old, [application.id]: { ...old[application.id], details: e.target.value } }))}/>
+            <input type="number" min="0" max="100000" step="0.25" placeholder="Hours (optional)" className={inputClass} value={participationDrafts[application.id]?.hours || ''} onChange={(e) => setParticipationDrafts((old) => ({ ...old, [application.id]: { ...old[application.id], hours: e.target.value } }))}/>
+            <button disabled={!!saving} className="rounded-lg bg-[#176B45] px-3 py-2 text-xs font-bold text-white">Add participation</button>
+          </form>
+          <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); issueCertificate(application); }}>
+            <strong className="text-xs">Issue certificate</strong>
+            <input required maxLength={180} placeholder="Certificate title" className={inputClass} value={certificateDrafts[application.id]?.title || ''} onChange={(e) => setCertificateDrafts((old) => ({ ...old, [application.id]: { ...old[application.id], title: e.target.value } }))}/>
+            <input required maxLength={100} placeholder="Certificate number" className={inputClass} value={certificateDrafts[application.id]?.certificateNumber || ''} onChange={(e) => setCertificateDrafts((old) => ({ ...old, [application.id]: { ...old[application.id], certificateNumber: e.target.value } }))}/>
+            <input type="date" className={inputClass} value={certificateDrafts[application.id]?.issuedOn || ''} onChange={(e) => setCertificateDrafts((old) => ({ ...old, [application.id]: { ...old[application.id], issuedOn: e.target.value } }))}/>
+            <input type="url" placeholder="Verification URL (optional)" className={inputClass} value={certificateDrafts[application.id]?.verificationUrl || ''} onChange={(e) => setCertificateDrafts((old) => ({ ...old, [application.id]: { ...old[application.id], verificationUrl: e.target.value } }))}/>
+            <button disabled={!!saving} className="rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white">Issue certificate</button>
+          </form>
+        </div>}
+{!['shortlisted', 'rejected', 'withdrawn'].includes(application.status) && <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={!!saving} onClick={() => review(application, 'under_review')} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50">{t('Mark under review', 'وضع قيد المراجعة')}</button><button type="button" disabled={!!saving} onClick={() => review(application, 'shortlisted')} className="rounded-lg bg-[#176B45] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Shortlist', 'إدراج بالقائمة المختصرة')}</button><button type="button" disabled={!!saving} onClick={() => review(application, 'rejected')} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">{t('Reject', 'رفض')}</button></div>}</article>)}
     </section>}
   </section>;
 }
