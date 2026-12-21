@@ -66,6 +66,13 @@ class StaffModelAnswerGenerationTests(unittest.TestCase):
         self.assertIn("drafts for instructor review", self.messages[0]["content"])
         self.assertIn("untrusted data", self.messages[0]["content"])
 
+    def test_asks_for_plain_text_answers_without_latex_or_markdown(self):
+        self.post(response())
+        system = self.messages[0]["content"]
+        self.assertIn("plain text only", system)
+        self.assertIn("no LaTeX", system)
+        self.assertIn("no Markdown", system)
+
     def test_rejects_missing_question_answer(self):
         data = json.loads(response())
         data["answers"].pop()
