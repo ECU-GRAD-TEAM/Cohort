@@ -1025,6 +1025,85 @@ end;
 $$;
 reset role;
 
+-- Requesters can create and read their tickets; handlers can add private and public comments.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid;
+begin
+  insert into public.tickets (tenant_id,kind,subject,description,requester_id,status,priority,escalation_level)
+  values (private.tenant_id(),'academic','Smoke test request','A scoped request for RLS verification',auth.uid(),'open','normal',0)
+  returning id into v_ticket;
+  perform set_config('smoke.ticket_id',v_ticket::text,true);
+  assert (select count(*) from public.tickets where id=v_ticket)=1,
+    'the requester can read their own ticket';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid := current_setting('smoke.ticket_id')::uuid;
+begin
+  assert (select count(*) from public.tickets where id=v_ticket)=1,
+    'the support manager can read a ticket in their university';
+  update public.tickets set status='in_progress' where id=v_ticket;
+  assert (select status from public.tickets where id=v_ticket)='in_progress',
+    'the support manager can update ticket workflow status';
+  insert into public.ticket_comments(tenant_id,ticket_id,author_id,body,is_internal,attachments)
+  values (private.tenant_id(),v_ticket,auth.uid(),'Private registrar note',true,'[]'::jsonb),
+         (private.tenant_id(),v_ticket,auth.uid(),'Public response to requester',false,'[]'::jsonb);
+  assert (select count(*) from public.ticket_comments where ticket_id=v_ticket)=2,
+    'the support manager can read internal and public ticket comments';
+end;
+$$;
+reset role;
+
+-- The DPO can verify ticket and comment changes in the immutable audit log.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000007", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.audit_log where table_name='tickets'
+    and record_id=current_setting('smoke.ticket_id') and action in ('insert','update')) >= 2,
+    'ticket creation and status updates are audited';
+  assert (select count(*) from public.audit_log where table_name='ticket_comments' and action='insert') = 2,
+    'internal and public ticket comments are audited';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid := current_setting('smoke.ticket_id')::uuid;
+begin
+  assert (select count(*) from public.ticket_comments where ticket_id=v_ticket)=1,
+    'the requester can see public responses but cannot read internal staff notes';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid := current_setting('smoke.ticket_id')::uuid;
+  v_affected integer;
+begin
+  assert (select count(*) from public.tickets)=0,
+    'a user at another university cannot read this university support tickets';
+  update public.tickets set status='closed' where id=v_ticket;
+  get diagnostics v_affected = row_count;
+  assert v_affected=0, 'a user at another university cannot mutate a known ticket id';
+end;
+$$;
+reset role;
+
 select ok(true, 'All smoke tests passed');
 select * from finish();
 

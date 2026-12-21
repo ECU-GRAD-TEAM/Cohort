@@ -31,7 +31,13 @@ export function AdminGovernancePage() {
   const [queueFilter, setQueueFilter] = useState('All');
   const [selectedCase, setSelectedCase] = useState(null); // { kind: 'petition'|'ticket', id }
   const [internalNoteInput, setInternalNoteInput] = useState('');
+  const [publicReplyInput, setPublicReplyInput] = useState('');
   const [pendingAction, setPendingAction] = useState(null); // { status, label }
+  const [liveTickets, setLiveTickets] = useState([]);
+  const [ticketAssignees, setTicketAssignees] = useState([]);
+  const [canAssignTickets, setCanAssignTickets] = useState(false);
+  const [ticketLoading, setTicketLoading] = useState(false);
+  const [ticketError, setTicketError] = useState('');
 
   // Tab 2: Announcements & Regulations
   const [annTitle, setAnnTitle] = useState('');
@@ -52,7 +58,30 @@ export function AdminGovernancePage() {
   const [auditQuery, setAuditQuery] = useState('');
 
   const petitions = useMemo(() => data.petitions || [], [data.petitions]);
-  const tickets = useMemo(() => data.supportTickets || [], [data.supportTickets]);
+  const tickets = useMemo(() => liveTickets, [liveTickets]);
+
+  const loadSupportTickets = useCallback(async () => {
+    setTicketLoading(true); setTicketError('');
+    try {
+      const result = await api.adminSupportTickets();
+      const statusLabels = { open: 'Open', in_progress: 'In Progress', waiting_on_requester: 'Waiting on Requester', escalated: 'Escalated', resolved: 'Resolved', closed: 'Closed' };
+      setLiveTickets((result.tickets || []).map((ticket) => ({
+        id: ticket.id, kind: 'ticket', subject: ticket.subject, requesterName: ticket.requesterName,
+        requesterRole: 'Campus User', details: ticket.description, category: ticket.category,
+        status: statusLabels[ticket.status] || ticket.status, date: ticket.createdAt?.slice(0, 10),
+        priority: ticket.priority, assignedTo: ticket.assigneeName || 'Unassigned', assigneeId: ticket.assigneeId,
+        departmentName: ticket.departmentName, slaDueAt: ticket.slaDueAt, escalationLevel: ticket.escalationLevel,
+        publicComments: (ticket.comments || []).filter((comment) => !comment.isInternal),
+        internalNotes: (ticket.comments || []).filter((comment) => comment.isInternal)
+          .map((comment) => `${comment.authorName} \u00b7 ${new Date(comment.createdAt).toLocaleString()} \u00b7 ${comment.body}`),
+      })));
+      setTicketAssignees(result.assignees || []);
+      setCanAssignTickets(Boolean(result.canAssign));
+    } catch (cause) {
+      setTicketError(cause?.message || t('Support tickets could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u062a\u0630\u0627\u0643\u0631 \u0627\u0644\u062f\u0639\u0645.'));
+    } finally { setTicketLoading(false); }
+  }, [api, t]);
+  useEffect(() => { if (activeTab === 'requests') loadSupportTickets(); }, [activeTab, loadSupportTickets]);
   const regulations = useMemo(() => data.regulations || [], [data.regulations]);
   const aiGov = useMemo(() => data.aiGovernance || {}, [data.aiGovernance]);
   const auditLog = useMemo(() => data.auditLog || [], [data.auditLog]);
@@ -83,16 +112,21 @@ export function AdminGovernancePage() {
       status: tk.status,
       date: tk.date || '2026-11-14',
       priority: tk.priority || 'Normal',
-      assignedTo: tk.assignedTo || 'Mr. Tarek Mansour',
+      assignedTo: tk.assignedTo || 'Unassigned',
+      assigneeId: tk.assigneeId || null,
+      publicComments: tk.publicComments || [],
+      slaDueAt: tk.slaDueAt || null,
+      departmentName: tk.departmentName || null,
+      escalationLevel: tk.escalationLevel || 0,
       internalNotes: tk.internalNotes || [],
     }));
     const all = [...petRows, ...tkRows];
     if (queueFilter === 'All') return all;
     if (queueFilter === 'Pending') {
-      return all.filter((item) => !['Approved', 'Rejected', 'Resolved'].includes(item.status));
+      return all.filter((item) => !['Approved', 'Rejected', 'Resolved', 'Closed'].includes(item.status));
     }
     if (queueFilter === 'Completed') {
-      return all.filter((item) => ['Approved', 'Rejected', 'Resolved'].includes(item.status));
+      return all.filter((item) => ['Approved', 'Rejected', 'Resolved', 'Closed'].includes(item.status));
     }
     return all.filter((item) => item.kind === queueFilter);
   }, [lang, petitions, queueFilter, tickets]);
@@ -105,76 +139,71 @@ export function AdminGovernancePage() {
   const openCaseDrawer = (item) => {
     setSelectedCase({ kind: item.kind, id: item.id });
     setInternalNoteInput('');
+    setPublicReplyInput('');
     setPendingAction(null);
   };
 
-  const handleSaveInternalNote = (e) => {
+  const handleSaveInternalNote = async (e) => {
     e.preventDefault();
     if (!activeCase || !internalNoteInput.trim()) return;
-    const noteText = `${internalNoteInput.trim()} (${new Date().toISOString().slice(0, 10)})`;
-    if (activeCase.kind === 'petition') {
-      setData((prev) => ({
-        ...prev,
-        petitions: prev.petitions.map((p) =>
-          p.id === activeCase.id
-            ? { ...p, internalNotes: [...(p.internalNotes || []), noteText] }
-            : p
-        ),
-      }));
-    } else {
-      setData((prev) => ({
-        ...prev,
-        supportTickets: prev.supportTickets.map((tk) =>
-          tk.id === activeCase.id
-            ? { ...tk, internalNotes: [...(tk.internalNotes || []), noteText] }
-            : tk
-        ),
-      }));
+    if (activeCase.kind === 'ticket') {
+      try {
+        await api.addSupportTicketComment(activeCase.id, internalNoteInput.trim(), true);
+        await loadSupportTickets();
+        setInternalNoteInput('');
+        showToast(t('Private staff note saved to the ticket.', '\u062a\u0645 \u062d\u0641\u0638 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629 \u0627\u0644\u062f\u0627\u062e\u0644\u064a\u0629 \u0641\u064a \u0627\u0644\u062a\u0630\u0643\u0631\u0629.'));
+      } catch (cause) { showToast(cause?.message || t('The internal note could not be saved.', '\u062a\u0639\u0630\u0631 \u062d\u0641\u0638 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629.')); }
+      return;
     }
+    const noteText = `${internalNoteInput.trim()} (${new Date().toISOString().slice(0, 10)})`;
+    setData((prev) => ({ ...prev, petitions: prev.petitions.map((petition) => petition.id === activeCase.id
+      ? { ...petition, internalNotes: [...(petition.internalNotes || []), noteText] } : petition) }));
     logAudit('Internal Note Added', activeCase.code, internalNoteInput.trim());
     setInternalNoteInput('');
-    showToast(t('Private staff note added to dossier.', 'تمت إضافة الملاحظة الداخلية الخاصة بالملف.'));
+    showToast(t('Private staff note added to dossier.', '\u062a\u0645\u062a \u0625\u0636\u0627\u0641\u0629 \u0645\u0644\u0627\u062d\u0638\u0629 \u062f\u0627\u062e\u0644\u064a\u0629.'));
   };
 
-  const handleAssignOwner = (nextOwner) => {
+  const handleSavePublicReply = async (event) => {
+    event.preventDefault();
+    if (!activeCase || activeCase.kind !== 'ticket' || !publicReplyInput.trim()) return;
+    try {
+      await api.addSupportTicketComment(activeCase.id, publicReplyInput.trim(), false);
+      await loadSupportTickets();
+      setPublicReplyInput('');
+      showToast(t('Reply sent to the requester.', '\u062a\u0645 \u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0631\u062f \u0625\u0644\u0649 \u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628.'));
+    } catch (cause) { showToast(cause?.message || t('The reply could not be sent.', '\u062a\u0639\u0630\u0631 \u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0631\u062f.')); }
+  };
+
+  const handleAssignOwner = async (nextOwner) => {
     if (!activeCase) return;
-    if (activeCase.kind === 'petition') {
-      setData((prev) => ({
-        ...prev,
-        petitions: prev.petitions.map((p) =>
-          p.id === activeCase.id ? { ...p, assignedTo: nextOwner } : p
-        ),
-      }));
-    } else {
-      setData((prev) => ({
-        ...prev,
-        supportTickets: prev.supportTickets.map((tk) =>
-          tk.id === activeCase.id ? { ...tk, assignedTo: nextOwner } : tk
-        ),
-      }));
+    if (activeCase.kind === 'ticket') {
+      if (!canAssignTickets) return;
+      try {
+        await api.updateSupportTicket(activeCase.id, { assigneeId: nextOwner || null });
+        await loadSupportTickets();
+        showToast(t('Ticket owner updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0645\u0633\u0624\u0648\u0644.'));
+      } catch (cause) { showToast(cause?.message || t('Ticket owner could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0645\u0633\u0624\u0648\u0644.')); }
+      return;
     }
+    setData((prev) => ({ ...prev, petitions: prev.petitions.map((petition) => petition.id === activeCase.id
+      ? { ...petition, assignedTo: nextOwner } : petition) }));
     logAudit('Case Assigned', activeCase.code, `Assigned owner to ${nextOwner}.`);
-    showToast(t(`Assigned to ${nextOwner}.`, `تم إسناد الطلب إلى ${nextOwner}.`));
+    showToast(t(`Assigned to ${nextOwner}.`, `\u062a\u0645 \u0625\u0633\u0646\u0627\u062f \u0627\u0644\u0637\u0644\u0628 \u0625\u0644\u0649 ${nextOwner}.`));
   };
 
-  const handleConfirmDecision = () => {
+  const handleConfirmDecision = async () => {
     if (!activeCase || !pendingAction) return;
     const nextStatus = pendingAction.status;
-    if (activeCase.kind === 'petition') {
-      updatePetitionStatus(activeCase.id, nextStatus, {
-        resolutionNote: `Registrar decision: ${nextStatus}`,
-      });
-    } else {
-      setData((prev) => ({
-        ...prev,
-        supportTickets: prev.supportTickets.map((tk) =>
-          tk.id === activeCase.id ? { ...tk, status: nextStatus } : tk
-        ),
-      }));
-      logAudit(`Ticket ${nextStatus}`, activeCase.code, `Updated support ticket status to ${nextStatus}.`);
-      showToast(t(`Support ticket marked as ${nextStatus}.`, `تم تحديث التذكرة إلى ${nextStatus}.`));
-    }
-    setPendingAction(null);
+    try {
+      if (activeCase.kind === 'petition') {
+        updatePetitionStatus(activeCase.id, nextStatus, { resolutionNote: `Registrar decision: ${nextStatus}` });
+      } else {
+        await api.updateSupportTicket(activeCase.id, { status: nextStatus });
+        await loadSupportTickets();
+        showToast(t('Support ticket status updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u062d\u0627\u0644\u0629 \u0627\u0644\u062a\u0630\u0643\u0631\u0629.'));
+      }
+      setPendingAction(null);
+    } catch (cause) { showToast(cause?.message || t('The case could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0637\u0644\u0628.')); }
   };
 
   const handlePublishAnnouncement = async (e) => {
@@ -360,7 +389,8 @@ export function AdminGovernancePage() {
       {/* TAB 1: REQUESTS & PETITIONS QUEUE */}
       {activeTab === 'requests' ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
             {[
               { id: 'All', label: t('All Queue', 'الكل') },
               { id: 'Pending', label: t('Pending Review', 'قيد الانتظار') },
@@ -382,7 +412,11 @@ export function AdminGovernancePage() {
                 {f.label}
               </button>
             ))}
+            </div>
+            <button type="button" onClick={loadSupportTickets} disabled={ticketLoading} className="rounded-xl border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold disabled:opacity-50">{ticketLoading ? t('Refreshing...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u062d\u062f\u064a\u062b...') : t('Refresh tickets', '\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u062a\u0630\u0627\u0643\u0631')}</button>
           </div>
+          {ticketError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{ticketError}</p>}
+          {ticketLoading && <p role="status" className="text-center text-xs text-[#6E645D]">{t('Loading support tickets...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u062a\u0630\u0627\u0643\u0631 \u0627\u0644\u062f\u0639\u0645...')}</p>}
 
           <div className="cohort-card overflow-hidden">
             <div className="overflow-x-auto">
@@ -799,7 +833,21 @@ export function AdminGovernancePage() {
                 {t('Submission Details', 'تفاصيل الطلب')}
               </p>
               <p className="text-xs leading-relaxed text-[#302521]">{activeCase.detail}</p>
+              {activeCase.kind === 'ticket' ? <div className="flex flex-wrap gap-3 border-t border-[#E8E3D9] pt-2 text-[11px] text-[#6E645D]">
+                {activeCase.departmentName ? <span>{t('Department', '\u0627\u0644\u0642\u0633\u0645')}: {activeCase.departmentName}</span> : null}
+                {activeCase.slaDueAt ? <span>{t('SLA due', '\u0645\u0648\u0639\u062f \u0627\u0644\u0627\u0633\u062a\u062d\u0642\u0627\u0642')}: {new Date(activeCase.slaDueAt).toLocaleString()}</span> : null}
+                {activeCase.escalationLevel > 0 ? <span>{t('Escalation level', '\u0645\u0633\u062a\u0648\u0649 \u0627\u0644\u062a\u0635\u0639\u064a\u062f')}: {activeCase.escalationLevel}</span> : null}
+              </div> : null}
             </div>
+            {activeCase.kind === 'ticket' ? <div className="cohort-card space-y-3 p-4">
+              <p className="text-[11px] font-bold uppercase text-[#6E645D]">{t('Requester-visible replies', '\u0627\u0644\u0631\u062f\u0648\u062f \u0627\u0644\u0638\u0627\u0647\u0631\u0629 \u0644\u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628')}</p>
+              {(activeCase.publicComments || []).map((comment) => <div key={comment.id} className="rounded-lg border border-[#E8E3D9] bg-[#FCFBF6] p-3 text-xs"><p className="font-bold text-[#302521]">{comment.authorName}</p><p className="mt-1 text-[#6E645D]">{comment.body}</p></div>)}
+              <form onSubmit={handleSavePublicReply} className="space-y-2 border-t border-[#E8E3D9] pt-3">
+                <label htmlFor="ticket-public-reply" className="block text-xs font-bold text-[#514740]">{t('Reply to requester', '\u0627\u0644\u0631\u062f \u0639\u0644\u0649 \u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628')}</label>
+                <textarea id="ticket-public-reply" value={publicReplyInput} onChange={(event) => setPublicReplyInput(event.target.value)} rows={3} maxLength={4000} placeholder={t('Write a response visible to the requester...', '\u0627\u0643\u062a\u0628 \u0631\u062f\u064b\u0627 \u064a\u0638\u0647\u0631 \u0644\u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628...')} className="w-full rounded-xl border border-[#E8E3D9] bg-white px-3 py-2 text-xs" />
+                <button type="submit" disabled={!publicReplyInput.trim()} className="rounded-xl bg-[#B81104] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Send reply', '\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0631\u062f')}</button>
+              </form>
+            </div> : null}
 
             <div className="cohort-card p-4 space-y-2">
               <label htmlFor="case-owner" className="block text-xs font-bold text-[#6E645D]">
@@ -807,16 +855,18 @@ export function AdminGovernancePage() {
               </label>
               <select
                 id="case-owner"
-                value={activeCase.assignedTo}
+                value={activeCase.kind === 'ticket' ? (activeCase.assigneeId || '') : activeCase.assignedTo}
                 onChange={(e) => handleAssignOwner(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold"
+                disabled={activeCase.kind === 'ticket' && !canAssignTickets}
+                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold disabled:opacity-50"
               >
-                {ADMIN_ASSIGNEES.map((person) => (
-                  <option key={person} value={person}>
-                    {person}
-                  </option>
-                ))}
+                {activeCase.kind === 'ticket' ? <>
+                  <option value="">{t('Unassigned', '\u063a\u064a\u0631 \u0645\u0633\u0646\u062f')}</option>
+                  {activeCase.assigneeId && !ticketAssignees.some((person) => person.id === activeCase.assigneeId) ? <option value={activeCase.assigneeId}>{activeCase.assignedTo}</option> : null}
+                  {ticketAssignees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+                </> : ADMIN_ASSIGNEES.map((person) => <option key={person} value={person}>{person}</option>)}
               </select>
+              {activeCase.kind === 'ticket' && !canAssignTickets ? <p className="text-[10px] text-[#8A8178]">{t('Account-management permission is required to reassign ticket owners.', '\u064a\u062a\u0637\u0644\u0628 \u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u0645\u0633\u0624\u0648\u0644 \u0635\u0644\u0627\u062d\u064a\u0629 \u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u062d\u0633\u0627\u0628\u0627\u062a.')}</p> : null}
             </div>
 
             <div className="cohort-card p-4 space-y-3">
@@ -861,16 +911,17 @@ export function AdminGovernancePage() {
               <div className="flex flex-wrap gap-2">
                 {(activeCase.kind === 'petition'
                   ? [
-                      { status: 'Approved', label: t('Approve', 'اعتماد'), tone: 'bg-[#16845B] text-white' },
-                      { status: 'Under Review', label: t('Request Info', 'طلب استيضاح'), tone: 'bg-[#FFFACD] text-[#960D03]' },
-                      { status: 'Rejected', label: t('Reject', 'رفض'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
+                      { status: 'Approved', label: t('Approve', '\u0627\u0639\u062a\u0645\u0627\u062f'), tone: 'bg-[#16845B] text-white' },
+                      { status: 'Under Review', label: t('Request Info', '\u0637\u0644\u0628 \u0627\u0633\u062a\u064a\u0636\u0627\u062d'), tone: 'bg-[#FFFACD] text-[#960D03]' },
+                      { status: 'Rejected', label: t('Reject', '\u0631\u0641\u0636'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
                     ]
                   : [
-                      { status: 'Resolved', label: t('Mark Resolved', 'تم الحل'), tone: 'bg-[#16845B] text-white' },
-                      { status: 'Escalated', label: t('Escalate', 'تصعيد'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
-                      { status: 'Under Review', label: t('In Progress', 'قيد المراجعة'), tone: 'bg-[#FFFACD] text-[#960D03]' },
+                      { status: 'resolved', label: t('Mark Resolved', '\u062a\u0645 \u0627\u0644\u062d\u0644'), tone: 'bg-[#16845B] text-white' },
+                      { status: 'escalated', label: t('Escalate', '\u062a\u0635\u0639\u064a\u062f'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
+                      { status: 'in_progress', label: t('In Progress', '\u0642\u064a\u062f \u0627\u0644\u0645\u0639\u0627\u0644\u062c\u0629'), tone: 'bg-[#FFFACD] text-[#960D03]' },
+                      { status: 'waiting_on_requester', label: t('Waiting on Requester', '\u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0631\u062f \u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628'), tone: 'border border-[#E8E3D9] bg-white text-[#6E645D]' },
                     ]
-                ).map((btn) => (
+).map((btn) => (
                   <button
                     key={btn.status}
                     type="button"
