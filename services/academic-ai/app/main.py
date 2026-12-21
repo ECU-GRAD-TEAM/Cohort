@@ -465,24 +465,36 @@ def _stream_text(event) -> str | None:
     return getattr(delta, "text", None) or None
 
 
+STREAM_ATTEMPTS = 3  # Gemini stream errors are usually transient (overload); retry while nothing was sent
+
+
 async def _stream_answer(model: str, messages: list[dict], plan: dict):
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
         http_options={"api_version": os.getenv("GEMINI_API_VERSION", "v1")})
     try:
         system = next((item["content"] for item in messages if item["role"] == "system"), "")
-        stream = await client.aio.interactions.create(
-            model=model, input=_conversation_transcript(messages, plan), system_instruction=system,
-            generation_config=_generation_config(plan), store=False, stream=True)
         emitted = False
-        async for event in stream:
-            if getattr(event, "event_type", None) == "error":
-                raise RuntimeError("Gemini stream error")
-            delta = _stream_text(event)
-            if delta:
-                emitted = True
-                yield {"type": "delta", "text": delta}
-        if not emitted:
-            raise RuntimeError("Gemini returned an empty response.")
+        for attempt in range(1, STREAM_ATTEMPTS + 1):
+            try:
+                stream = await client.aio.interactions.create(
+                    model=model, input=_conversation_transcript(messages, plan), system_instruction=system,
+                    generation_config=_generation_config(plan), store=False, stream=True)
+                async for event in stream:
+                    if getattr(event, "event_type", None) == "error":
+                        raise RuntimeError("Gemini stream error")
+                    delta = _stream_text(event)
+                    if delta:
+                        emitted = True
+                        yield {"type": "delta", "text": delta}
+                if not emitted:
+                    raise RuntimeError("Gemini returned an empty response.")
+                return
+            except Exception:
+                # Text already sent cannot be taken back, so only a stream that failed before its
+                # first delta is asked again.
+                if emitted or attempt == STREAM_ATTEMPTS:
+                    raise
+                logger.warning("Gemini stream failed before any text (attempt %s of %s); retrying", attempt, STREAM_ATTEMPTS)
     finally:
         await client.aio.aclose()
 
