@@ -421,7 +421,14 @@ export function GradingPage() {
           )}
         </div>
       ) : activeTab === 'assessments' ? (
-        role === 'Academic Staff' ? <TeachingAssessmentManager /> : <StudentAssessmentWorkspace />
+        role === 'Academic Staff' ? (
+          <div className="space-y-6">
+            <TeachingAssessmentManager />
+            <LiveSubmissionReview />
+            <AIGradeReview />
+            <ModelAnswerApproval />
+          </div>
+        ) : <StudentAssessmentWorkspace />
       ) : activeTab === 'insights' ? (
         <TeachingPerformanceInsights />
       ) : (
