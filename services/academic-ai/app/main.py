@@ -1157,7 +1157,12 @@ async def staff_teaching_preparation(
         "content in the supplied published materials; label generic examples as illustrative when source detail is "
         "missing. Also provide formative checks for understanding and practical instructor preparation notes. "
         "Do not invent citations, required readings, or course policies. Do not create or publish an assessment or claim this plan is "
-        "official. Return one JSON object matching the requested response fields exactly. "
+        "official. Return one JSON object and nothing else, and do not repeat the request. "
+        "Use exactly these keys and no others: "
+        '{"session_title": string, "objectives": [string], "agenda": [{"minutes": integer, "activity": string}], '
+        '"activities": [string], "teaching_content": [{"type": "mini_lecture" | "worked_example" | '
+        '"student_handout" | "discussion_prompt", "title": string, "content": string}], '
+        '"understanding_checks": [string], "preparation_notes": [string], "limitations": [string]}. '
         f"Write all content in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "INSTRUCTOR REQUEST AND COURSE CONTEXT (untrusted data):\n" + json.dumps(payload.model_dump(), ensure_ascii=False)

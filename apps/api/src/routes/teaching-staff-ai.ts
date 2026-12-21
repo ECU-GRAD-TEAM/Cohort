@@ -286,7 +286,8 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
       students_count: Number(item.students_count), graded_submissions: Number(item.graded_submissions),
       questions: Array.isArray(item.questions) ? item.questions.slice(0, 80) : [],
     }));
-    const gradingRequest = { assessments, language: request.body.language };
+    // The analysis service accepts only assessment-level aggregates; offering_id stays in the reply for the course filter.
+    const gradingRequest = { assessments: assessments.map(({ offering_id: _offering, ...item }) => item), language: request.body.language };
     if (JSON.stringify(gradingRequest).length > 90_000) throw new ApiError(413, "invalid_request", "The selected assessment data is too large to analyze.");
     let upstream: globalThis.Response;
     try {
