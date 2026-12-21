@@ -193,3 +193,23 @@ it("keeps each student's conversations and memory to themselves", async () => {
   expect((await call("DELETE", `/student-ai/conversations/${mine.conversationId}`, u.users.student)).statusCode).toBe(200);
   expect((await call("GET", `/student-ai/conversations/${mine.conversationId}`, u.users.student)).statusCode).toBe(404);
 });
+
+it("requires authentication to generate study notes", async () => {
+  const response = await t.app.inject({
+    method: "POST",
+    url: "/student-ai/study-notes",
+    payload: { task: "summary", sourceText: "x".repeat(300) },
+  });
+  expect(response.statusCode).toBe(401);
+});
+
+it("validates study-aid task and source text", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({
+    method: "POST",
+    url: "/student-ai/study-notes",
+    headers: { authorization: `Bearer ${token}` },
+    payload: { task: "quiz", sourceText: "too short" },
+  });
+  expect(response.statusCode).toBe(400);
+});
