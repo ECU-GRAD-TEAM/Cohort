@@ -119,7 +119,12 @@ export function AdminDirectoryPage() {
   const [newUserLifecycle, setNewUserLifecycle] = useState('Active');
   const [userFormError, setUserFormError] = useState('');
 
-  // Department Drawer state
+  // Faculty and department editors
+  const [facultyDrawerOpen, setFacultyDrawerOpen] = useState(false);
+  const [editingFacultyId, setEditingFacultyId] = useState(null);
+  const [facultyCode, setFacultyCode] = useState('');
+  const [facultyName, setFacultyName] = useState('');
+  const [facultyError, setFacultyError] = useState('');
   const [deptDrawerOpen, setDeptDrawerOpen] = useState(false);
   const [editingDeptId, setEditingDeptId] = useState(null);
   const [deptCode, setDeptCode] = useState('');
@@ -321,6 +326,33 @@ export function AdminDirectoryPage() {
     const target = users.find((u) => u.id === id);
     logAudit(auditAction, target?.name || id, JSON.stringify(patch));
     showToast(t('Account governance updated.', 'تم تحديث صلاحيات وحالة الحساب.'));
+  };
+
+  const openFacultyEditor = (faculty = null) => {
+    setFacultyError('');
+    setEditingFacultyId(faculty?.id || null);
+    setFacultyCode(faculty?.code || '');
+    setFacultyName(faculty?.name || '');
+    setFacultyDrawerOpen(true);
+  };
+
+  const handleSaveFaculty = async (e) => {
+    e.preventDefault();
+    if (!facultyCode.trim() || !facultyName.trim()) return;
+    try {
+      const input = { code: facultyCode.trim().toUpperCase(), name: facultyName.trim() };
+      if (editingFacultyId) await api.updateAdminFaculty(editingFacultyId, input);
+      else await api.createAdminFaculty(input);
+      const refreshed = await api.adminAcademicStructure();
+      setFaculties(refreshed.faculties || []);
+      setAcademicCourses(refreshed.courses || []);
+      setData((previous) => ({ ...previous, departments: refreshed.departments || [] }));
+      logAudit(editingFacultyId ? 'Faculty Updated' : 'Faculty Created', input.code, input.name);
+      setFacultyDrawerOpen(false);
+      showToast(t(`Saved faculty ${input.code}.`, `تم حفظ الكلية ${input.code}.`));
+    } catch (error) {
+      setFacultyError(error?.message || t('Faculty could not be saved.', 'تعذر حفظ الكلية.'));
+    }
   };
 
   const openDepartmentEditor = (dept = null) => {
@@ -758,7 +790,10 @@ export function AdminDirectoryPage() {
           {structureStatus === 'loading' && <p className="text-xs text-[#6E645D]">{t('Loading university academic structure…', 'جارٍ تحميل الهيكل الأكاديمي للجامعة…')}</p>}
           {structureError && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{structureError}</p>}
           {structureStatus === 'ready' && faculties.length === 0 && <p className="rounded-xl bg-[#FFFACD] px-4 py-3 text-xs text-[#6E645D]">{t('No faculties are configured yet. Create a faculty before adding departments.', 'لا توجد كليات مهيأة بعد. أنشئ كلية قبل إضافة الأقسام.')}</p>}
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => openFacultyEditor(null)} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E8E3D9] bg-white px-4 py-2 text-xs font-bold text-[#B81104]">
+              <Plus className="h-4 w-4" aria-hidden="true" />{t('Add Faculty', 'إضافة كلية')}
+            </button>
             <button
               type="button"
               onClick={() => openDepartmentEditor(null)}
@@ -768,6 +803,9 @@ export function AdminDirectoryPage() {
               <span>{t('Add Department', 'إضافة قسم علمي')}</span>
             </button>
           </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {faculties.map((faculty) => <div key={faculty.id} className="cohort-card flex items-center justify-between gap-2 rounded-xl p-3"><div><p className="text-xs font-extrabold text-[#302521]">{faculty.code}</p><p className="text-xs text-[#6E645D]">{faculty.name}</p></div><button type="button" onClick={() => openFacultyEditor(faculty)} className="rounded-lg border border-[#E8E3D9] bg-white px-2.5 py-1 text-xs font-bold text-[#B81104]">{t('Edit', 'تعديل')}</button></div>)}
+          </div>
           <div className="cohort-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-start text-xs sm:text-sm">
@@ -775,7 +813,6 @@ export function AdminDirectoryPage() {
                   <tr className="h-[44px] border-b border-[#E8E3D9] bg-[#FCFBF6] text-[11px] font-bold text-[#6E645D]">
                     <th className="px-4 text-start">{t('Department', 'القسم')}</th>
                     <th className="px-3 text-start">{t('Faculty', 'الكلية')}</th>
-                    <th className="px-3 text-start">{t('Department Head', 'رئيس القسم')}</th>
                     <th className="px-3 text-end">{t('Courses / Students', 'المقررات / الطلاب')}</th>
                     <th className="px-3 text-start">{t('Status', 'الحالة')}</th>
                     <th className="px-4 text-end">{t('Manage', 'إدارة')}</th>
@@ -789,9 +826,6 @@ export function AdminDirectoryPage() {
                       </td>
                       <td className="px-3 py-2.5 text-xs text-[#6E645D]">
                         {lang === 'ar' ? d.facultyAr || d.faculty : d.faculty}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs font-semibold text-[#302521]">
-                        {lang === 'ar' ? d.headAr || d.head : d.head}
                       </td>
                       <td className="px-3 py-2.5 text-end text-xs tabular-nums text-[#302521]">
                         {d.activeCourses} · {d.studentCount}
@@ -1075,6 +1109,16 @@ export function AdminDirectoryPage() {
             {t('Import Valid Accounts', 'استيراد الحسابات الصالحة')}
           </button>
         </div>
+      </AdminSlideOver>
+
+      {/* FACULTY EDITOR */}
+      <AdminSlideOver open={facultyDrawerOpen} onClose={() => setFacultyDrawerOpen(false)} title={editingFacultyId ? t('Edit Faculty', 'تعديل الكلية') : t('Add Faculty', 'إضافة كلية')}>
+        <form onSubmit={handleSaveFaculty} className="space-y-3">
+          <input type="text" value={facultyCode} onChange={(e) => setFacultyCode(e.target.value)} required maxLength={20} placeholder={t('Faculty code', 'رمز الكلية')} className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs" />
+          <input type="text" value={facultyName} onChange={(e) => setFacultyName(e.target.value)} required maxLength={120} placeholder={t('Faculty name', 'اسم الكلية')} className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs" />
+          {facultyError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{facultyError}</p>}
+          <button type="submit" className="w-full min-h-[44px] rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD]">{t('Save Faculty', 'حفظ الكلية')}</button>
+        </form>
       </AdminSlideOver>
 
       {/* SLIDE-OVER 4: DEPARTMENT EDITOR */}
