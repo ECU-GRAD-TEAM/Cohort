@@ -11,7 +11,7 @@ const confidenceBand = (value) => {
 };
 
 export function AIGradeReview() {
-  const { t } = useCohort();
+  const { api, t } = useCohort();
   const [items, setItems] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -40,16 +40,18 @@ export function AIGradeReview() {
 
   async function decide(id, status) {
     setBusy(id); setError('');
-    const { data: auth, error: authError } = await supabase.auth.getUser();
-    if (authError || !auth.user) { setError(authError?.message || 'Please sign in again.'); setBusy(''); return; }
-    const { error: updateError } = await supabase.from('ai_grade_suggestions').update({ status, reviewed_by: auth.user.id, reviewed_at: new Date().toISOString() }).eq('id', id).eq('status', 'pending_review');
-    if (updateError) setError(updateError.message);
-    else await load();
-    setBusy('');
+    try {
+      await api.decideTeachingGradeSuggestion(id, status);
+      await load();
+    } catch (decisionError) {
+      setError(decisionError.message || 'The grading decision could not be saved.');
+    } finally {
+      setBusy('');
+    }
   }
 
   return <section className="space-y-3 rounded-2xl border border-[#E8E3D9] p-4">
-    <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold">{t('AI grading suggestions', 'AI grading suggestions')}</h3><p className="text-xs text-[#6E645D]">{t('Review confidence, rubric evidence and flags. Your decision does not publish a grade.', 'Review confidence, rubric evidence and flags. Your decision does not publish a grade.')}</p></div><button type="button" onClick={load} disabled={loading} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50">{t('Refresh suggestions', 'Refresh suggestions')}</button></div>
+    <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold">{t('AI grading suggestions', 'AI grading suggestions')}</h3><p className="text-xs text-[#6E645D]">{t('Review confidence, rubric evidence and flags. Accepting a suggestion saves a teacher-approved answer score. It does not publish or release a grade.', 'Review confidence, rubric evidence and flags. Accepting a suggestion saves a teacher-approved answer score. It does not publish or release a grade.')}</p></div><button type="button" onClick={load} disabled={loading} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50">{t('Refresh suggestions', 'Refresh suggestions')}</button></div>
     <div className="rounded-lg border border-[#E8E3D9] bg-[#FAF7F0] p-3 text-xs text-[#554A42]">
       <strong>{t('Confidence is an uncalibrated model estimate.', 'Confidence is an uncalibrated model estimate.')}</strong> {t('Bands are provisional review cues, not measured probabilities or proof of correctness. Every suggestion requires a teacher decision; high confidence never publishes or accepts a grade automatically.', 'Bands are provisional review cues, not measured probabilities or proof of correctness. Every suggestion requires a teacher decision; high confidence never publishes or accepts a grade automatically.')}
     </div>
@@ -74,6 +76,7 @@ export function AIGradeReview() {
         {Array.isArray(item.criterion_scores) && item.criterion_scores.map((criterion, index) => <p key={criterion.criterion_id || index} className="rounded-lg bg-[#FAF7F0] p-2 text-xs"><strong>{criterion.title || criterion.criterion_id || `Criterion ${index + 1}`}:</strong> {criterion.points} {criterion.rationale || ''} {criterion.quote ? `"${criterion.quote}"` : ''}</p>)}
         {flags.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950"><strong>{t('Review flags', 'Review flags')}:</strong><ul className="mt-1 list-disc pl-5">{flags.map((flag, index) => <li key={index}>{typeof flag === 'string' ? flag : flag.message || JSON.stringify(flag)}</li>)}</ul></div>}
         {item.transcription && <details className="text-xs"><summary className="cursor-pointer font-semibold">{t('Review transcription', 'Review transcription')}</summary><p className="mt-1 whitespace-pre-wrap">{item.transcription}</p></details>}
+        {item.status === 'accepted' && <p className="rounded-lg bg-[#EAF3ED] p-2 text-xs text-[#145638]">{t('Teacher-approved answer score saved. Final assessment grade remains unpublished.', 'تم حفظ درجة الإجابة المعتمدة من المدرس. لم تُنشر الدرجة النهائية للتقييم.')}</p>}
         {item.status === 'pending_review' && <div className="space-y-2">
           {needsEvidenceReview && <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={evidenceReviewed[item.id] === true} onChange={(event) => setEvidenceReviewed((current) => ({ ...current, [item.id]: event.target.checked }))} /><span>{t('I reviewed the student response, rubric evidence and flags, and I am making an independent grading decision.', 'I reviewed the student response, rubric evidence and flags, and I am making an independent grading decision.')}</span></label>}
           <div className="flex flex-wrap gap-2"><button type="button" disabled={!!busy || !canAccept} onClick={() => decide(item.id, 'accepted')} className="rounded-lg bg-[#176B45] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy === item.id ? t('Saving.', 'Saving.') : t('Accept suggestion', 'Accept suggestion')}</button><button type="button" disabled={!!busy} onClick={() => decide(item.id, 'rejected')} className="rounded-lg border border-red-300 px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-50">{t('Reject', 'Reject')}</button></div>
