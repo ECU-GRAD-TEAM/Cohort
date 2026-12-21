@@ -29,6 +29,65 @@ type CardRow = {
 export const studentStudyRoutes: FastifyPluginAsync = async (app) => {
   const api = app.withTypeProvider<ZodTypeProvider>();
 
+
+  const StudyNotesBody = z.object({
+    task: z.enum(["summary", "explain"]),
+    sourceText: z.string().trim().min(300).max(15000),
+    question: z.string().trim().min(3).max(500).optional(),
+    language: z.enum(["auto", "en", "ar"]).default("auto"),
+  }).strict();
+
+  const StudyNotesResult = z.object({
+    summary: z.string().min(80).max(6000).nullable().optional(),
+    key_points: z.array(z.string().min(1).max(1000)).max(12).default([]),
+    terms: z.array(z.object({ term: z.string().min(1).max(200), definition: z.string().min(1).max(1000) }).strict()).max(15).default([]),
+    explanation: z.string().min(80).max(5000).nullable().optional(),
+    example: z.string().max(2500).nullable().optional(),
+    quick_check: z.string().max(1200).nullable().optional(),
+  }).strict();
+
+  api.post("/student-ai/study-notes", { schema: { body: StudyNotesBody } }, async (request) => {
+    const students = await request.withDb((tx) => tx.$queryRaw<{ id: string }[]>`select id from public.users where id=${request.user.sub}::uuid and user_type='non_staff' limit 1`);
+    if (!students[0]) throw new ApiError(403, "forbidden", "A student university account is required.");
+    if (request.body.task === "explain" && !request.body.question) {
+      throw new ApiError(400, "invalid_request", "Enter a concept or question to explain.");
+    }
+    const serviceUrl = process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL;
+    const internalKey = process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY;
+    const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The study assistant is not configured.");
+    if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/study/notes", serviceUrl), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-cohort-internal-key": internalKey,
+          "x-cohort-student-access-token": accessToken,
+          "x-cohort-student-id": request.user.sub,
+        },
+        body: JSON.stringify({
+          task: request.body.task, source_text: request.body.sourceText,
+          question: request.body.question, language: request.body.language,
+        }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch {
+      throw new ApiError(502, "internal", "The study assistant is temporarily unavailable.");
+    }
+    if (!upstream.ok) throw new ApiError(502, "internal", "Study notes could not be generated. Please try again.");
+    const parsed = StudyNotesResult.safeParse(await upstream.json().catch(() => null));
+    if (!parsed.success) throw new ApiError(502, "internal", "The study assistant returned an invalid response.");
+    if (request.body.task === "summary" && (!parsed.data.summary || parsed.data.key_points.length < 3 || parsed.data.explanation || parsed.data.example || parsed.data.quick_check)) {
+      throw new ApiError(502, "internal", "The study assistant returned an incomplete summary.");
+    }
+    if (request.body.task === "explain" && (!parsed.data.explanation || !parsed.data.example || !parsed.data.quick_check || parsed.data.summary || parsed.data.key_points.length || parsed.data.terms.length)) {
+      throw new ApiError(502, "internal", "The study assistant returned an incomplete explanation.");
+    }
+    return parsed.data;
+  });
+
   api.get("/student-ai/flashcard-decks", async (request) => request.withDb(async (tx) => {
     return tx.$queryRaw<DeckRow[]> `select d.id,d.title,d.source_label,d.created_at,d.updated_at,
       count(c.id)::int as card_count,

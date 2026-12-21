@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Sparkles, Trash2 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 import { PracticeQuizPanel } from './PracticeQuizPanel';
+import { StudyNotesTools } from './StudyNotesTools';
 
 export function StudyCompanion() {
   const { api, lang, t, showToast } = useCohort();
@@ -75,6 +76,7 @@ export function StudyCompanion() {
   const known = cards.filter((item) => item.review_state === 'known').length;
 
   return (
+    <div className="space-y-4"><StudyNotesTools />
     <section className="rounded-2xl border border-[#E9DBA9] bg-[#FFFDF4] p-4 sm:p-5 space-y-4" aria-labelledby="study-companion-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2"><BookOpen className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
@@ -130,6 +132,6 @@ export function StudyCompanion() {
       </>}
       {loading ? <p role="status" className="text-[11px] text-[#6E645D]">{t('Working…', 'جارٍ التنفيذ…')}</p> : null}
       <PracticeQuizPanel />
-    </section>
+    </section></div>
   );
 }

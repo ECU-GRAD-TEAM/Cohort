@@ -123,6 +123,7 @@ export function createApi(getToken, onUnauthorized) {
     conversations: () => request('GET', '/student-ai/conversations'),
     conversation: (id) => request('GET', `/student-ai/conversations/${encodeURIComponent(id)}`),
     deleteConversation: (id) => request('DELETE', `/student-ai/conversations/${encodeURIComponent(id)}`),
+    studyNotes: (input) => request('POST', '/student-ai/study-notes', null, input),
     flashcardDecks: () => request('GET', '/student-ai/flashcard-decks'),
     flashcardDeck: (id) => request('GET', `/student-ai/flashcard-decks/${encodeURIComponent(id)}`),
     generateFlashcardDeck: (input) => request('POST', '/student-ai/flashcard-decks', null, input),
