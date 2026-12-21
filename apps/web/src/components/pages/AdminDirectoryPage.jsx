@@ -28,6 +28,9 @@ export function AdminDirectoryPage() {
   const [directoryStatus, setDirectoryStatus] = useState('loading');
   const [directoryError, setDirectoryError] = useState('');
   const [availableRoles, setAvailableRoles] = useState([]);
+  const [faculties, setFaculties] = useState([]);
+  const [structureStatus, setStructureStatus] = useState('loading');
+  const [structureError, setStructureError] = useState('');
   const [selectedRoleId, setSelectedRoleId] = useState('');
   const [roleActionError, setRoleActionError] = useState('');
   const [roleActionBusy, setRoleActionBusy] = useState(false);
@@ -43,6 +46,19 @@ export function AdminDirectoryPage() {
       if (!active) return;
       setDirectoryStatus('error');
       setDirectoryError(error?.message || 'Could not load the live account directory.');
+    });
+    return () => { active = false; };
+  }, [api, setData]);
+  useEffect(() => {
+    let active = true;
+    api.adminAcademicStructure().then((result) => {
+      if (!active) return;
+      setFaculties(result.faculties || []);
+      setData((previous) => ({ ...previous, departments: result.departments || [] }));
+      setStructureStatus('ready'); setStructureError('');
+    }).catch((error) => {
+      if (!active) return;
+      setStructureStatus('error'); setStructureError(error?.message || 'Could not load the academic catalogue.');
     });
     return () => { active = false; };
   }, [api, setData]);
@@ -309,7 +325,7 @@ export function AdminDirectoryPage() {
       setDeptCode(dept.code);
       setDeptName(dept.name);
       setDeptNameAr(dept.nameAr || dept.name);
-      setDeptFaculty(dept.faculty);
+      setDeptFaculty(dept.facultyId || '');
       setDeptHead(dept.head);
       setDeptStatus(dept.status);
     } else {
@@ -317,44 +333,29 @@ export function AdminDirectoryPage() {
       setDeptCode('');
       setDeptName('');
       setDeptNameAr('');
-      setDeptFaculty('Faculty of Computing & AI');
+      setDeptFaculty(faculties[0]?.id || '');
       setDeptHead('Dr. Leila Hassan');
       setDeptStatus('Active');
     }
     setDeptDrawerOpen(true);
   };
 
-  const handleSaveDepartment = (e) => {
+  const handleSaveDepartment = async (e) => {
     e.preventDefault();
-    if (!deptCode.trim() || !deptName.trim() || !deptHead.trim()) return;
-    const nextObj = {
-      id: editingDeptId || `dept-${Date.now()}`,
-      code: deptCode.trim().toUpperCase(),
-      name: deptName.trim(),
-      nameAr: deptNameAr.trim() || deptName.trim(),
-      faculty: deptFaculty.trim(),
-      facultyAr: deptFaculty.trim(),
-      head: deptHead.trim(),
-      headAr: deptHead.trim(),
-      activeCourses:
-        departments.find((d) => d.id === editingDeptId)?.activeCourses ?? 1,
-      studentCount:
-        departments.find((d) => d.id === editingDeptId)?.studentCount ?? 90,
-      status: deptStatus,
-    };
-    setData((prev) => ({
-      ...prev,
-      departments: editingDeptId
-        ? prev.departments.map((d) => (d.id === editingDeptId ? nextObj : d))
-        : [nextObj, ...(prev.departments || [])],
-    }));
-    logAudit(
-      editingDeptId ? 'Department Updated' : 'Department Created',
-      nextObj.code,
-      `${nextObj.name} · Head: ${nextObj.head}`
-    );
-    setDeptDrawerOpen(false);
-    showToast(t(`Saved department ${nextObj.code}.`, `تم حفظ بيانات قسم ${nextObj.code}.`));
+    if (!deptCode.trim() || !deptName.trim() || !deptFaculty) return;
+    try {
+      const input = { code: deptCode.trim().toUpperCase(), name: deptName.trim(), facultyId: deptFaculty };
+      if (editingDeptId) await api.updateAdminDepartment(editingDeptId, input);
+      else await api.createAdminDepartment(input);
+      const refreshed = await api.adminAcademicStructure();
+      setFaculties(refreshed.faculties || []);
+      setData((previous) => ({ ...previous, departments: refreshed.departments || [] }));
+      logAudit(editingDeptId ? 'Department Updated' : 'Department Created', input.code, input.name);
+      setDeptDrawerOpen(false);
+      showToast(t(`Saved department ${input.code}.`, `تم حفظ بيانات قسم ${input.code}.`));
+    } catch (error) {
+      setStructureError(error?.message || t('Department could not be saved.', 'تعذر حفظ القسم.'));
+    }
   };
 
   const openCourseEditor = (c = null) => {
@@ -733,6 +734,9 @@ export function AdminDirectoryPage() {
       {/* TAB 2: FACULTIES & DEPARTMENTS */}
       {activeTab === 'departments' ? (
         <div className="space-y-4">
+          {structureStatus === 'loading' && <p className="text-xs text-[#6E645D]">{t('Loading university academic structure…', 'جارٍ تحميل الهيكل الأكاديمي للجامعة…')}</p>}
+          {structureError && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{structureError}</p>}
+          {structureStatus === 'ready' && faculties.length === 0 && <p className="rounded-xl bg-[#FFFACD] px-4 py-3 text-xs text-[#6E645D]">{t('No faculties are configured yet. Create a faculty before adding departments.', 'لا توجد كليات مهيأة بعد. أنشئ كلية قبل إضافة الأقسام.')}</p>}
           <div className="flex justify-end">
             <button
               type="button"
@@ -1095,13 +1099,15 @@ export function AdminDirectoryPage() {
               placeholder={t('Code (e.g. CS)', 'الرمز')}
               className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
             />
-            <input
-              type="text"
+            <select
               value={deptFaculty}
               onChange={(e) => setDeptFaculty(e.target.value)}
-              placeholder={t('Faculty name', 'الكلية')}
+              required
               className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-            />
+            >
+              <option value="">{t('Select faculty', 'اختر الكلية')}</option>
+              {faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{faculty.code} · {faculty.name}</option>)}
+            </select>
           </div>
           <input
             type="text"
@@ -1117,21 +1123,7 @@ export function AdminDirectoryPage() {
             placeholder={t('Department Name (AR)', 'اسم القسم (عربي)')}
             className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
           />
-          <input
-            type="text"
-            value={deptHead}
-            onChange={(e) => setDeptHead(e.target.value)}
-            placeholder={t('Department Head', 'رئيس القسم')}
-            className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-          />
-          <select
-            value={deptStatus}
-            onChange={(e) => setDeptStatus(e.target.value)}
-            className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs font-bold"
-          >
-            <option value="Active">Active</option>
-            <option value="Archived">Archived</option>
-          </select>
+          {structureError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{structureError}</p>}
           <button
             type="submit"
             className="w-full min-h-[44px] rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD]"
