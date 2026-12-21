@@ -17,6 +17,7 @@ import {
   ClipboardList,
   BriefcaseBusiness,
   PackageSearch,
+  QrCode,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -131,6 +132,12 @@ export function Header() {
     { id: 'lost-found', label: t('Lost & Found', 'Lost & Found'), desc: t('Report or claim a lost item', 'Report or claim a lost item'), Icon: PackageSearch },
     { id: 'map', label: t('Campus Map', 'Campus Map'), desc: t('Find campus buildings, rooms and facilities', 'Find campus buildings, rooms and facilities'), Icon: MapPin },
     { id: 'support', label: t('Complaints & Support', 'Complaints & Support'), desc: t('Submit a complaint or support request', 'Submit a complaint or support request'), Icon: HelpCircle },
+    // Students check in with a session's QR code; teaching staff run the sessions and show the code.
+    ...(role === 'Student'
+      ? [{ id: 'attendance', label: t('Attendance & QR Check-in', 'الحضور وتسجيل الدخول برمز QR'), desc: t('Check in to a class and follow your attendance', 'سجّل حضورك وتابع نسب الحضور'), Icon: QrCode }]
+      : role === 'Academic Staff'
+        ? [{ id: 'staff-attendance', label: t('Attendance Sessions', 'جلسات الحضور'), desc: t('Open a session and show its QR code', 'افتح جلسة حضور واعرض رمز QR'), Icon: QrCode }]
+        : []),
   ];
 
   return (
