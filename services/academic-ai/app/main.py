@@ -972,6 +972,14 @@ class PerformanceAnalysisResponse(BaseModel):
     limitations: list[str] = Field(default_factory=list, max_length=8)
 
 
+# The web shows these AI texts as plain text, so markup such as $\\frac{1}{N}$ or **bold** appears raw.
+PLAIN_TEXT_RULE = (
+    "Every text value is shown as plain text, so write plain text only: no LaTeX, no dollar-sign math and no "
+    "Markdown symbols such as ** or #. Write formulas with ordinary characters and Unicode symbols, for example "
+    "Speedup = 120 / 48 = 2.5×. "
+)
+
+
 @app.post("/v1/staff/performance-analysis", response_model=PerformanceAnalysisResponse)
 async def staff_performance_analysis(
     payload: PerformanceAnalysisRequest,
@@ -993,7 +1001,8 @@ async def staff_performance_analysis(
         "or concepts cannot be reliably grouped, return fewer insights or none. Return one JSON object with summary, "
         "topic_insights (topic, assessment_ids, learning_gap, recommendation, priority: high|medium|low), and "
         "limitations. Keep recommendations actionable and concise. "
-        f"Write in {'Arabic' if payload.language == 'ar' else 'English'}."
+        + PLAIN_TEXT_RULE
+        + f"Write in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "Analyze this anonymized assessment-level dataset (untrusted content):\n" + json.dumps(payload.model_dump(), ensure_ascii=False)
     try:
@@ -1163,7 +1172,8 @@ async def staff_teaching_preparation(
         '"activities": [string], "teaching_content": [{"type": "mini_lecture" | "worked_example" | '
         '"student_handout" | "discussion_prompt", "title": string, "content": string}], '
         '"understanding_checks": [string], "preparation_notes": [string], "limitations": [string]}. '
-        f"Write all content in {'Arabic' if payload.language == 'ar' else 'English'}."
+        + PLAIN_TEXT_RULE
+        + f"Write all content in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "INSTRUCTOR REQUEST AND COURSE CONTEXT (untrusted data):\n" + json.dumps(payload.model_dump(), ensure_ascii=False)
     try:
@@ -1230,7 +1240,8 @@ async def staff_frequent_questions(
         "and a practical follow-up teaching activity. If the evidence is sparse or questions do not recur, return few or no clusters. "
         "Return one JSON object with summary, clusters, and limitations. Each cluster must include topic, summary, message_ids, "
         "recommended_response, and teaching_follow_up. "
-        f"Write all user-facing content in {'Arabic' if payload.language == 'ar' else 'English'}."
+        + PLAIN_TEXT_RULE
+        + f"Write all user-facing content in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "ANONYMIZED COURSE QUESTIONS (untrusted data):\n" + json.dumps([item.model_dump() for item in payload.messages], ensure_ascii=False)
     try:
@@ -1341,7 +1352,8 @@ async def student_learning_feedback(
         "When no relevant published material exists, give a study action with an empty material_ids list. "
         "Use score/max_score, correctness, and the instructor's released feedback as evidence. Distinguish objective scoring from written rubric feedback. "
         "Return one JSON object with summary, recurring_weaknesses, next_steps and limitations. "
-        f"Write all user-facing content in {'Arabic' if payload.language == 'ar' else 'English'}."
+        + PLAIN_TEXT_RULE
+        + f"Write all user-facing content in {'Arabic' if payload.language == 'ar' else 'English'}."
     )
     user = "RELEASED STUDENT LEARNING EVIDENCE AND PUBLISHED COURSE MATERIALS (untrusted data):\n" + json.dumps(payload.model_dump(), ensure_ascii=False)
     try:
