@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { createHash } from "node:crypto";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiError } from "../errors.ts";
@@ -34,14 +35,41 @@ const DraftInput = AssessmentFields.omit({ offeringId: true }).superRefine((valu
   if (due !== null && closes !== null && closes < due) ctx.addIssue({ code: "custom", path: ["closesAt"], message: "Closing time cannot precede the due date." });
 });
 const StatusInput = z.object({ status: z.enum(["published", "closed"]) }).strict();
-const ReleaseGradesInput = z.object({ releaseAt: z.string().datetime({ offset: true }).optional() }).strict();
+const ReleaseGradesInput = z.object({
+  reviewToken: z.string().regex(/^[a-f0-9]{64}$/),
+  releaseAt: z.string().datetime({ offset: true }).optional(),
+}).strict();
+type GradeReviewSnapshotRow = { id: string; grade_snapshot: unknown };
+const gradeReviewToken = (rows: GradeReviewSnapshotRow[]) => createHash("sha256").update(JSON.stringify(
+  rows.map((row) => ({ id: row.id, snapshot: row.grade_snapshot })).sort((left, right) => left.id.localeCompare(right.id))
+)).digest("hex");
+
 const QuestionInput = z.object({
   stem: z.string().trim().min(5).max(5000),
-  type: z.enum(["short_answer", "essay", "problem", "programming"]),
+  type: z.enum(["mcq_single", "mcq_multi", "true_false", "short_answer", "essay", "problem", "programming"]),
   points: z.number().finite().positive().max(100000),
-  referenceAnswer: z.string().trim().min(1).max(10000),
+  referenceAnswer: z.string().trim().max(10000).optional().default(""),
+  options: z.array(z.object({ id: z.enum(["a", "b", "c", "d"]), text: z.string().trim().min(1).max(500) }).strict()).max(4).optional().default([]),
+  correctOptions: z.array(z.string().min(1).max(5)).max(4).optional().default([]),
   explanation: z.string().trim().max(5000).optional().default(""),
-}).strict();
+}).strict().superRefine((value, ctx) => {
+  if (value.type === "mcq_single" || value.type === "mcq_multi") {
+    const ids: string[] = value.options.map((option) => option.id);
+    if (ids.length < 2 || new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: "custom", path: ["options"], message: "Provide two to four uniquely identified options." });
+    }
+    if (value.correctOptions.length < 1 || (value.type === "mcq_single" && value.correctOptions.length !== 1)
+      || value.correctOptions.some((id) => !ids.includes(id))) {
+      ctx.addIssue({ code: "custom", path: ["correctOptions"], message: "Select valid correct option(s)." });
+    }
+  } else if (value.type === "true_false") {
+    if (value.correctOptions.length !== 1 || !["true", "false"].includes(value.correctOptions[0] ?? "")) {
+      ctx.addIssue({ code: "custom", path: ["correctOptions"], message: "Choose True or False as the correct answer." });
+    }
+  } else if (!value.referenceAnswer) {
+    ctx.addIssue({ code: "custom", path: ["referenceAnswer"], message: "A reference answer is required for written-response questions." });
+  }
+});
 
 type AssessmentRow = {
   id: string; offering_id: string; section_id: string | null; kind: string; delivery: string;
@@ -167,10 +195,18 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
       if (assessment[0].max_score !== null && assessment[0].current_points + input.points > assessment[0].max_score) {
         throw new ApiError(400, "invalid_request", "Question points would exceed the assessment maximum score.");
       }
+      const choiceQuestion = input.type === "mcq_single" || input.type === "mcq_multi" || input.type === "true_false";
+      const optionMap = input.type === "true_false"
+        ? { true: "True", false: "False" }
+        : Object.fromEntries(input.options.map((option) => [option.id, option.text]));
+      const content = choiceQuestion ? { options: optionMap } : {};
+      const answerKey = input.type === "true_false" || input.type === "mcq_single"
+        ? input.correctOptions[0]
+        : input.type === "mcq_multi" ? [...input.correctOptions].sort() : input.referenceAnswer;
       const created = await tx.$queryRaw<{ id: string }[]> `
         insert into public.questions (tenant_id, course_id, type, stem, content, default_points, origin, status, created_by)
         values (${assessment[0].tenant_id}::uuid, ${assessment[0].course_id}::uuid,
-          ${input.type}::public.question_type, ${input.stem}, '{}'::jsonb, ${input.points},
+          ${input.type}::public.question_type, ${input.stem}, ${JSON.stringify(content)}::jsonb, ${input.points},
           'teacher', 'approved', auth.uid())
         returning id
       `;
@@ -178,7 +214,7 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
       await tx.$executeRaw`
         insert into public.question_answer_keys (question_id, tenant_id, answer, explanation)
         values (${created[0].id}::uuid, ${assessment[0].tenant_id}::uuid,
-          to_jsonb(${input.referenceAnswer}::text), nullif(${input.explanation}, ''))
+          ${JSON.stringify(answerKey)}::jsonb, nullif(${input.explanation}, ''))
       `;
       const attached = await tx.$queryRaw<{ id: string }[]> `
         insert into public.assessment_questions (tenant_id, assessment_id, question_id, position, points)
@@ -193,6 +229,33 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
       return { questionId: created[0].id, assessmentQuestionId: attached[0].id };
     });
     return reply.code(201).send(result);
+  });
+
+  api.get("/teaching/assessments/:id/draft-grades", { schema: { params: IdParams } }, async (request) => {
+    return request.withDb(async (tx) => {
+      const permission = await tx.$queryRaw<{ can_release: boolean }[]>`
+        select private.has_permission_for_offering('grades.manage', a.offering_id) as can_release
+        from public.assessments a where a.id=${request.params.id}::uuid and a.tenant_id=private.tenant_id()
+      `;
+      if (!permission[0]) throw new ApiError(404, "not_found", "Assessment not found in your university.");
+      if (!permission[0].can_release) throw new ApiError(403, "forbidden", "The grades.manage permission is required for this offering.");
+      const [grades, totals] = await Promise.all([
+        tx.$queryRaw<{ grade_id: string; student_name: string; student_reference: string | null; score: number; max_score: number; feedback: string | null; source: string; created_at: Date; grade_snapshot: unknown }[]>`
+          select grade_id::text as grade_id, student_name, student_reference, score::float8 as score, max_score::float8 as max_score,
+            feedback, source, created_at, grade_snapshot from private.assessment_draft_grades(${request.params.id}::uuid)
+        `,
+        tx.$queryRaw<{ count: number }[]>`
+          select count(*)::int as count from public.grade_entries
+          where tenant_id=private.tenant_id() and assessment_id=${request.params.id}::uuid and status='draft'
+        `,
+      ]);
+      const total = totals[0]?.count ?? 0;
+      const truncated = total > grades.length;
+      const reviewToken = truncated ? null : gradeReviewToken(grades.map((grade) => ({ id: grade.grade_id, grade_snapshot: grade.grade_snapshot })));
+      return { grades: grades.map((grade) => ({ id: grade.grade_id, studentName: grade.student_name, studentReference: grade.student_reference,
+        score: grade.score, maxScore: grade.max_score, feedback: grade.feedback, source: grade.source,
+        createdAt: grade.created_at.toISOString() })), total, truncated, reviewToken };
+    });
   });
 
   api.post("/teaching/assessments/:id/release-grades", { schema: { params: IdParams, body: ReleaseGradesInput } }, async (request) => {
@@ -214,19 +277,24 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
       if (assessment.status !== "closed") throw new ApiError(409, "conflict", "Close the assessment before releasing its grades.");
       if (assessment.has_ungraded) throw new ApiError(409, "conflict", "Grade every submitted attempt before releasing this assessment's results.");
 
-      const drafts = await tx.$queryRaw<{ count: number }[]>`
-        select count(*)::int as count from public.grade_entries
-        where tenant_id=private.tenant_id() and assessment_id=${request.params.id}::uuid and status='draft'
+      const lockedDrafts = await tx.$queryRaw<GradeReviewSnapshotRow[]>`
+        select ge.id::text as id, to_jsonb(ge) as grade_snapshot
+        from public.grade_entries ge
+        where ge.tenant_id=private.tenant_id() and ge.assessment_id=${request.params.id}::uuid and ge.status='draft'
+        order by ge.id for update of ge
       `;
-      const draftCount = drafts[0]?.count ?? 0;
+      const draftCount = lockedDrafts.length;
       if (draftCount < 1) throw new ApiError(409, "conflict", "There are no draft grades waiting for release.");
+      if (gradeReviewToken(lockedDrafts) !== request.body.reviewToken) {
+        throw new ApiError(409, "conflict", "Draft grades changed after review. Reload and review the updated grades before releasing.");
+      }
 
       const published = await tx.$queryRaw<{ id: string }[]>`
         update public.grade_entries set status='published'
         where tenant_id=private.tenant_id() and assessment_id=${request.params.id}::uuid and status='draft'
         returning id
       `;
-      if (published.length !== draftCount) throw new ApiError(409, "conflict", "The draft grade set changed while release was being processed.");
+      if (published.length !== draftCount) throw new ApiError(409, "conflict", "The draft grade set changed while release was being processed. Reload and review it again.");
 
       const releaseAt = assessment.grades_released_at ?? (request.body.releaseAt ? new Date(request.body.releaseAt) : new Date());
       const released = await tx.$queryRaw<{ grades_released_at: Date }[]>`

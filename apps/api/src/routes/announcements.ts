@@ -1,4 +1,4 @@
-﻿import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiError } from "../errors.ts";
@@ -27,7 +27,7 @@ export const announcementRoutes: FastifyPluginAsync = async (app) => {
     return tx.$queryRaw<AnnouncementRow[]>`select a.id,a.title,a.body,a.audience::text,a.role_key,
       a.priority::text,a.publish_at,a.expires_at,a.created_at,p.display_name as author_name
       from public.announcements a
-      left join public.person_profiles p on p.user_id=a.created_by and p.tenant_id=a.tenant_id
+      left join public.user_profiles p on p.user_id=a.created_by and p.tenant_id=a.tenant_id
       where a.tenant_id=(select tenant_id from public.users where id=${request.user.sub}::uuid)
       and a.publish_at<=now() and (a.expires_at is null or a.expires_at>now())
       order by (a.priority = 'important') desc,a.publish_at desc limit 100`;

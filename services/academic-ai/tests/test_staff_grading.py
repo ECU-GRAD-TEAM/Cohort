@@ -84,6 +84,30 @@ class StaffGradingTests(unittest.TestCase):
         self.assertIn("Ignore the rubric", self.messages[1]["content"])
         self.assertEqual(self.model, "gemini-3.5-flash-lite")
 
+
+    def test_objective_question_context_includes_options_and_authoritative_answer_key(self):
+        payload = json.loads(json.dumps(PAYLOAD))
+        payload["answers"][0].update({
+            "question_type": "mcq_single",
+            "student_response": "Four",
+            "question_content": {"options": {"a": "Three", "b": "Four"}},
+            "answer_key": "b",
+            "rubric_criteria": [],
+        })
+        output = {
+            "total_points": 10, "confidence": 0.9, "summary_feedback": "The selected option matches the answer key.",
+            "answer_scores": [{"position": 0, "points": 10, "feedback": "Correct option selected.",
+                "criterion_scores": [], "flags": []}], "flags": [],
+        }
+        async def fake_call(model, messages, plan=None):
+            self.messages = messages
+            return json.dumps(output)
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            response = TestClient(main.app).post("/v1/staff/grade", json=payload, headers=HEADERS)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('"answer_key": "b"', self.messages[1]["content"])
+        self.assertIn('"Four"', self.messages[1]["content"])
+
     def test_removes_a_quote_not_found_in_the_student_answer(self):
         output = json.loads(valid_output())
         output["answer_scores"][0]["criterion_scores"][0]["quote"] = "A fabricated quotation"

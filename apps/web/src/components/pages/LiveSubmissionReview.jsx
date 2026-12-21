@@ -90,7 +90,15 @@ export function LiveSubmissionReview() {
   const fmt = (value) => value ? new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';
   const renderResponse = (answer) => {
     const response = answer.response ?? answer.response_text;
-    if (response == null || response === '') return t('No response', 'لا توجد إجابة');
+    if (response == null || response === '' || (Array.isArray(response) && response.length === 0)) return t('No response', '\u0644\u0627 \u062a\u0648\u062c\u062f \u0625\u062c\u0627\u0628\u0629');
+    const type = answer.questions?.type ?? answer.question_type;
+    const options = answer.questions?.content?.options ?? answer.content?.options ?? {};
+    if (type === 'mcq_single' || type === 'true_false') {
+      const selected = typeof response === 'string' ? response : '';
+      if (type === 'true_false') return selected === 'true' ? t('True', '\u0635\u062d\u064a\u062d') : t('False', '\u062e\u0637\u0623');
+      return options[selected] ?? selected;
+    }
+    if (type === 'mcq_multi' && Array.isArray(response)) return response.map((id) => options[id] ?? id).join(', ');
     if (typeof response === 'string') return response;
     try { return JSON.stringify(response); } catch { return String(response); }
   };

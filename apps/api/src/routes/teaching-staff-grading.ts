@@ -25,7 +25,8 @@ const GradingSuggestion = z.object({
 type Criterion = { id: string; title: string; description: string | null; max_points: number; levels: unknown[] };
 type AnswerRow = {
   answer_id: string; tenant_id: string; offering_id: string; assessment_id: string; assessment_title: string;
-  instructions: string | null; assessment_maximum: number; position: number; student_response: string;
+  instructions: string | null; assessment_maximum: number; position: number; response_text: string | null;
+  response_json: unknown; question_content: unknown; answer_key: unknown;
   question: string; question_type: string; maximum_points: number; rubric_criteria: Criterion[];
 };
 type ModelRow = { id: string; model_name: string };
@@ -53,7 +54,7 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
         sa.id as answer_id, sa.tenant_id, s.offering_id, a.id as assessment_id,
         a.title as assessment_title, a.instructions,
         coalesce(a.max_score, (select sum(aq2.points) from public.assessment_questions aq2 where aq2.assessment_id=a.id))::float8 as assessment_maximum,
-        sa.position, coalesce(sa.response_text, sa.response::text, '') as student_response,
+        sa.position, sa.response_text, sa.response as response_json, q.content as question_content, k.answer as answer_key,
         q.stem as question, q.type::text as question_type, aq.points::float8 as maximum_points,
         coalesce((select jsonb_agg(jsonb_build_object('id',rc.id::text,'title',rc.title,'description',rc.description,
           'max_points',rc.max_points,'levels',rc.levels) order by rc.position)
@@ -63,6 +64,7 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
         join public.assessments a on a.id=s.assessment_id and a.tenant_id=s.tenant_id
         join public.assessment_questions aq on aq.id=sa.assessment_question_id and aq.tenant_id=sa.tenant_id
         join public.questions q on q.id=sa.question_id and q.tenant_id=sa.tenant_id
+        left join public.question_answer_keys k on k.question_id=q.id and k.tenant_id=q.tenant_id
         where s.id=${request.params.id}::uuid and s.status='submitted'
         order by sa.position`;
       if (!answers.length) throw new ApiError(404, "not_found", "Submitted attempt not found or not assigned to you.");
@@ -76,14 +78,26 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
     const first = prepared.answers[0]!;
     const submission = {
       assessment: { title: first.assessment_title, instructions: first.instructions, maximum_score: Number(first.assessment_maximum) },
-      answers: prepared.answers.map((answer) => ({
+      answers: prepared.answers.map((answer) => {
+        const content = answer.question_content && typeof answer.question_content === "object"
+          ? answer.question_content as Record<string, unknown> : {};
+        const optionMap = content.options && typeof content.options === "object" && !Array.isArray(content.options)
+          ? content.options as Record<string, string> : {};
+        const response = answer.response_json;
+        const selectedIds = Array.isArray(response) ? response.filter((value): value is string => typeof value === "string")
+          : typeof response === "string" ? [response] : [];
+        const studentResponse = ["mcq_single", "mcq_multi", "true_false"].includes(answer.question_type)
+          ? selectedIds.map((id) => optionMap[id] ?? id).filter(Boolean).join(", ")
+          : answer.response_text ?? (typeof response === "string" ? response : "");
+        return {
         position: Number(answer.position), question: answer.question, question_type: answer.question_type,
-        maximum_points: Number(answer.maximum_points), student_response: answer.student_response,
+        question_content: content, answer_key: answer.answer_key ?? null,
+        maximum_points: Number(answer.maximum_points), student_response: studentResponse,
         rubric_criteria: Array.isArray(answer.rubric_criteria) ? answer.rubric_criteria.map((criterion) => ({
           id: criterion.id, title: criterion.title, description: criterion.description,
           max_points: Number(criterion.max_points), levels: criterion.levels,
         })) : [],
-      })),
+      };}),
     };
 
     const gradingRequest = { ...submission, model: prepared.model.model_name };

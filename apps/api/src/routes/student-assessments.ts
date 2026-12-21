@@ -5,7 +5,12 @@ import { ApiError } from "../errors.ts";
 
 const IdParams = z.object({ id: z.string().uuid() }).strict();
 const AnswerParams = z.object({ id: z.string().uuid(), answerId: z.string().uuid() }).strict();
-const AnswerInput = z.object({ responseText: z.string().max(10000) }).strict();
+const AnswerInput = z.object({
+  responseText: z.string().max(10000).optional(),
+  response: z.union([z.string().max(100), z.array(z.string().min(1).max(10)).max(8)]).optional(),
+}).strict().refine((value) => (value.responseText !== undefined) !== (value.response !== undefined), {
+  message: "Provide either responseText or a structured response.",
+});
 
 type AssessmentRow = {
   id: string; offering_id: string; section_id: string | null; title: string; kind: string;
@@ -67,12 +72,12 @@ export const studentAssessmentRoutes: FastifyPluginAsync = async (app) => {
       `;
       if (!attempts[0]) return null;
       const answers = await tx.$queryRaw<{
-        id: string; question_id: string; position: number; response_text: string | null;
+        id: string; question_id: string; position: number; response_text: string | null; response: unknown;
         stem: string; question_type: string; content: unknown; points: number;
         score_points: number | null; score_feedback: string | null; is_correct: boolean | null;
         explanation: string | null;
       }[]> `
-        select sa.id, sa.question_id, sa.position, sa.response_text, q.stem,
+        select sa.id, sa.question_id, sa.position, sa.response_text, sa.response, q.stem,
           q.type::text as question_type, q.content, aq.points::float8 as points,
           score.points::float8 as score_points, score.feedback as score_feedback,
           score.is_correct, answer_key.explanation
@@ -94,7 +99,7 @@ export const studentAssessmentRoutes: FastifyPluginAsync = async (app) => {
         title: result.attempt.title, instructions: result.attempt.instructions, maxScore: result.attempt.max_score,
       },
       answers: result.answers.map((a) => ({
-        id: a.id, questionId: a.question_id, position: a.position, responseText: a.response_text,
+        id: a.id, questionId: a.question_id, position: a.position, responseText: a.response_text, response: a.response,
         stem: a.stem, type: a.question_type, content: a.content, points: a.points,
         scorePoints: a.score_points, feedback: a.score_feedback, isCorrect: a.is_correct,
         explanation: a.explanation,
@@ -103,22 +108,47 @@ export const studentAssessmentRoutes: FastifyPluginAsync = async (app) => {
   });
 
   api.patch("/me/assessment-attempts/:id/answers/:answerId", { schema: { params: AnswerParams, body: AnswerInput } }, async (request) => {
-    const saved = await request.withDb((tx) => tx.$queryRaw<{ id: string }[]> `
-      update public.submission_answers sa
-      set response_text=${request.body.responseText},
-          response=to_jsonb(${request.body.responseText}::text),
-          saved_at=now()
-      where sa.id=${request.params.answerId}::uuid
-        and sa.submission_id=${request.params.id}::uuid
-        and sa.tenant_id=private.tenant_id()
-        and exists (
-          select 1 from public.submissions s
-          where s.id=sa.submission_id and s.tenant_id=sa.tenant_id
-            and s.student_id=auth.uid() and s.status='in_progress'
-        )
-        and private.owns_open_submission(sa.submission_id)
-      returning sa.id
-    `);
+    const saved = await request.withDb(async (tx) => {
+      const question = await tx.$queryRaw<{ type: string; content: Record<string, unknown> | null }[]>`
+        select q.type::text as type, q.content
+        from public.submission_answers sa
+        join public.questions q on q.id=sa.question_id and q.tenant_id=sa.tenant_id
+        where sa.id=${request.params.answerId}::uuid and sa.submission_id=${request.params.id}::uuid
+          and sa.tenant_id=private.tenant_id()
+          and exists (select 1 from public.submissions s where s.id=sa.submission_id
+            and s.tenant_id=sa.tenant_id and s.student_id=auth.uid() and s.status='in_progress')
+          and private.owns_open_submission(sa.submission_id)
+        for update of sa
+      `;
+      if (!question[0]) throw new ApiError(409, "conflict", "This answer can no longer be saved. The attempt may have expired or been submitted.");
+      const choiceType = ["mcq_single", "mcq_multi", "true_false"].includes(question[0].type);
+      if (choiceType !== (request.body.response !== undefined)) {
+        throw new ApiError(400, "invalid_request", choiceType
+          ? "This question requires a structured option selection."
+          : "This question requires a written response.");
+      }
+      if (choiceType) {
+        const optionMap = question[0].content?.options;
+        const validIds = optionMap && typeof optionMap === "object" && !Array.isArray(optionMap)
+          ? Object.keys(optionMap) : [];
+        const selected = Array.isArray(request.body.response) ? request.body.response : [request.body.response as string];
+        const unanswered = question[0].type === "mcq_multi" ? selected.length === 0 : selected.length === 1 && selected[0] === "";
+        if ((question[0].type === "mcq_multi") !== Array.isArray(request.body.response)
+          || (!unanswered && selected.some((id) => !validIds.includes(id))) || new Set(selected).size !== selected.length
+          || (question[0].type !== "mcq_multi" && selected.length !== 1)) {
+          throw new ApiError(400, "invalid_request", "Select only valid options for this question.");
+        }
+      }
+      const serialized = JSON.stringify(request.body.response !== undefined ? request.body.response : request.body.responseText);
+      return tx.$queryRaw<{ id: string }[]>`
+        update public.submission_answers sa
+        set response_text=${request.body.responseText ?? null},
+            response=${serialized}::jsonb, saved_at=now()
+        where sa.id=${request.params.answerId}::uuid and sa.submission_id=${request.params.id}::uuid
+          and sa.tenant_id=private.tenant_id() and private.owns_open_submission(sa.submission_id)
+        returning sa.id
+      `;
+    });
     if (!saved[0]) throw new ApiError(409, "conflict", "This answer can no longer be saved. The attempt may have expired or been submitted.");
     return { saved: true, answerId: saved[0].id };
   });

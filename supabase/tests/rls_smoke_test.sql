@@ -600,6 +600,8 @@ begin
     failed := true;
   end;
   assert failed, 'instructors cannot release assessment grades';
+  assert (select count(*) from private.assessment_draft_grades('30000000-0000-4000-8000-000000000002')) = 0,
+    'instructors without grade-management permission cannot inspect the approval queue';
 end;
 $$;
 reset role;
@@ -610,6 +612,8 @@ do $$
 declare
   failed boolean := false;
 begin
+  assert (select count(*) from private.assessment_draft_grades('30000000-0000-4000-8000-000000000002')) = 1,
+    'a scoped grade manager can inspect the limited draft-grade review fields';
   update public.grade_entries set status = 'published'
   where assessment_id = '30000000-0000-4000-8000-000000000002';
   assert (select count(*) from public.grade_entries where assessment_id = '30000000-0000-4000-8000-000000000002' and status = 'published') = 1,

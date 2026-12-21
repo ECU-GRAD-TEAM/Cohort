@@ -40,7 +40,7 @@ export const teachingSubmissionRoutes: FastifyPluginAsync = async (app) => {
         ), '[]'::jsonb) as answers
       from public.submissions s
       join public.assessments a on a.id=s.assessment_id and a.tenant_id=s.tenant_id
-      left join public.person_profiles pp on pp.user_id=s.student_id and pp.tenant_id=s.tenant_id
+      left join public.user_profiles pp on pp.user_id=s.student_id and pp.tenant_id=s.tenant_id
       where s.status in ('submitted','graded')
         and s.tenant_id=private.tenant_id()
         and private.teaches_offering(s.offering_id)

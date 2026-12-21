@@ -54,3 +54,18 @@ it("requires authentication to submit an assessment attempt", async () => {
   });
   expect(response.statusCode).toBe(401);
 });
+
+
+it("rejects malformed structured multiple-choice answers before database access", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({ method: "PATCH", url: "/me/assessment-attempts/00000000-0000-4000-8000-000000000003/answers/00000000-0000-4000-8000-000000000004",
+    headers: { authorization: `Bearer ${token}` }, payload: { response: { selected: "a" } } });
+  expect(response.statusCode).toBe(400);
+});
+
+it("requires exactly one response format when saving an answer", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({ method: "PATCH", url: "/me/assessment-attempts/00000000-0000-4000-8000-000000000003/answers/00000000-0000-4000-8000-000000000004",
+    headers: { authorization: `Bearer ${token}` }, payload: { responseText: "written", response: "a" } });
+  expect(response.statusCode).toBe(400);
+});

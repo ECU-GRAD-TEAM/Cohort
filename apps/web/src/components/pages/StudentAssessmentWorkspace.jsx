@@ -28,7 +28,7 @@ export function StudentAssessmentWorkspace() {
     try {
       const result = await api.studentAssessmentAttempt(submissionId);
       setAttempt(result.attempt);
-      setAnswers(result.answers.map((answer) => ({ ...answer, responseText: answer.responseText || '' })));
+      setAnswers(result.answers.map((answer) => ({ ...answer, responseText: answer.responseText || '', response: answer.response ?? (answer.type === 'mcq_multi' ? [] : '') })));
     } catch (err) { setError(err?.message || t('Could not load this attempt.', 'تعذر تحميل المحاولة.')); }
     finally { setBusy(false); }
   };
@@ -47,10 +47,16 @@ export function StudentAssessmentWorkspace() {
     if (!attempt || attempt.status !== 'in_progress') return;
     setSavingId(answer.id);
     try {
-      await api.saveStudentAssessmentAnswer(attempt.id, answer.id, answer.responseText);
+      await api.saveStudentAssessmentAnswer(attempt.id, answer.id, ['mcq_single', 'mcq_multi', 'true_false'].includes(answer.type) ? { response: answer.response } : { responseText: answer.responseText });
     } catch (err) {
       setError(err?.message || t('This answer could not be saved.', 'تعذر حفظ هذه الإجابة.'));
     } finally { setSavingId(''); }
+  };
+
+  const updateChoiceAnswer = (answer, response) => {
+    const updated = { ...answer, response };
+    setAnswers((previous) => previous.map((item) => item.id === answer.id ? updated : item));
+    saveAnswer(updated);
   };
 
   const submit = async () => {
@@ -58,7 +64,7 @@ export function StudentAssessmentWorkspace() {
     setBusy(true); setError('');
     try {
       for (const answer of answers) {
-        await api.saveStudentAssessmentAnswer(attempt.id, answer.id, answer.responseText);
+        await api.saveStudentAssessmentAnswer(attempt.id, answer.id, ['mcq_single', 'mcq_multi', 'true_false'].includes(answer.type) ? { response: answer.response } : { responseText: answer.responseText });
       }
       await api.submitStudentAssessment(attempt.id);
       await openAttempt(attempt.id);
@@ -82,9 +88,20 @@ export function StudentAssessmentWorkspace() {
         {answers.map((answer, index) => (
           <article key={answer.id} className="cohort-card rounded-2xl p-5 space-y-3">
             <div className="flex items-start justify-between gap-3"><h3 className="font-bold text-[#1A1715]">{index + 1}. {answer.stem}</h3><span className="shrink-0 text-xs font-bold text-[#6E645D]">{answer.points} {t('pts', 'درجة')}</span></div>
-            <textarea rows={5} maxLength={10000} disabled={attempt.status !== 'in_progress'} value={answer.responseText}
+            {answer.type === 'mcq_single' || answer.type === 'true_false' ? <div role="radiogroup" aria-label={answer.stem} className="space-y-2">
+              {Object.entries(answer.content?.options || {}).map(([optionId, optionText]) => <label key={optionId} className="flex items-start gap-3 rounded-xl border border-[#E5DCCF] p-3 text-sm">
+                <input type="radio" name={`answer-${answer.id}`} disabled={attempt.status !== 'in_progress' || savingId === answer.id} checked={answer.response === optionId} onChange={() => updateChoiceAnswer(answer, optionId)} />
+                <span>{answer.type === 'true_false' ? optionId === 'true' ? t('True', '\u0635\u062d\u064a\u062d') : t('False', '\u062e\u0637\u0623') : String(optionText)}</span>
+              </label>)}
+            </div> : answer.type === 'mcq_multi' ? <div className="space-y-2">
+              {Object.entries(answer.content?.options || {}).map(([optionId, optionText]) => <label key={optionId} className="flex items-start gap-3 rounded-xl border border-[#E5DCCF] p-3 text-sm">
+                <input type="checkbox" disabled={attempt.status !== 'in_progress' || savingId === answer.id} checked={Array.isArray(answer.response) && answer.response.includes(optionId)} onChange={(event) => { const current = Array.isArray(answer.response) ? answer.response : []; updateChoiceAnswer(answer, event.target.checked ? [...current, optionId] : current.filter((id) => id !== optionId)); }} />
+                <span>{String(optionText)}</span>
+              </label>)}
+            </div> : <textarea rows={5} maxLength={10000} disabled={attempt.status !== 'in_progress'} value={answer.responseText}
               onChange={(event) => setAnswers((previous) => previous.map((item) => item.id === answer.id ? { ...item, responseText: event.target.value } : item))}
-              onBlur={() => saveAnswer(answer)} className={fieldClass} placeholder={t('Write your answer…', 'اكتب إجابتك…')} />
+              onBlur={() => saveAnswer(answer)} className={fieldClass} placeholder={t('Write your answer...', '\u0627\u0643\u062a\u0628 \u0625\u062c\u0627\u0628\u062a\u0643...')} />}
+
             <p className="text-[11px] text-[#6E645D]">{savingId === answer.id ? t('Saving…', 'جارٍ الحفظ…') : attempt.status === 'in_progress' ? t('Your answer saves when you leave this field and again before submission.', 'يتم حفظ إجابتك عند مغادرة الحقل ومرة أخرى قبل التسليم.') : t('Submitted response', 'الإجابة المرسلة')}</p>
             {attempt.status !== 'in_progress' && (answer.scorePoints !== null || answer.feedback || answer.explanation) && (
               <div className="rounded-xl border border-[#E8E3D9] bg-[#FFFDF4] p-3 space-y-1">
