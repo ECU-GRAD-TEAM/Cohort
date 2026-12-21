@@ -389,4 +389,62 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
     return { id: rows[0].id, approved: false };
   });
 
+
+  const TeachingPreparationBody = z.object({
+    sectionId: z.string().uuid(),
+    topic: z.string().trim().min(3).max(240),
+    durationMinutes: z.number().int().min(15).max(180).default(60),
+    audience: z.string().trim().max(240).optional(),
+    learningGoals: z.array(z.string().trim().min(3).max(300)).max(8).default([]),
+    language: z.enum(["en", "ar"]).default("en"),
+  }).strict();
+  const TeachingPreparationResponse = z.object({
+    session_title: z.string().min(3).max(240),
+    objectives: z.array(z.string().min(3).max(500)).min(1).max(8),
+    agenda: z.array(z.object({ minutes: z.number().int().min(1).max(180), activity: z.string().min(3).max(1000) }).strict()).min(2).max(10),
+    activities: z.array(z.string().min(3).max(1000)).min(1).max(8),
+    understanding_checks: z.array(z.string().min(3).max(500)).min(1).max(8),
+    preparation_notes: z.array(z.string().min(3).max(500)).max(8),
+    limitations: z.array(z.string().min(3).max(500)).max(8),
+  }).strict();
+
+  api.post("/teaching-staff-ai/teaching-preparation", { schema: { body: TeachingPreparationBody } }, async (request) => {
+    const serviceUrl = process.env.AI_SERVICE_URL ?? process.env.STUDENT_AI_SERVICE_URL;
+    const internalKey = process.env.AI_INTERNAL_KEY ?? process.env.STUDENT_AI_INTERNAL_KEY;
+    if (!serviceUrl || !internalKey) throw new ApiError(503, "internal", "The teaching staff AI service is not configured.");
+    const accessToken = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
+    const prepared = await request.withDb(async (tx) => tx.$queryRaw<{
+      course_code: string; course_title: string; course_description: string | null; materials: unknown;
+    }[]>`select c.code as course_code, c.title as course_title, c.description as course_description,
+      coalesce(jsonb_agg(jsonb_build_object('title',m.title,'description',m.description,'kind',m.kind::text))
+        filter (where m.id is not null), '[]'::jsonb) as materials
+      from public.course_offerings co
+      join public.courses c on c.id=co.course_id and c.tenant_id=co.tenant_id
+      join public.sections s on s.offering_id=co.id and s.tenant_id=co.tenant_id
+      join public.section_instructors si on si.section_id=s.id and si.tenant_id=s.tenant_id
+        and si.user_id=${request.user.sub}::uuid
+      left join public.materials m on m.offering_id=co.id and m.tenant_id=co.tenant_id
+        and m.is_published=true and (m.release_at is null or m.release_at<=now())
+      where s.id=${request.body.sectionId}::uuid
+      group by c.code,c.title,c.description limit 1`);
+    if (!prepared[0]) throw new ApiError(404, "not_found", "Course offering not found in your assigned teaching sections.");
+    const materials = Array.isArray(prepared[0].materials) ? prepared[0].materials.slice(0, 40) : [];
+    const payload = { ...request.body, course: { code: prepared[0].course_code, title: prepared[0].course_title,
+      description: prepared[0].course_description, published_materials: materials } };
+    if (JSON.stringify(payload).length > 24_000) throw new ApiError(413, "invalid_request", "The selected course context is too large to prepare.");
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(new URL("/v1/staff/teaching-preparation", serviceUrl), { method: "POST",
+        headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
+          "x-cohort-staff-access-token": accessToken, "x-cohort-staff-id": request.user.sub },
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(90_000) });
+    } catch { throw new ApiError(502, "internal", "The teaching preparation service is temporarily unavailable."); }
+    if (!upstream.ok) throw new ApiError(502, "internal", "The teaching preparation service could not complete the request.");
+    const parsed = TeachingPreparationResponse.safeParse(await upstream.json());
+    if (!parsed.success) throw new ApiError(502, "internal", "The teaching preparation service returned an invalid response.");
+    return { ...parsed.data, course: { code: prepared[0].course_code, title: prepared[0].course_title },
+      limitations: [...parsed.data.limitations, "This is an AI-generated preparation draft. Review it against the official syllabus and your teaching context before use."] };
+  });
+
 };

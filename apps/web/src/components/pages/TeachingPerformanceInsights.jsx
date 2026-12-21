@@ -8,6 +8,13 @@ export function TeachingPerformanceInsights() {
   const [offeringId, setOfferingId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [teachingSections, setTeachingSections] = useState([]);
+  const [prepSectionId, setPrepSectionId] = useState('');
+  const [prepTopic, setPrepTopic] = useState('');
+  const [prepDuration, setPrepDuration] = useState(60);
+  const [prepLoading, setPrepLoading] = useState(false);
+  const [prepError, setPrepError] = useState('');
+  const [prepResult, setPrepResult] = useState(null);
 
   const load = useCallback(async (selectedOffering = '') => {
     setLoading(true);
@@ -27,6 +34,22 @@ export function TeachingPerformanceInsights() {
   }, [api, lang, t]);
 
   useEffect(() => { load(''); }, [load]);
+
+  useEffect(() => {
+    api.teaching().then((data) => {
+      setTeachingSections(data.sections || []);
+      if (data.sections?.length) setPrepSectionId(data.sections[0].id);
+    }).catch((cause) => setPrepError(cause?.message || 'Assigned teaching sections could not be loaded.'));
+  }, [api]);
+
+  const generatePreparation = async () => {
+    setPrepLoading(true); setPrepError(''); setPrepResult(null);
+    try {
+      const data = await api.teachingStaffPreparation({ sectionId: prepSectionId, topic: prepTopic, durationMinutes: Number(prepDuration), language: lang });
+      setPrepResult(data);
+    } catch (cause) { setPrepError(cause?.message || 'Teaching preparation could not be generated.'); }
+    finally { setPrepLoading(false); }
+  };
 
   const offerings = useMemo(() => {
     const unique = new Map();
@@ -126,6 +149,36 @@ export function TeachingPerformanceInsights() {
         )}
 
         {!result && !loading && !error && <div className="rounded-xl border border-dashed border-[#D8D0C3] p-5 text-sm text-[#6E645D]"><BookOpenCheck className="mb-2 h-5 w-5" />{t('No analysis is available yet.', 'لا يتوفر تحليل حتى الآن.')}</div>}
+      </div>
+
+      <div className="cohort-card rounded-2xl border border-[#E8E3D9] bg-white p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2 text-[#B81104]"><BookOpenCheck className="h-4 w-4" /><span className="text-[11px] font-bold uppercase tracking-widest">{t('Teaching preparation studio', '\u0627\u0633\u062a\u0648\u062f\u064a\u0648 \u0625\u0639\u062f\u0627\u062f \u0627\u0644\u062a\u062f\u0631\u064a\u0633')}</span></div>
+        <h3 className="text-lg font-extrabold">{t('Prepare a class session', '\u0625\u0639\u062f\u0627\u062f \u062c\u0644\u0633\u0629 \u062f\u0631\u0627\u0633\u064a\u0629')}</h3>
+        <p className="text-sm text-[#6E645D]">{t('Generate a reviewable lesson outline using your assigned section and its published course materials.', '\u0623\u0646\u0634\u0626 \u0645\u062e\u0637\u0637 \u062f\u0631\u0633 \u0642\u0627\u0628\u0644\u064b\u0627 \u0644\u0644\u0645\u0631\u0627\u062c\u0639\u0629 \u0628\u0627\u0644\u0627\u0639\u062a\u0645\u0627\u062f \u0639\u0644\u0649 \u0627\u0644\u0634\u0639\u0628\u0629 \u0627\u0644\u0645\u0633\u0646\u062f\u0629 \u0625\u0644\u064a\u0643 \u0648\u0645\u0648\u0627\u062f \u0627\u0644\u0645\u0642\u0631\u0631 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629.')}</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="text-xs font-bold text-[#514740] sm:col-span-2">{t('Assigned section', '\u0627\u0644\u0634\u0639\u0628\u0629 \u0627\u0644\u0645\u0633\u0646\u062f\u0629')}
+            <select value={prepSectionId} onChange={(event) => setPrepSectionId(event.target.value)} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm">
+              {teachingSections.map((item) => <option key={item.id} value={item.id}>{item.course.code} \u00b7 {item.course.title} \u00b7 {item.code}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-bold text-[#514740]">{t('Duration (minutes)', '\u0627\u0644\u0645\u062f\u0629 (\u0628\u0627\u0644\u062f\u0642\u0627\u0626\u0642)')}
+            <input type="number" min="15" max="180" step="5" value={prepDuration} onChange={(event) => setPrepDuration(event.target.value)} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+          </label>
+        </div>
+        <label className="block text-xs font-bold text-[#514740]">{t('Session topic', '\u0645\u0648\u0636\u0648\u0639 \u0627\u0644\u062c\u0644\u0633\u0629')}
+          <input value={prepTopic} onChange={(event) => setPrepTopic(event.target.value)} maxLength={240} placeholder={t('e.g. Database normalization', '\u0645\u062b\u0627\u0644: \u062a\u0637\u0628\u064a\u0639 \u0642\u0648\u0627\u0639\u062f \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a')} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+        </label>
+        <button type="button" onClick={generatePreparation} disabled={prepLoading || !prepSectionId || prepTopic.trim().length < 3 || Number(prepDuration) < 15 || Number(prepDuration) > 180} className="rounded-xl bg-[#B81104] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{prepLoading ? t('Preparing session...', '\u062c\u0627\u0631\u064d \u0625\u0639\u062f\u0627\u062f \u0627\u0644\u062c\u0644\u0633\u0629...') : t('Generate teaching plan', '\u0625\u0646\u0634\u0627\u0621 \u062e\u0637\u0629 \u0627\u0644\u062a\u062f\u0631\u064a\u0633')}</button>
+        {prepError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{prepError}</p>}
+        {prepResult && <div className="space-y-4 rounded-xl border border-[#E8E3D9] p-4">
+          <div><p className="text-xs text-[#6E645D]">{prepResult.course?.code} \u00b7 {prepResult.course?.title}</p><h4 className="text-lg font-extrabold">{prepResult.session_title}</h4></div>
+          <div><h5 className="font-bold">{t('Learning objectives', '\u0623\u0647\u062f\u0627\u0641 \u0627\u0644\u062a\u0639\u0644\u0645')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.objectives.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
+          <div><h5 className="font-bold">{t('Session agenda', '\u062c\u062f\u0648\u0644 \u0627\u0644\u062c\u0644\u0633\u0629')}</h5><ol className="mt-2 space-y-2">{prepResult.agenda.map((item, index) => <li key={index} className="flex gap-3 rounded-lg bg-[#F7F4ED] p-3 text-sm"><strong className="shrink-0 tabular-nums">{item.minutes}m</strong><span>{item.activity}</span></li>)}</ol></div>
+          <div><h5 className="font-bold">{t('Teaching activities', '\u0627\u0644\u0623\u0646\u0634\u0637\u0629 \u0627\u0644\u062a\u0639\u0644\u064a\u0645\u064a\u0629')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.activities.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
+          <div><h5 className="font-bold">{t('Checks for understanding', '\u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0641\u0647\u0645')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.understanding_checks.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
+          {prepResult.preparation_notes?.length > 0 && <div><h5 className="font-bold">{t('Instructor preparation notes', '\u0645\u0644\u0627\u062d\u0638\u0627\u062a \u0625\u0639\u062f\u0627\u062f \u0627\u0644\u0645\u062f\u0631\u0651\u0633')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.preparation_notes.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+          {prepResult.limitations?.length > 0 && <p className="text-xs leading-5 text-[#6E645D]">{prepResult.limitations.join(' ')}</p>}
+        </div>}
       </div>
     </section>
   );
