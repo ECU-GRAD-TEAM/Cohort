@@ -140,8 +140,8 @@ export function AcademicAffairsPage() {
     const totalEnrolled = totals.enrolled || 0;
     const totalCap = totals.capacity || 0;
     const seatFillPct = totalCap ? Math.round((totalEnrolled / totalCap) * 100) : 0;
-    const avgAttendance = totals.attendance == null ? '?' : Number(totals.attendance).toFixed(1);
-    const avgGrade = totals.average_grade == null ? '?' : Number(totals.average_grade).toFixed(1);
+    const avgAttendance = totals.attendance == null ? '—' : Number(totals.attendance).toFixed(1);
+    const avgGrade = totals.average_grade == null ? '—' : Number(totals.average_grade).toFixed(1);
 
     return (
       <section className="page-enter space-y-6">
@@ -222,7 +222,7 @@ export function AcademicAffairsPage() {
               {t('At-Risk Student Alerts (<85%)', 'طلاب دون حد الحضور ٨٥٪')}
             </span>
             <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">
-              {totals.at_risk_students ?? '?'}
+              {totals.at_risk_students ?? '—'}
             </p>
             <p className="mt-1 text-xs text-[#6E645D]">
               {t('Aggregated, privacy-safe standing count', 'مؤشر مجمع مع حماية الخصوصية')}
@@ -251,7 +251,7 @@ export function AcademicAffairsPage() {
                       <td className="px-3 font-bold text-[#302521]">
                         {d.code} · {lang === 'ar' ? d.nameAr || d.name : d.name}
                       </td>
-                      <td className="px-3 text-xs text-[#6E645D]">{d.faculty || '?'}</td>
+                      <td className="px-3 text-xs text-[#6E645D]">{d.faculty || '—'}</td>
                       <td className="px-3 text-end font-bold tabular-nums">{d.students}</td>
                       <td className="px-3 text-end">
                         <StatusBadge status={d.status} />
@@ -298,7 +298,7 @@ export function AcademicAffairsPage() {
     const sections = Array.isArray(analytics?.sections) ? analytics.sections : [];
     const enrolledStudents = sections.reduce((sum, section) => sum + section.enrolled, 0);
     const gradedSections = sections.filter((section) => section.average_grade != null);
-    const cohortAverage = gradedSections.length ? (gradedSections.reduce((sum, section) => sum + Number(section.average_grade), 0) / gradedSections.length).toFixed(1) : '?';
+    const cohortAverage = gradedSections.length ? (gradedSections.reduce((sum, section) => sum + Number(section.average_grade), 0) / gradedSections.length).toFixed(1) : '—';
     const gradeDataSections = gradedSections.length;
 
     return (
@@ -355,7 +355,7 @@ export function AcademicAffairsPage() {
             <span className="text-xs font-semibold text-[#6E645D]">
               {t('Cohort Mastery Average', 'متوسط إتقان الدفعة')}
             </span>
-            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{cohortAverage === '?' ? '?' : `${cohortAverage}%`}</p>
+            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{cohortAverage === '—' ? '—' : `${cohortAverage}%`}</p>
             <p className="mt-1 text-xs text-[#B76E00] font-semibold">
               {t('Recursion flagged at 58%', 'الاستدعاء الذاتي يحتاج دعمًا (٥٨٪)')}
             </p>
@@ -441,7 +441,7 @@ export function AcademicAffairsPage() {
                                     : 'bg-[#FFE9E5] text-[#9E1C0E]'
                               }`}
                             >
-                              {val == null ? '?' : `${Number(val).toFixed(1)}%`}
+                              {val == null ? '—' : `${Number(val).toFixed(1)}%`}
                             </span>
                           </td>
                         ))}
@@ -603,7 +603,7 @@ export function AcademicAffairsPage() {
             <TrendingUp className="h-4 w-4 text-[#16845B]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">
-            {latestGpa?.cumulative_gpa == null ? '?' : Number(latestGpa.cumulative_gpa).toFixed(2)} <span className="text-sm font-medium text-[#6E645D]">/ 4.00</span>
+            {latestGpa?.cumulative_gpa == null ? '—' : Number(latestGpa.cumulative_gpa).toFixed(2)} <span className="text-sm font-medium text-[#6E645D]">/ 4.00</span>
           </p>
           <p className="mt-1 text-xs font-semibold text-[#16845B]">
             {t('+0.08 vs Spring 2026', '+0.08 عن ربيع ٢٠٢٦')}
@@ -615,7 +615,7 @@ export function AcademicAffairsPage() {
             <span>{t('Current Term Average', 'معدل الفصل الحالي')}</span>
             <Award className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{latestGpa?.term_gpa == null ? '?' : `${Number(latestGpa.term_gpa).toFixed(2)} GPA`}</p>
+          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{latestGpa?.term_gpa == null ? '—' : `${Number(latestGpa.term_gpa).toFixed(2)} GPA`}</p>
           <p className="mt-1 text-xs text-[#6E645D]">
             {t('Dean’s List Honoree', 'مُدرج بقائمة العميد للشرف')}
           </p>
@@ -639,7 +639,7 @@ export function AcademicAffairsPage() {
             <span>{t('Overall Attendance', 'نسبة الحضور الإجمالية')}</span>
             <CheckCircle2 className="h-4 w-4 text-[#16845B]" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{currentAttendance == null ? '?' : `${Number(currentAttendance).toFixed(1)}%`}</p>
+          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{currentAttendance == null ? '—' : `${Number(currentAttendance).toFixed(1)}%`}</p>
           <p className="mt-1 text-xs font-semibold text-[#16845B]">
             {t('Above 85% minimum threshold', 'أعلى من الحد الأدنى المطلوب ٨٥٪')}
           </p>
