@@ -298,6 +298,14 @@ FACTUAL GROUNDING AND CITATION REQUIREMENTS:
 8. General educational explanations may use general knowledge, but keep them separate from institution-specific claims. Do not add fabricated bibliography entries or URLs.
 """
 
+# The web shows chat answers with a small Markdown subset: paragraphs, headings, lists, bold, italic and code.
+CHAT_FORMAT_RULE = (
+    "ANSWER FORMAT: the answer is shown with basic Markdown only (paragraphs, headings, bullet and numbered "
+    "lists, bold, italic and inline code). Never LaTeX or dollar-sign math, and no block quotes (lines starting "
+    "with >) or tables. Write formulas with ordinary characters and Unicode symbols, for example "
+    "S = 1 / ((1 − P) + P / N) and N → ∞."
+)
+
 
 async def _verify_and_cite_answer(model: str, messages: list[dict], answer: str, plan: dict) -> str:
     """Second-pass evidence audit: remove unsupported institutional claims and enforce citations."""
@@ -381,6 +389,7 @@ async def _prepare_staff(payload: ChatRequest, access_token: str, staff_id: str,
         + ("[Source: Database records]" if record_sources else "No database records retrieved.")
         + ("\n" + "\n".join(f"[Source: {label}]" for label in dict.fromkeys(document_sources)) if document_sources else "")
         + "\n\n[AUTHORIZED STAFF CONTEXT]\n" + (context or "No instructor records or official documents were retrieved.")
+        + "\n\n" + CHAT_FORMAT_RULE
         + f"\n\nAnswer in {'Arabic' if lang == 'ar' else 'English'}."
     )
     return system, list(dict.fromkeys((["Database records"] if record_sources else []) + document_sources))
@@ -443,7 +452,7 @@ async def _prepare_student(payload: ChatRequest, access_token: str, student_id: 
         "ID supplied in message text to select rows. Only refuse when the user clearly requests a different person's "
         "private records; never substitute the caller's data for that different person."
     )
-    system += memory_context + f"\n\nAnswer in {'Arabic' if lang == 'ar' else 'English'}."
+    system += memory_context + "\n\n" + CHAT_FORMAT_RULE + f"\n\nAnswer in {'Arabic' if lang == 'ar' else 'English'}."
     return system, list(dict.fromkeys((["Database records"] if record_sources or payload.context else []) + document_sources))
 
 
