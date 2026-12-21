@@ -261,14 +261,14 @@ export function GlobalSearchModal() {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="rounded bg-[#B81104] px-1.5 py-0.5 text-[10px] font-bold text-[#FFFACD]">
-                            {c.id}
+                            {c.code || c.id}
                           </span>
                           <h3 className="text-sm font-bold text-[#302521]">
                             {c.name}
                           </h3>
                         </div>
                         <p className="mt-0.5 text-xs text-[#6E645D]">
-                          {c.teacher} · TA: {c.ta}
+                          {c.department || t('Department not listed', '\u0627\u0644\u0642\u0633\u0645 \u063a\u064a\u0631 \u0645\u062d\u062f\u062f')}
                         </p>
                       </div>
                     </div>
@@ -301,11 +301,10 @@ export function GlobalSearchModal() {
                     </span>
                     <div>
                       <h3 className="text-sm font-bold text-[#302521]">
-                        {loc.code} ? {loc.name}
+                        {loc.name && loc.code && loc.name.toLowerCase() !== `room ${loc.code}`.toLowerCase() && loc.name !== loc.code ? `${loc.code} / ${loc.name}` : loc.code || loc.name}
                       </h3>
                       <p className="mt-0.5 text-xs text-[#6E645D]">
-                        {lang === 'ar' ? loc.categoryAr || loc.category : loc.category} ·{' '}
-                        {lang === 'ar' ? loc.zoneAr || loc.zone : loc.zone} · {loc.hours}
+                        {[lang === 'ar' ? loc.categoryAr || loc.category : loc.category, loc.building, loc.floor == null ? null : t('Floor ' + loc.floor, '\u0627\u0644\u062f\u0648\u0631 ' + loc.floor)].filter(Boolean).join(' / ')}
                       </p>
                     </div>
                   </div>

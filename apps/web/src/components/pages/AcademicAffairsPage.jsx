@@ -299,7 +299,7 @@ export function AcademicAffairsPage() {
     const enrolledStudents = sections.reduce((sum, section) => sum + section.enrolled, 0);
     const gradedSections = sections.filter((section) => section.average_grade != null);
     const cohortAverage = gradedSections.length ? (gradedSections.reduce((sum, section) => sum + Number(section.average_grade), 0) / gradedSections.length).toFixed(1) : '?';
-    const pendingReviews = '?';
+    const gradeDataSections = gradedSections.length;
 
     return (
       <section className="page-enter space-y-6">
@@ -346,7 +346,7 @@ export function AcademicAffairsPage() {
             </span>
             <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{enrolledStudents}</p>
             <p className="mt-1 text-xs text-[#16845B] font-semibold">
-              {t('Across 3 active sections', 'عبر ٣ شُعب نشطة')}
+              {t('Across ' + sections.length + ' assigned sections', '\u0639\u0628\u0631 ' + sections.length + ' \u0634\u0639\u0628 \u0645\u0633\u0646\u062f\u0629')}
             </p>
           </div>
 
@@ -362,11 +362,11 @@ export function AcademicAffairsPage() {
 
           <div className="cohort-card p-5">
             <span className="text-xs font-semibold text-[#6E645D]">
-              {t('Pending Grade Reviews', 'تقييمات بانتظار المراجعة')}
+              {t('Sections with Grade Data', '\u0627\u0644\u0634\u0639\u0628 \u0627\u0644\u062a\u064a \u062a\u062a\u0648\u0641\u0631 \u0644\u0647\u0627 \u062f\u0631\u062c\u0627\u062a')}
             </span>
-            <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">{pendingReviews}</p>
+            <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">{gradeDataSections}</p>
             <p className="mt-1 text-xs text-[#6E645D]">
-              {t(`${draftCount} Draft · ${approvedCount} Approved · ${publishedCount} Published`, `${draftCount} مسودة · ${approvedCount} معتمد · ${publishedCount} منشور`)}
+              {t(gradeDataSections + ' of ' + sections.length + ' assigned sections', gradeDataSections + ' \u0645\u0646 ' + sections.length + ' \u0634\u0639\u0628\u0629 \u0645\u0633\u0646\u062f\u0629')}
             </p>
           </div>
 
