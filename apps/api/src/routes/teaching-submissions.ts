@@ -14,6 +14,7 @@ type SubmissionRow = {
   attempt_no: number; status: "submitted" | "graded"; started_at: Date;
   submitted_at: Date | null; is_late: boolean; title: string; kind: string;
   max_score: number | null; instructions: string | null; student_name: string | null;
+  grade_entry_id: string | null; grade_entry_status: 'draft' | 'published' | null;
   answers: unknown;
 };
 
@@ -25,7 +26,7 @@ export const teachingSubmissionRoutes: FastifyPluginAsync = async (app) => {
       select s.id, s.assessment_id, s.offering_id, s.student_id, s.attempt_no,
         s.status::text as status, s.started_at, s.submitted_at, s.is_late,
         a.title, a.kind::text as kind, coalesce(a.max_score, (select sum(aq.points) from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id))::float8 as max_score, a.instructions,
-        pp.display_name as student_name,
+        pp.display_name as student_name, ge.id::text as grade_entry_id, ge.status::text as grade_entry_status,
         coalesce((
           select jsonb_agg(jsonb_build_object(
             'id', sa.id, 'question_id', sa.question_id, 'position', sa.position,
@@ -41,6 +42,12 @@ export const teachingSubmissionRoutes: FastifyPluginAsync = async (app) => {
       from public.submissions s
       join public.assessments a on a.id=s.assessment_id and a.tenant_id=s.tenant_id
       left join public.user_profiles pp on pp.user_id=s.student_id and pp.tenant_id=s.tenant_id
+      left join lateral (
+        select entry.id, entry.status from public.grade_entries entry
+        where entry.tenant_id=s.tenant_id and entry.student_id=s.student_id
+          and entry.offering_id=s.offering_id and entry.assessment_id=s.assessment_id
+        order by entry.created_at desc limit 1
+      ) ge on true
       where s.status in ('submitted','graded')
         and s.tenant_id=private.tenant_id()
         and private.teaches_offering(s.offering_id)
@@ -51,6 +58,7 @@ export const teachingSubmissionRoutes: FastifyPluginAsync = async (app) => {
       id: row.id, assessmentId: row.assessment_id, offeringId: row.offering_id,
       studentId: row.student_id, studentName: row.student_name, attemptNo: row.attempt_no,
       status: row.status, startedAt: row.started_at.toISOString(),
+      gradeEntryId: row.grade_entry_id, gradeEntryStatus: row.grade_entry_status,
       submittedAt: row.submitted_at?.toISOString() ?? null, isLate: row.is_late,
       assessment: { title: row.title, kind: row.kind, maxScore: row.max_score, instructions: row.instructions },
       answers: row.answers,
@@ -105,4 +113,23 @@ export const teachingSubmissionRoutes: FastifyPluginAsync = async (app) => {
       return { saved: true, gradeEntryId: inserted[0].id, status: "draft", published: false };
     });
   });
+
+  api.patch("/teaching/grade-entries/:id/publish", { schema: { params: Params } }, async (request) =>
+    request.withDb(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: string; published_at: Date }[]>`
+        update public.grade_entries
+        set status='published'
+        where id=\${request.params.id}::uuid
+          and status='draft'
+          and tenant_id=private.tenant_id()
+          and private.teaches_offering(offering_id)
+        returning id::text as id, published_at
+      `;
+      if (!rows[0]) {
+        throw new ApiError(409, "conflict", "The draft grade was not found, is no longer a draft, or is outside your assigned teaching sections.");
+      }
+      return { published: true, gradeEntryId: rows[0].id, publishedAt: rows[0].published_at.toISOString() };
+    })
+  );
+
 };
