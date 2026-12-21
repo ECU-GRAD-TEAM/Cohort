@@ -112,6 +112,8 @@ export function createApi(getToken, onUnauthorized) {
     gpa: () => request('GET', '/me/gpa', StudentGpaResponse),
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
     adminDirectory: () => request('GET', '/admin/directory'),
+    search: (q, category = 'All') => request('GET', `/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`),
+    analytics: () => request('GET', '/analytics'),
     updateAdminUserStatuses: (userIds, status) => request('PATCH', '/admin/users/status', null, { userIds, status }),
     adminGovernance: () => request('GET', '/admin/governance'),
     updateAdminGovernance: (governance) => request('PATCH', '/admin/governance', null, governance),

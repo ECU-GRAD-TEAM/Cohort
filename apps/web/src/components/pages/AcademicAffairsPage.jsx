@@ -15,11 +15,6 @@ import { useCohort } from '../../context/CohortContext';
 import { ProfileHubNav } from '../profile/ProfileHubNav';
 import { StatusBadge } from '../common/StatusBadge';
 import { pct } from '../../lib/format';
-import {
-  DIRECTORY_PEOPLE,
-  STUDENT_GPA_HISTORY,
-  TOPIC_MASTERY_DATA,
-} from '../../data/seedData';
 import { downloadSafeCsv } from '../../utils/exportCsv';
 
 const PETITION_TYPES_AR = {
@@ -48,6 +43,17 @@ export function AcademicAffairsPage() {
     api,
     showToast,
   } = useCohort();
+
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(true);
+  const [analyticsError, setAnalyticsError] = useState('');
+  const loadAnalytics = useCallback(async () => {
+    setAnalyticsLoading(true); setAnalyticsError('');
+    try { setAnalytics(await api.analytics()); }
+    catch (error) { setAnalyticsError(error?.message || t('Analytics could not be loaded.', '???? ????? ?????????.')); }
+    finally { setAnalyticsLoading(false); }
+  }, [api, t]);
+  useEffect(() => { loadAnalytics(); }, [loadAnalytics]);
 
   // What-If Grade Calculator state (Student)
   const [courseworkScore, setCourseworkScore] = useState(88);
@@ -124,21 +130,18 @@ export function AcademicAffairsPage() {
     } catch (cause) { showToast(cause?.message || t('The petition could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.')); }
   };
 
-  const advisor = DIRECTORY_PEOPLE.find((p) => p.isAdvisor);
-  const advisees = DIRECTORY_PEOPLE.filter((p) => p.category === 'Student');
+  const advisees = analytics?.sections || [];
+  const analyticsNotice = analyticsLoading ? t('Loading live university data...', '???? ????? ?????? ???????...') : analyticsError;
 
   if (role === 'Administrator') {
-    const departments = data.departments || [];
-    const courses = data.courses || [];
-    const totalEnrolled = courses.reduce((s, c) => s + (Number(c.enrolled) || 0), 0);
-    const totalCap = courses.reduce((s, c) => s + (Number(c.capacity) || 0), 0);
+    const departments = analytics?.departments || [];
+    const courses = analytics?.courses || [];
+    const totals = analytics?.totals || {};
+    const totalEnrolled = totals.enrolled || 0;
+    const totalCap = totals.capacity || 0;
     const seatFillPct = totalCap ? Math.round((totalEnrolled / totalCap) * 100) : 0;
-    const avgAttendance = courses.length
-      ? (courses.reduce((s, c) => s + (Number(c.attendance) || 0), 0) / courses.length).toFixed(1)
-      : '94.0';
-    const avgGrade = courses.length
-      ? (courses.reduce((s, c) => s + (Number(c.grade) || 0), 0) / courses.length).toFixed(1)
-      : '88.7';
+    const avgAttendance = totals.attendance == null ? '?' : Number(totals.attendance).toFixed(1);
+    const avgGrade = totals.average_grade == null ? '?' : Number(totals.average_grade).toFixed(1);
 
     return (
       <section className="page-enter space-y-6">
@@ -184,6 +187,7 @@ export function AcademicAffairsPage() {
         </div>
 
         <ProfileHubNav />
+        {analyticsNotice ? <p role={analyticsError ? 'alert' : 'status'} className="text-xs text-[#6E645D]">{analyticsNotice}</p> : null}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="cohort-card p-5">
@@ -218,7 +222,7 @@ export function AcademicAffairsPage() {
               {t('At-Risk Student Alerts (<85%)', 'طلاب دون حد الحضور ٨٥٪')}
             </span>
             <p className="mt-2 text-3xl font-extrabold text-[#B81104] tabular-nums">
-              {advisees.filter((s) => (s.attendance || 100) < 85).length}
+              {totals.at_risk_students ?? '?'}
             </p>
             <p className="mt-1 text-xs text-[#6E645D]">
               {t('Aggregated, privacy-safe standing count', 'مؤشر مجمع مع حماية الخصوصية')}
@@ -247,8 +251,8 @@ export function AcademicAffairsPage() {
                       <td className="px-3 font-bold text-[#302521]">
                         {d.code} · {lang === 'ar' ? d.nameAr || d.name : d.name}
                       </td>
-                      <td className="px-3 text-xs text-[#6E645D]">{lang === 'ar' ? d.headAr || d.head : d.head}</td>
-                      <td className="px-3 text-end font-bold tabular-nums">{d.studentCount}</td>
+                      <td className="px-3 text-xs text-[#6E645D]">{d.faculty || '?'}</td>
+                      <td className="px-3 text-end font-bold tabular-nums">{d.students}</td>
                       <td className="px-3 text-end">
                         <StatusBadge status={d.status} />
                       </td>
@@ -264,20 +268,20 @@ export function AcademicAffairsPage() {
               {t('Topic Mastery Across Faculties', 'مؤشر إتقان الموضوعات بالكليات')}
             </h2>
             <div className="space-y-3">
-              {TOPIC_MASTERY_DATA.map((tm) => (
+              {departments.map((tm) => (
                 <div key={tm.id} className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3 space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-bold text-[#302521]">
                     <span>
                       {tm.course} · {lang === 'ar' ? tm.topicAr : tm.topic}
                     </span>
-                    <span className="tabular-nums text-[#B81104]">{tm.mastery}%</span>
+                    <span className="tabular-nums text-[#B81104]">{tm.courses} courses ? {tm.students} students</span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-[#E8E3D9] overflow-hidden">
                     <div
                       className="h-full rounded-full"
                       style={{
-                        width: `${tm.mastery}%`,
-                        backgroundColor: tm.mastery >= 80 ? '#16845B' : '#B81104',
+                        width: `${departments.length ? Math.min(100, tm.courses / Math.max(1, ...departments.map((d) => d.courses)) * 100) : 0}%`,
+                        backgroundColor: '#16845B',
                       }}
                     />
                   </div>
@@ -291,10 +295,11 @@ export function AcademicAffairsPage() {
   }
 
   if (role === 'Academic Staff') {
-    const pendingReviews = data.gradeReviews.filter((g) => g.status !== 'Published').length;
-    const draftCount = data.gradeReviews.filter((g) => g.status === 'Draft' || g.status === 'Needs review').length;
-    const approvedCount = data.gradeReviews.filter((g) => g.status === 'Approved').length;
-    const publishedCount = data.gradeReviews.filter((g) => g.status === 'Published').length;
+    const sections = analytics?.sections || [];
+    const enrolledStudents = sections.reduce((sum, section) => sum + section.enrolled, 0);
+    const gradedSections = sections.filter((section) => section.average_grade != null);
+    const cohortAverage = gradedSections.length ? (gradedSections.reduce((sum, section) => sum + Number(section.average_grade), 0) / gradedSections.length).toFixed(1) : '?';
+    const pendingReviews = '?';
 
     return (
       <section className="page-enter space-y-6">
@@ -339,7 +344,7 @@ export function AcademicAffairsPage() {
             <span className="text-xs font-semibold text-[#6E645D]">
               {t('Enrolled Students', 'إجمالي الطلاب المسجلين')}
             </span>
-            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">128</p>
+            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{enrolledStudents}</p>
             <p className="mt-1 text-xs text-[#16845B] font-semibold">
               {t('Across 3 active sections', 'عبر ٣ شُعب نشطة')}
             </p>
@@ -349,7 +354,7 @@ export function AcademicAffairsPage() {
             <span className="text-xs font-semibold text-[#6E645D]">
               {t('Cohort Mastery Average', 'متوسط إتقان الدفعة')}
             </span>
-            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">82.4%</p>
+            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{cohortAverage === '?' ? '?' : `${cohortAverage}%`}</p>
             <p className="mt-1 text-xs text-[#B76E00] font-semibold">
               {t('Recursion flagged at 58%', 'الاستدعاء الذاتي يحتاج دعمًا (٥٨٪)')}
             </p>
@@ -411,20 +416,20 @@ export function AcademicAffairsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E3D9]">
-                  {TOPIC_MASTERY_DATA.map((row) => {
-                    const avg = Math.round((row.secA + row.secB + row.secC) / 3);
-                    const state = avg >= 80 ? 'Mastered' : avg >= 65 ? 'Developing' : 'Needs Intervention';
+                  {sections.map((row) => {
+                    const avg = row.average_grade == null ? null : Number(row.average_grade);
+                    const state = avg == null ? 'No grades yet' : avg >= 80 ? 'Mastered' : avg >= 65 ? 'Developing' : 'Needs Intervention';
                     return (
-                      <tr key={row.topic}>
+                      <tr key={row.id}>
                         <td className="py-3 pe-3">
                           <span className="block font-semibold text-[#302521]">
-                            {lang === 'ar' ? row.topicAr : row.topic}
+                            {row.course_code} ? {row.course_title}
                           </span>
                           <span className="text-[11px] text-[#6E645D]">
                             {row.course} · n={row.n}
                           </span>
                         </td>
-                        {[row.secA, row.secB, row.secC].map((val, i) => (
+                        {[row.average_grade, row.attendance, row.capacity ? (row.enrolled / row.capacity) * 100 : null].map((val, i) => (
                           <td key={i} className="px-1.5 py-2 text-center tabular-nums">
                             <span
                               className={`inline-block min-w-[46px] rounded-md px-2 py-1 font-bold ${
@@ -435,7 +440,7 @@ export function AcademicAffairsPage() {
                                     : 'bg-[#FFE9E5] text-[#9E1C0E]'
                               }`}
                             >
-                              {val}%
+                              {val == null ? '?' : `${Number(val).toFixed(1)}%`}
                             </span>
                           </td>
                         ))}
@@ -461,7 +466,7 @@ export function AcademicAffairsPage() {
 
             <div className="space-y-3">
               {advisees.map((st) => {
-                const lowAttendance = (st.attendance || 0) < 85;
+                const lowAttendance = st.attendance != null && Number(st.attendance) < 85;
                 return (
                   <div
                     key={st.id}
@@ -474,7 +479,7 @@ export function AcademicAffairsPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-bold text-[#302521]">
-                          {lang === 'ar' ? st.nameAr : st.name}
+                          {st.course_code} ? {st.section}
                         </p>
                         {lowAttendance ? (
                           <StatusBadge status="Attendance Watch" label={t('Below 85%', 'أقل من ٨٥٪')} />
@@ -486,7 +491,7 @@ export function AcademicAffairsPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => navigate('messages', { chatThread: `direct-${st.id}` })}
+                      onClick={() => navigate('courses', { courseId: st.id })}
                       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E8E3D9] bg-white px-3 py-1.5 text-xs font-semibold text-[#302521] hover:border-[#B81104] hover:text-[#B81104]"
                     >
                       <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
@@ -550,9 +555,12 @@ export function AcademicAffairsPage() {
   }
 
   // STUDENT VIEW — Personal Academic Affairs & Analytics (#11)
-  const completedCredits = 78;
-  const totalCredits = 132;
-  const creditPercent = Math.round((completedCredits / totalCredits) * 100);
+  const latestGpa = analytics?.gpa?.[analytics.gpa.length - 1];
+  const degree = analytics?.degree;
+  const completedCredits = degree?.completed ?? latestGpa?.credits ?? 0;
+  const totalCredits = degree?.required ?? 0;
+  const creditPercent = totalCredits ? Math.round((completedCredits / totalCredits) * 100) : 0;
+  const currentAttendance = analytics?.attendance?.attendance;
 
   return (
     <section className="page-enter space-y-6">
@@ -591,7 +599,7 @@ export function AcademicAffairsPage() {
             <TrendingUp className="h-4 w-4 text-[#16845B]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">
-            3.82 <span className="text-sm font-medium text-[#6E645D]">/ 4.00</span>
+            {latestGpa?.cumulative_gpa == null ? '?' : Number(latestGpa.cumulative_gpa).toFixed(2)} <span className="text-sm font-medium text-[#6E645D]">/ 4.00</span>
           </p>
           <p className="mt-1 text-xs font-semibold text-[#16845B]">
             {t('+0.08 vs Spring 2026', '+0.08 عن ربيع ٢٠٢٦')}
@@ -603,7 +611,7 @@ export function AcademicAffairsPage() {
             <span>{t('Current Term Average', 'معدل الفصل الحالي')}</span>
             <Award className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">88.7%</p>
+          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{latestGpa?.term_gpa == null ? '?' : `${Number(latestGpa.term_gpa).toFixed(2)} GPA`}</p>
           <p className="mt-1 text-xs text-[#6E645D]">
             {t('Dean’s List Honoree', 'مُدرج بقائمة العميد للشرف')}
           </p>
@@ -627,7 +635,7 @@ export function AcademicAffairsPage() {
             <span>{t('Overall Attendance', 'نسبة الحضور الإجمالية')}</span>
             <CheckCircle2 className="h-4 w-4 text-[#16845B]" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">94.2%</p>
+          <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{currentAttendance == null ? '?' : `${Number(currentAttendance).toFixed(1)}%`}</p>
           <p className="mt-1 text-xs font-semibold text-[#16845B]">
             {t('Above 85% minimum threshold', 'أعلى من الحد الأدنى المطلوب ٨٥٪')}
           </p>
@@ -647,13 +655,14 @@ export function AcademicAffairsPage() {
           </div>
 
           <div className="mt-6 flex items-end justify-between gap-3 h-44 pt-4">
-            {STUDENT_GPA_HISTORY.map((item, idx) => {
-              const heightPct = Math.round((item.gpa / 4.0) * 100);
-              const isLatest = idx === STUDENT_GPA_HISTORY.length - 1;
+            {(analytics?.gpa || []).map((item, idx, history) => {
+              const gpaValue = Number(item.term_gpa || 0);
+              const heightPct = Math.round((gpaValue / 4.0) * 100);
+              const isLatest = idx === history.length - 1;
               return (
-                <div key={item.term} className="flex flex-1 flex-col items-center gap-2 h-full justify-end">
+                <div key={`${item.term}-${idx}`} className="flex flex-1 flex-col items-center gap-2 h-full justify-end">
                   <span className="text-xs font-extrabold text-[#302521] tabular-nums">
-                    {item.gpa.toFixed(2)}
+                    {gpaValue.toFixed(2)}
                   </span>
                   <div className="w-full max-w-[54px] flex-1 flex items-end rounded-lg bg-[#FCFBF6] p-1 border border-[#E8E3D9]">
                     <div
@@ -664,7 +673,7 @@ export function AcademicAffairsPage() {
                     />
                   </div>
                   <span className="text-center text-[10px] font-semibold text-[#6E645D] leading-tight">
-                    {lang === 'ar' ? item.termAr : item.term}
+                    {item.term}
                   </span>
                 </div>
               );

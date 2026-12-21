@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   X,
@@ -11,11 +11,10 @@ import {
   Building2,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
-import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
 import { StatusBadge } from '../common/StatusBadge';
 
 export function GlobalSearchModal() {
-  const { searchOpen, setSearchOpen, searchQuery, setSearchQuery, data, lang, t, navigate, role } =
+  const { searchOpen, setSearchOpen, searchQuery, setSearchQuery, lang, t, navigate, role, api, account } =
     useCohort();
   const [category, setCategory] = useState('All');
   const inputRef = useRef(null);
@@ -54,59 +53,43 @@ export function GlobalSearchModal() {
     };
   }, [searchOpen]);
 
-  const directorySource = useMemo(
-    () => (Array.isArray(data.directoryUsers) && data.directoryUsers.length ? data.directoryUsers : DIRECTORY_PEOPLE),
-    [data.directoryUsers]
-  );
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
 
   const categories = [
-    { id: 'All', label: t('All', 'الكل') },
-    { id: 'Student', label: t('Students', 'الطلاب') },
-    { id: 'Academic Staff', label: t('Lecturers & TAs', 'المحاضرون والمعيدون') },
-    { id: 'Administrator', label: t('Administrators', 'الإداريون') },
-    { id: 'Courses', label: t('Courses', 'المقررات') },
-    { id: 'Locations', label: t('Labs & Rooms', 'المعامل والقاعات') },
+    { id: 'All', label: t('All', '????') },
+    { id: 'Student', label: t('Students', '??????') },
+    { id: 'Academic Staff', label: t('Lecturers & TAs', '????????? ?????????') },
+    { id: 'Administrator', label: t('Administrators', '?????????') },
+    { id: 'Courses', label: t('Courses', '????????') },
+    { id: 'Locations', label: t('Labs & Rooms', '??????? ????????') },
   ];
 
-  const results = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = [];
-
-    if (category === 'All' || ['Student', 'Academic Staff', 'Administrator'].includes(category)) {
-      directorySource.forEach((p) => {
-        if (category !== 'All' && p.category !== category) return;
-        const hay = `${p.id} ${p.name} ${p.nameAr || ''} ${p.subRole || ''} ${p.subRoleAr || ''} ${p.department || ''} ${p.departmentAr || ''} ${p.room || ''} ${p.email || ''} ${p.status || ''} ${p.statusAr || ''}`.toLowerCase();
-        if (!q || hay.includes(q)) {
-          list.push({ kind: 'person', item: p });
-        }
-      });
-    }
-
-    if (category === 'All' || category === 'Courses') {
-      data.courses.forEach((c) => {
-        const hay = `${c.id} ${c.name} ${c.nameAr || ''} ${c.teacher || ''} ${c.ta || ''} ${c.topic || ''} ${c.topicAr || ''}`.toLowerCase();
-        if (!q || hay.includes(q)) {
-          list.push({ kind: 'course', item: c });
-        }
-      });
-    }
-
-    if (category === 'All' || category === 'Locations') {
-      CAMPUS_LOCATIONS.forEach((loc) => {
-        const hay = `${loc.name} ${loc.nameAr} ${loc.category} ${loc.categoryAr || ''} ${loc.zone} ${loc.zoneAr || ''} ${loc.rooms.join(' ')} ${(loc.roomsAr || []).join(' ')}`.toLowerCase();
-        if (!q || hay.includes(q)) {
-          list.push({ kind: 'location', item: loc });
-        }
-      });
-    }
-
-    return list;
-  }, [category, data.courses, directorySource, searchQuery]);
+  useEffect(() => {
+    if (!searchOpen) return undefined;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setLoading(true); setSearchError('');
+      try {
+        const response = await api.search(searchQuery.trim(), category);
+        if (!active) return;
+        setResults([
+          ...(response.people || []).map((item) => ({ kind: 'person', item: { ...item, subRole: item.title || item.category, room: item.room || '', status: 'Active', isAdvisor: false } })),
+          ...(response.courses || []).map((item) => ({ kind: 'course', item: { ...item, teacher: item.department || '', ta: '' } })),
+          ...(response.locations || []).map((item) => ({ kind: 'location', item: { ...item, zone: item.building, hours: '', rooms: [], category: item.category || 'Room' } })),
+        ]);
+      } catch (error) {
+        if (active) { setResults([]); setSearchError(error?.message || t('Search is temporarily unavailable.', '???? ????? ??????.')); }
+      } finally { if (active) setLoading(false); }
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [api, category, searchOpen, searchQuery, t]);
 
   if (!searchOpen) return null;
 
   const currentPersonId =
-    role === 'Administrator' ? 'p-elena' : role === 'Academic Staff' ? 'p-michael' : 'p-alex';
+    account?.id;
 
   return (
     <div
@@ -169,7 +152,11 @@ export function GlobalSearchModal() {
 
         {/* Results */}
         <div className="max-h-[60vh] divide-y divide-[#E8E3D9] overflow-y-auto p-2">
-          {results.length === 0 ? (
+          {loading ? (
+            <div className="py-12 text-center text-sm text-[#6E645D]">{t('Searching university records...', '???? ????? ?? ????? ???????...')}</div>
+          ) : searchError ? (
+            <div role="alert" className="py-12 text-center text-sm text-red-700">{searchError}</div>
+          ) : results.length === 0 ? (
             <div className="py-12 text-center text-sm text-[#6E645D]">
               {t('No matching records found.', 'لا توجد نتائج مطابقة للبحث.')}
             </div>
@@ -277,7 +264,7 @@ export function GlobalSearchModal() {
                             {c.id}
                           </span>
                           <h3 className="text-sm font-bold text-[#302521]">
-                            {lang === 'ar' ? c.nameAr : c.name}
+                            {c.name}
                           </h3>
                         </div>
                         <p className="mt-0.5 text-xs text-[#6E645D]">
@@ -288,9 +275,7 @@ export function GlobalSearchModal() {
                     <button
                       type="button"
                       onClick={() =>
-                        role === 'Administrator'
-                          ? navigate('admin-directory')
-                          : navigate('courses', { courseId: c.id, courseTab: 'Overview' })
+                        navigate('courses', { courseId: c.id, courseTab: 'Overview' })
                       }
                       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#B81104] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#940E03]"
                     >
@@ -316,7 +301,7 @@ export function GlobalSearchModal() {
                     </span>
                     <div>
                       <h3 className="text-sm font-bold text-[#302521]">
-                        {lang === 'ar' ? loc.nameAr : loc.name}
+                        {loc.code} ? {loc.name}
                       </h3>
                       <p className="mt-0.5 text-xs text-[#6E645D]">
                         {lang === 'ar' ? loc.categoryAr || loc.category : loc.category} ·{' '}
@@ -326,7 +311,7 @@ export function GlobalSearchModal() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => navigate('map', { buildingId: loc.id })}
+                    onClick={() => navigate('map', { buildingId: loc.buildingId })}
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#FFFACD] px-3 py-1.5 text-xs font-semibold text-[#B81104]"
                   >
                     <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
