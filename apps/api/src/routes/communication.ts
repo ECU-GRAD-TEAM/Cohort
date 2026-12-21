@@ -5,7 +5,7 @@ import { ApiError } from "../errors.ts";
 
 const ChannelParams = z.object({ id: z.string().uuid() });
 const PersonParams = z.object({ userId: z.string().uuid() });
-const MessageBody = z.object({ body: z.string().trim().min(1).max(10000), contextTag: z.string().trim().max(180).optional() }).strict();
+const MessageBody = z.object({ body: z.string().trim().min(1).max(10000), contextTag: z.string().trim().max(180).optional(), replyToId: z.string().uuid().optional() }).strict();
 const MessageParams = z.object({ id: z.string().uuid() });
 const ReportParams = z.object({ id: z.string().uuid() });
 const NotificationParams = z.object({ id: z.string().uuid() });
@@ -22,7 +22,7 @@ type GroupMemberRow = { user_id: string; display_name: string; role: string; pos
 type ReportRow = { id: string; message_id: string; reason: string; status: string; created_at: Date; message_body: string; sender_name: string; channel_id: string; channel_name: string | null; reporter_name: string };
 type ChannelRow = { id: string; kind: "course" | "direct" | "group"; name: string | null; created_at: Date; other_user_id: string | null; other_name: string | null; other_user_type: string | null; last_body: string | null; last_created_at: Date | null; unread_count: number; pinned_message_id: string | null; pinned_body: string | null; pinned_sender_name: string | null; pinned_created_at: Date | null };
 type PersonRow = { id: string; display_name: string; user_type: string };
-type MessageRow = { id: string; sender_id: string; sender_name: string; sender_type: string; body: string; attachments: unknown[]; created_at: Date };
+type MessageRow = { id: string; sender_id: string; sender_name: string; sender_type: string; body: string; attachments: unknown[]; created_at: Date; reply_to_id: string | null; reply_to_body: string | null; reply_to_sender: string | null; reactions: unknown[] };
 
 export const communicationRoutes: FastifyPluginAsync = async (app) => {
   const api = app.withTypeProvider<ZodTypeProvider>();
@@ -72,7 +72,7 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
     const rows = await tx.$queryRaw<MessageRow[]>`with directory as (
         select d.user_id,d.display_name,d.user_type::text as user_type from public.directory_search(null,200) d
       ), page as (
-        select m.id,m.sender_id,m.body,m.attachments,m.created_at
+        select m.id,m.tenant_id,m.sender_id,m.body,m.attachments,m.created_at,m.reply_to_id
         from public.messages m
         where m.channel_id=${request.params.id}::uuid and m.deleted_at is null and not m.is_hidden
           and exists (select 1 from public.channel_members mine where mine.channel_id=m.channel_id and mine.user_id=${request.user.sub}::uuid)
@@ -81,8 +81,17 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
         order by m.created_at desc limit ${limit}
       )
       select page.id,page.sender_id,p.display_name as sender_name,p.user_type as sender_type,
-        page.body,page.attachments,page.created_at
-      from page left join directory p on p.user_id=page.sender_id
+        page.body,page.attachments,page.created_at,page.reply_to_id,
+        parent.body as reply_to_body,parent_sender.display_name as reply_to_sender,
+        coalesce((select jsonb_agg(jsonb_build_object('emoji', grouped.emoji, 'count', grouped.reaction_count, 'reacted', grouped.reacted))
+          from (select r.emoji,count(*)::int as reaction_count,bool_or(r.user_id=${request.user.sub}::uuid) as reacted
+            from public.message_reactions r where r.message_id=page.id and r.tenant_id=page.tenant_id
+            group by r.emoji) grouped), '[]'::jsonb) as reactions
+      from page
+      left join directory p on p.user_id=page.sender_id
+      left join public.messages parent on parent.id=page.reply_to_id and parent.tenant_id=page.tenant_id
+        and parent.channel_id=${request.params.id}::uuid and parent.deleted_at is null and not parent.is_hidden
+      left join directory parent_sender on parent_sender.user_id=parent.sender_id
       order by page.created_at asc`;
     if (!needle && !before) await tx.$executeRaw`update public.channel_members set last_read_at=now()
       where channel_id=${request.params.id}::uuid and user_id=${request.user.sub}::uuid`;
@@ -91,8 +100,8 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
 
   api.post("/communication/channels/:id/messages", { schema: { params: ChannelParams, body: MessageBody } }, async (request) => request.withDb(async (tx) => {
     const attachments = request.body.contextTag ? [{ kind: "academic_reference", label: request.body.contextTag }] : [];
-    const rows = await tx.$queryRaw<MessageRow[]>`insert into public.messages (tenant_id,channel_id,sender_id,body,attachments)
-      select u.tenant_id,${request.params.id}::uuid,u.id,${request.body.body},${JSON.stringify(attachments)}::jsonb
+    const rows = await tx.$queryRaw<MessageRow[]>`insert into public.messages (tenant_id,channel_id,sender_id,body,attachments,reply_to_id)
+      select u.tenant_id,${request.params.id}::uuid,u.id,${request.body.body},${JSON.stringify(attachments)}::jsonb,${request.body.replyToId ?? null}::uuid
       from public.users u where u.id=${request.user.sub}::uuid
       returning id,sender_id,(select d.display_name from public.directory_search(null,200) d where d.user_id=${request.user.sub}::uuid limit 1) as sender_name,
         (select d.user_type::text from public.directory_search(null,200) d where d.user_id=${request.user.sub}::uuid limit 1) as sender_type,body,attachments,created_at`;
@@ -184,6 +193,40 @@ export const communicationRoutes: FastifyPluginAsync = async (app) => {
     ) as posting_blocked_until`;
     if (!rows[0]) throw new ApiError(404, "not_found", "The group member was not found.");
     return { user_id: request.params.userId, posting_blocked_until: rows[0].posting_blocked_until };
+  }));
+
+  const ReactionParams = z.object({ id: z.string().uuid() });
+  const ReactionBody = z.object({ emoji: z.enum(["👍", "❤️", "😂", "🎉", "😮", "🙏"]) }).strict();
+  const ReactionDeleteParams = z.object({ id: z.string().uuid(), emoji: z.enum(["👍", "❤️", "😂", "🎉", "😮", "🙏"]) });
+
+  api.post("/communication/messages/:id/reactions", { schema: { params: ReactionParams, body: ReactionBody } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ message_id: string }[]>`insert into public.message_reactions (tenant_id,message_id,user_id,emoji)
+      select m.tenant_id,m.id,${request.user.sub}::uuid,${request.body.emoji}
+      from public.messages m join public.channels c on c.id=m.channel_id and c.tenant_id=m.tenant_id
+      where m.id=${request.params.id}::uuid and m.deleted_at is null and not m.is_hidden
+        and c.archived_at is null
+        and exists (select 1 from public.channel_members cm where cm.channel_id=m.channel_id and cm.user_id=${request.user.sub}::uuid)
+      on conflict (message_id,user_id,emoji) do nothing returning message_id`;
+    if (rows[0]) return rows[0];
+    const existing = await tx.$queryRaw<{ message_id: string }[]> `select r.message_id from public.message_reactions r
+      join public.messages m on m.id=r.message_id and m.tenant_id=r.tenant_id
+      where r.message_id=${request.params.id}::uuid and r.user_id=${request.user.sub}::uuid
+        and r.emoji=${request.body.emoji} and m.deleted_at is null and not m.is_hidden
+        and exists (select 1 from public.channel_members cm where cm.channel_id=m.channel_id and cm.user_id=${request.user.sub}::uuid)
+      limit 1`;
+    if (!existing[0]) throw new ApiError(404, "not_found", "This message cannot be reacted to.");
+    return existing[0];
+  }));
+
+  api.delete("/communication/messages/:id/reactions/:emoji", { schema: { params: ReactionDeleteParams } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ message_id: string }[]>`delete from public.message_reactions r
+      using public.messages m
+      where r.message_id=m.id and r.tenant_id=m.tenant_id
+        and r.message_id=${request.params.id}::uuid and r.user_id=${request.user.sub}::uuid
+        and r.emoji=${request.params.emoji}
+        and exists (select 1 from public.channel_members cm where cm.channel_id=m.channel_id and cm.user_id=${request.user.sub}::uuid)
+      returning r.message_id`;
+    return { message_id: rows[0]?.message_id ?? request.params.id, removed: Boolean(rows[0]) };
   }));
 
   api.post("/communication/messages/:id/reports", { schema: { params: MessageParams, body: ReportBody } }, async (request) => request.withDb(async (tx) => {

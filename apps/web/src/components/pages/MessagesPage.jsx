@@ -54,6 +54,8 @@ export function MessagesPage() {
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [sending, setSending] = useState(false);
+  const [replyTarget, setReplyTarget] = useState(null);
+  const [reactingMessage, setReactingMessage] = useState(null);
   const [reportingMessage, setReportingMessage] = useState(null);
   const [reportReason, setReportReason] = useState('Harassment');
   const [reportSubmitting, setReportSubmitting] = useState(false);
@@ -533,7 +535,7 @@ export function MessagesPage() {
         setHasMoreHistory(rows.length === 50);
         const latestMessages = rows.map((row) => ({
           id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
-          senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'), text: row.body, createdAt: row.created_at, time: new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'), text: row.body, createdAt: row.created_at, replyToId: row.reply_to_id || null, replyToBody: row.reply_to_body || null, replyToSender: row.reply_to_sender || null, reactions: Array.isArray(row.reactions) ? row.reactions : [], time: new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
         }));
         setServerMessages((previous) => {
@@ -557,6 +559,7 @@ export function MessagesPage() {
     setSearchResults(null);
     setMessageSearch('');
     setHasMoreHistory(false);
+    setReplyTarget(null);
   }, [currentChannel?.id]);
 
   const findPinnedAnnouncement = async () => {
@@ -569,7 +572,7 @@ export function MessagesPage() {
       setSearchResults(rows.map((row) => ({
         id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
         senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'),
-        text: row.body, createdAt: row.created_at,
+        text: row.body, createdAt: row.created_at, replyToId: row.reply_to_id || null, replyToBody: row.reply_to_body || null, replyToSender: row.reply_to_sender || null, reactions: Array.isArray(row.reactions) ? row.reactions : [],
         time: new Date(row.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
         contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
       })));
@@ -592,7 +595,7 @@ export function MessagesPage() {
       setSearchResults(rows.map((row) => ({
         id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
         senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'),
-        text: row.body, createdAt: row.created_at,
+        text: row.body, createdAt: row.created_at, replyToId: row.reply_to_id || null, replyToBody: row.reply_to_body || null, replyToSender: row.reply_to_sender || null, reactions: Array.isArray(row.reactions) ? row.reactions : [],
         time: new Date(row.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
         contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
       })));
@@ -611,7 +614,7 @@ export function MessagesPage() {
       const older = rows.map((row) => ({
         id: row.id, sender: row.sender_name || t('University member', 'University member'), senderId: row.sender_id,
         senderRole: row.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'),
-        text: row.body, createdAt: row.created_at,
+        text: row.body, createdAt: row.created_at, replyToId: row.reply_to_id || null, replyToBody: row.reply_to_body || null, replyToSender: row.reply_to_sender || null, reactions: Array.isArray(row.reactions) ? row.reactions : [],
         time: new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         contextTag: Array.isArray(row.attachments) ? row.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
       }));
@@ -663,7 +666,7 @@ export function MessagesPage() {
     [isStaff, t]
   );
 
-  const sendMessageText = async (rawText, attachedTag = '') => {
+  const sendMessageText = async (rawText, attachedTag = '', replyToId = null) => {
     const clean = rawText.trim();
     if (!clean || !currentChannel) return false;
     if (communicationLoaded) {
@@ -678,12 +681,16 @@ export function MessagesPage() {
           setCommunicationPeople((previous) => previous.filter((person) => person.id !== currentChannel.personId));
           setActiveChatThread(channelId);
         }
-        const sent = await api.sendCommunicationMessage(channelId, { body: clean, ...(attachedTag ? { contextTag: attachedTag } : {}) });
+        const sent = await api.sendCommunicationMessage(channelId, { body: clean, ...(attachedTag ? { contextTag: attachedTag } : {}), ...(replyToId ? { replyToId } : {}) });
         const message = {
           id: sent.id, sender: sent.sender_name || profile.name, senderId: sent.sender_id,
           senderRole: sent.sender_type === 'non_staff' ? t('Student', 'Student') : t('Academic Staff', 'Academic Staff'), text: sent.body,
           time: new Date(sent.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          replyToId: sent.reply_to_id || replyToId,
+          replyToBody: replyTarget?.text || null,
+          replyToSender: replyTarget?.sender || null,
           contextTag: Array.isArray(sent.attachments) ? sent.attachments.find((item) => item?.kind === 'academic_reference')?.label : undefined,
+          reactions: [],
         };
         setServerMessages((previous) => ({ ...previous, [channelId]: [...(previous[channelId] || []).filter((item) => item.id !== message.id), message] }));
         setCommunicationChannels((previous) => previous.map((channel) => channel.id === channelId ? { ...channel, last_body: clean, unread_count: 0 } : channel));
@@ -739,11 +746,33 @@ export function MessagesPage() {
     );
   };
 
+  const toggleMessageReaction = async (message, emoji) => {
+    if (!currentChannel || !communicationLoaded || !message?.id) return;
+    const existing = (message.reactions || []).find((reaction) => reaction.emoji === emoji);
+    const removing = Boolean(existing?.reacted);
+    setReactingMessage(message.id);
+    try {
+      if (removing) await api.removeCommunicationMessageReaction(message.id, emoji);
+      else await api.addCommunicationMessageReaction(message.id, emoji);
+      const nextReactions = (message.reactions || []).filter((reaction) => reaction.emoji !== emoji);
+      if (existing && existing.count > (removing ? 1 : 0)) {
+        nextReactions.push({ ...existing, count: existing.count + (removing ? -1 : 1), reacted: !removing });
+      } else if (!removing) {
+        nextReactions.push({ emoji, count: (existing?.count || 0) + 1, reacted: true });
+      }
+      const updateMessage = (item) => item.id === message.id ? { ...item, reactions: nextReactions } : item;
+      setServerMessages((previous) => ({ ...previous, [currentChannel.id]: (previous[currentChannel.id] || []).map(updateMessage) }));
+      setSearchResults((previous) => previous ? previous.map(updateMessage) : previous);
+    } catch (error) {
+      showToast(error?.message || t('Could not update this reaction.', 'Could not update this reaction.'));
+    } finally { setReactingMessage(null); }
+  };
+
   const handleSend = async (e) => {
     e.preventDefault();
     if (!draft.trim()) return;
-    const sent = await sendMessageText(draft, contextTag);
-    if (sent) { setDraft(''); setContextTag(''); }
+    const sent = await sendMessageText(draft, contextTag, replyTarget?.id || null);
+    if (sent) { setDraft(''); setContextTag(''); setReplyTarget(null); }
   };
 
   return (
@@ -1095,7 +1124,7 @@ export function MessagesPage() {
               return (
                 <div
                   key={m.id}
-                  className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                  className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${m.replyToId ? 'ms-4' : ''}`}
                 >
                   <div
                     className={`max-w-md rounded-2xl px-4 py-2.5 text-sm space-y-1.5 ${
@@ -1110,6 +1139,7 @@ export function MessagesPage() {
                       </span>
                       <span className="tabular-nums">{m.time}</span>
                     </div>
+                    {m.replyToId ? <div className={`rounded-lg px-2.5 py-1.5 text-[10px] border ${isMine ? 'border-white/20 bg-white/10' : 'border-[#E9DBA9] bg-[#FFFACD]/70'}`}><span className="font-bold">{t('Replying to', 'ردًا على')} {m.replyToSender || t('message', 'رسالة')}</span><p className="mt-0.5 line-clamp-2 opacity-90">{m.replyToBody || t('Original message unavailable', 'الرسالة الأصلية غير متاحة')}</p></div> : null}
                     {m.contextTag ? (
                       <div
                         className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
@@ -1122,7 +1152,14 @@ export function MessagesPage() {
                         <span>{m.contextTag}</span>
                       </div>
                     ) : null}
-                    <p className="leading-relaxed">{m.text}</p>
+                    <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
+                    {communicationLoaded ? <div className="flex flex-wrap items-center gap-1 pt-1">
+                      {['👍', '❤️', '😂', '🎉', '😮', '🙏'].map((emoji) => {
+                        const reaction = (m.reactions || []).find((item) => item.emoji === emoji);
+                        return <button key={emoji} type="button" disabled={reactingMessage === m.id} onClick={() => toggleMessageReaction(m, emoji)} aria-label={`${emoji} ${reaction?.count || 0}`} aria-pressed={Boolean(reaction?.reacted)} className={`rounded-full border px-2 py-1 text-[10px] disabled:opacity-50 ${reaction?.reacted ? 'border-[#E9DBA9] bg-[#FFFACD] text-[#960D03]' : isMine ? 'border-white/20 bg-white/10 text-[#FFFACD]' : 'border-[#E5DCCF] bg-white text-[#302521]'}`}>{emoji}{reaction?.count ? ` ${reaction.count}` : ''}</button>;
+                      })}
+                      <button type="button" onClick={() => setReplyTarget(m)} className={`rounded-full px-2 py-1 text-[10px] font-semibold underline ${isMine ? 'text-[#FFFACD]/90' : 'text-[#6E645D]'}`}>{t('Reply', 'رد')}{messages.filter((item) => item.replyToId === m.id).length ? ` · ${messages.filter((item) => item.replyToId === m.id).length}` : ''}</button>
+                    </div> : null}
                     {currentChannel?.kind === 'group' && groupModerator ? (
                       <button type="button" disabled={Boolean(pinningMessage)} onClick={() => setPinnedAnnouncement(currentChannel.pinned_message_id === m.id ? null : m.id)} className="inline-flex items-center gap-1 pt-1 text-[10px] font-semibold underline underline-offset-2 opacity-90 disabled:opacity-50">
                         <Pin className="w-3 h-3" aria-hidden="true" />
@@ -1158,6 +1195,7 @@ export function MessagesPage() {
           </div>
 
           <div className="pt-3 border-t border-[#EFE7DA] space-y-2.5">
+            {replyTarget ? <div className="flex items-start justify-between gap-3 rounded-xl border border-[#E9DBA9] bg-[#FFFACD]/60 p-2.5"><div className="min-w-0"><p className="text-[10px] font-extrabold text-[#960D03]">{t('Replying to', 'ردًا على')} {replyTarget.sender}</p><p className="truncate text-xs text-[#302521]">{replyTarget.text}</p></div><button type="button" onClick={() => setReplyTarget(null)} className="shrink-0 text-[10px] font-bold text-[#960D03] underline">{t('Cancel', 'إلغاء')}</button></div> : null}
             {/* Role-specific quick replies */}
             <div className="flex flex-wrap gap-1.5">
               {quickReplies.map((reply) => (

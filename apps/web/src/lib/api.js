@@ -95,6 +95,8 @@ export function createApi(getToken, onUnauthorized) {
       return request('GET', `/communication/channels/${encodeURIComponent(channelId)}/messages${query ? `?${query}` : ''}`);
     },
     sendCommunicationMessage: (channelId, input) => request('POST', `/communication/channels/${encodeURIComponent(channelId)}/messages`, null, input),
+    addCommunicationMessageReaction: (messageId, emoji) => request('POST', `/communication/messages/${encodeURIComponent(messageId)}/reactions`, null, { emoji }),
+    removeCommunicationMessageReaction: (messageId, emoji) => request('DELETE', `/communication/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(emoji)}`),
     reportCommunicationMessage: (messageId, input) => request('POST', `/communication/messages/${encodeURIComponent(messageId)}/reports`, null, input),
     communicationReports: () => request('GET', '/communication/reports'),
     resolveCommunicationReport: (reportId, input) => request('PATCH', `/communication/reports/${encodeURIComponent(reportId)}`, null, input),
