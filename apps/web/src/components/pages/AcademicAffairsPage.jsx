@@ -15,6 +15,7 @@ import { useCohort } from '../../context/CohortContext';
 import { ProfileHubNav } from '../profile/ProfileHubNav';
 import { StatusBadge } from '../common/StatusBadge';
 import { pct } from '../../lib/format';
+import { withCourseAttendance } from '../../lib/liveData';
 import { downloadSafeCsv } from '../../utils/exportCsv';
 
 const PETITION_TYPES_AR = {
@@ -557,13 +558,14 @@ export function AcademicAffairsPage() {
 
   // STUDENT VIEW — Personal Academic Affairs & Analytics (#11)
   const gpaHistory = Array.isArray(analytics?.gpa) ? analytics.gpa : [];
-  const studentCourses = Array.isArray(data?.courses) ? data.courses : [];
+  const studentCourses = withCourseAttendance(Array.isArray(data?.courses) ? data.courses : [], analytics?.courses);
   const latestGpa = gpaHistory[gpaHistory.length - 1];
   const degree = analytics?.degree;
   const completedCredits = degree?.completed ?? latestGpa?.credits ?? 0;
   const totalCredits = degree?.required ?? 0;
   const creditPercent = totalCredits ? Math.round((completedCredits / totalCredits) * 100) : 0;
   const currentAttendance = analytics?.attendance?.attendance;
+  const attendanceBelowMinimum = currentAttendance != null && Number(currentAttendance) < 85;
 
   return (
     <section className="page-enter space-y-6">
@@ -640,8 +642,12 @@ export function AcademicAffairsPage() {
             <CheckCircle2 className="h-4 w-4 text-[#16845B]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{currentAttendance == null ? '—' : `${Number(currentAttendance).toFixed(1)}%`}</p>
-          <p className="mt-1 text-xs font-semibold text-[#16845B]">
-            {t('Above 85% minimum threshold', 'أعلى من الحد الأدنى المطلوب ٨٥٪')}
+          <p className={`mt-1 text-xs font-semibold ${attendanceBelowMinimum ? 'text-[#B81104]' : 'text-[#16845B]'}`}>
+            {currentAttendance == null
+              ? t('No confirmed attendance yet', 'لا يوجد حضور مؤكد بعد')
+              : attendanceBelowMinimum
+                ? t('Below the 85% minimum threshold', 'أقل من الحد الأدنى المطلوب ٨٥٪')
+                : t('Above 85% minimum threshold', 'أعلى من الحد الأدنى المطلوب ٨٥٪')}
           </p>
         </div>
       </div>

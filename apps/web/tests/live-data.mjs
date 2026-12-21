@@ -10,6 +10,7 @@ import {
   toScheduleItems,
   toStaffCourses,
   toStudentCourses,
+  withCourseAttendance,
   workspaceRole,
 } from '../src/lib/liveData.js';
 
@@ -209,6 +210,22 @@ check('the latest cumulative GPA is the last record that has one', () => {
   assert.equal(latestCumulativeGpa([record(3.1), record(3.4), record(null)]), 3.4);
   assert.equal(latestCumulativeGpa([]), null);
   assert.equal(latestCumulativeGpa(undefined), null);
+});
+
+check('each course takes its attendance percentage from the analytics summary', () => {
+  const courses = [{ id: 'SET 411', attendance: null }, { id: 'SET 472', attendance: null }, { id: 'SET 497', attendance: null }];
+  const summary = [
+    { code: 'SET 472', attendance: 77.27 },
+    { code: 'SET 411', attendance: 90.91 },
+    { code: 'CS 101', attendance: 60 },
+  ];
+  assert.deepEqual(withCourseAttendance(courses, summary).map((c) => [c.id, c.attendance]), [
+    ['SET 411', 90.91],
+    ['SET 472', 77.27],
+    ['SET 497', null],
+  ]);
+  assert.deepEqual(withCourseAttendance(courses, undefined), courses);
+  assert.deepEqual(withCourseAttendance(undefined, summary), []);
 });
 
 console.log(`${passed} live-data checks passed.`);

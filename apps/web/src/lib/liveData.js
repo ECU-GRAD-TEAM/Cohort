@@ -118,6 +118,15 @@ export function toStudentCourses(enrollments, grades, meetings) {
     }));
 }
 
+/**
+ * The course cards with each one's attendance percentage from the analytics summary (/analytics
+ * `courses`, matched by course code). Courses with no attendance records keep `null`.
+ */
+export function withCourseAttendance(courses, summary) {
+  const byCode = new Map((summary ?? []).filter((row) => row.attendance != null).map((row) => [row.code, row.attendance]));
+  return (courses ?? []).map((course) => (byCode.has(course.id) ? { ...course, attendance: byCode.get(course.id) } : course));
+}
+
 /** A teacher's courses: the sections from /me/teaching, grouped by course. */
 export function toStaffCourses(sections, teacherName) {
   const byCode = new Map();
