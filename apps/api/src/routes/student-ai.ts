@@ -141,7 +141,9 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       await tx.$executeRaw `insert into public.ai_conversation_messages (tenant_id,conversation_id,role,content,attachments)
         select tenant_id,${conversationId}::uuid,'user',${normalizedMessage},${JSON.stringify(request.body.attachments)}::jsonb from public.ai_conversations where id=${conversationId}::uuid`;
       const memory = await tx.$queryRaw<{enabled:boolean;memory:Record<string,unknown>}[]> `select enabled,memory from public.ai_user_memory where user_id=${request.user.sub}::uuid limit 1`;
-      return { conversationId: conversationId!, history: history.reverse(), attachments, memory: memory[0]?.enabled ? memory[0].memory : {} };
+      const careerRecords = await tx.$queryRaw<Record<string, unknown>[]> `select certificate_title,certificate_number,status,weeks,submitted_at,reviewed_at,rejection_reason,attachment_name,opportunity_type,opportunity_title,organization_name from public.student_career_records order by coalesce(submitted_at,issued_on) desc nulls last limit 100`;
+      const careerContext = careerRecords.length ? "[Source: Database records] Official student internship and training certificate records (database-backed): " + JSON.stringify(careerRecords) : "";
+      return { conversationId: conversationId!, history: history.reverse(), attachments, memory: memory[0]?.enabled ? memory[0].memory : {}, careerContext };
     });
     return { ...prepared, normalizedMessage, serviceUrl, internalKey, accessToken };
   }
@@ -153,7 +155,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments,skillId:request.body.skillId}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:prepared.careerContext ? [prepared.careerContext] : [],attachments:prepared.attachments,skillId:request.body.skillId}),
         signal:AbortSignal.timeout(90_000),
       });
     } catch { throw new ApiError(502,"internal","The student assistant is temporarily unavailable."); }
@@ -180,7 +182,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat/stream", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments,skillId:request.body.skillId}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:prepared.careerContext ? [prepared.careerContext] : [],attachments:prepared.attachments,skillId:request.body.skillId}),
         signal:abort.signal,
       });
     } catch {

@@ -152,6 +152,8 @@ export function createApi(getToken, onUnauthorized) {
     careerRecords: () => request('GET', '/careers/records'),
     addCareerParticipation: (id, input) => request('POST', '/careers/applications/' + encodeURIComponent(id) + '/participation', null, input),
     issueCareerCertificate: (id, input) => request('POST', '/careers/applications/' + encodeURIComponent(id) + '/certificates', null, input),
+    submitCareerCertificate: (id, input) => request('POST', '/careers/applications/' + encodeURIComponent(id) + '/certificate-submissions', null, input),
+    reviewCareerCertificate: (id, input) => request('PATCH', '/careers/certificates/' + encodeURIComponent(id) + '/review', null, input),
     campusMap: () => request('GET', '/campus/map'),
     emergencyAlerts: () => request('GET', '/emergency-alerts'),
     issueEmergencyAlert: (input) => request('POST', '/emergency-alerts', null, input),

@@ -33,6 +33,7 @@ export function CareersPage() {
   const [careerRecords, setCareerRecords] = useState({ participation: [], certificates: [] });
   const [participationDrafts, setParticipationDrafts] = useState({});
   const [certificateDrafts, setCertificateDrafts] = useState({});
+  const [certificateReviewDrafts, setCertificateReviewDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState('');
   const [error, setError] = useState('');
@@ -185,6 +186,66 @@ export function CareersPage() {
     setSaving('');
   }
 
+
+  async function submitCertificate(application, event) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const file = formElement.elements.attachment?.files?.[0];
+    const title = (formElement.elements.title?.value || '').trim();
+    if (!file || !title) { setError(t('Choose a certificate file and enter its title.', 'Choose a certificate file and enter its title.')); return; }
+    const allowed = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type) || file.size > 20 * 1024 * 1024) {
+      setError(t('Upload a PDF or image (JPG, PNG, WebP) no larger than 20 MB.', 'Upload a PDF or image (JPG, PNG, WebP) no larger than 20 MB.'));
+      return;
+    }
+    setSaving(application.id); setError('');
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-180) || 'certificate';
+    const attachmentPath = user.id + '/' + application.id + '/' + crypto.randomUUID() + '-' + safeName;
+    const { data: uploaded, error: uploadError } = await supabase.storage.from('internship-certificates')
+      .upload(attachmentPath, file, { contentType: file.type, upsert: false });
+    if (uploadError) { setError(uploadError.message); setSaving(''); return; }
+    try {
+      await api.submitCareerCertificate(application.id, {
+        title, attachmentPath: uploaded.path, attachmentName: file.name, attachmentMimeType: file.type,
+      });
+      formElement.reset();
+      setCareerRecords(await api.careerRecords());
+      showToast(t('Certificate submitted for administrator review.', 'Certificate submitted for administrator review.'));
+    } catch (failure) {
+      await supabase.storage.from('internship-certificates').remove([uploaded.path]);
+      setError(failure.message);
+    }
+    setSaving('');
+  }
+
+  async function reviewCertificate(certificate, status) {
+    const draft = certificateReviewDrafts[certificate.id] || {};
+    const weeks = draft.weeks === '' || draft.weeks == null ? undefined : Number(draft.weeks);
+    if (status === 'approved' && (!Number.isInteger(weeks) || weeks < 1 || weeks > 520)) {
+      setError(t('Enter the verified duration in weeks (1-520) before approval.', 'Enter the verified duration in weeks (1-520) before approval.'));
+      return;
+    }
+    setSaving(certificate.id); setError('');
+    try {
+      await api.reviewCareerCertificate(certificate.id, {
+        status, weeks: status === 'approved' ? weeks : undefined,
+        certificateNumber: draft.certificateNumber?.trim() || undefined,
+        rejectionReason: status === 'rejected' ? draft.rejectionReason?.trim() || null : undefined,
+      });
+      setCareerRecords(await api.careerRecords());
+      showToast(status === 'approved' ? t('Certificate approved.', 'Certificate approved.') : t('Certificate rejected.', 'Certificate rejected.'));
+    } catch (failure) { setError(failure.message); }
+    setSaving('');
+  }
+
+  async function openCertificateAttachment(certificate) {
+    if (!certificate.attachment_path) return;
+    const { data, error: signedUrlError } = await supabase.storage.from('internship-certificates')
+      .createSignedUrl(certificate.attachment_path, 60);
+    if (signedUrlError) { setError(signedUrlError.message); return; }
+    window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+  }
+
   const canApply = role === 'Student';
   const label = (key) => {
     const pair = STATUS[key] || [key, key];
@@ -246,6 +307,26 @@ export function CareersPage() {
     })}</div>}
 
 
+
+    {role === 'Student' && <section className="space-y-3">
+      <div><h2 className="text-lg font-extrabold">{t('Submit training certificates', 'Submit training certificates')}</h2><p className="text-xs text-[#6E645D]">{t('Upload the certificate for a completed internship or training record. Administrators verify it and record the duration in weeks.', 'Upload the certificate for a completed internship or training record. Administrators verify it and record the duration in weeks.')}</p></div>
+      {applications.filter((item) => item.status === 'shortlisted').length === 0
+        ? <p className="rounded-xl border bg-white p-4 text-sm text-[#6E645D]">{t('Certificates can be submitted after an internship or training application has been accepted.', 'Certificates can be submitted after an internship or training application has been accepted.')}</p>
+        : applications.filter((item) => item.status === 'shortlisted').map((application) => {
+          const existing = careerRecords.certificates.find((item) => item.application_id === application.id && ['pending', 'approved'].includes(item.status));
+          const opportunity = opportunities.find((item) => item.id === application.opportunity_id);
+          return <article key={application.id} className="rounded-xl border bg-white p-4">
+            <strong className="text-sm">{opportunity?.title || t('Training record', 'Training record')}</strong>
+            {existing ? <p className="mt-2 text-sm text-[#6E645D]">{t('Certificate status', 'Certificate status')}: <strong>{existing.status === 'pending' ? t('Pending review', 'Pending review') : t('Approved', 'Approved')}</strong>{existing.weeks ? ' - ' + existing.weeks + ' ' + t('weeks', 'weeks') : ''}</p>
+              : <form className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(event) => submitCertificate(application, event)}>
+                <input name="title" required maxLength={180} placeholder={t('Certificate title', 'Certificate title')} className={inputClass}/>
+                <input name="attachment" required type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" className={inputClass}/>
+                <button type="submit" disabled={!!saving} className="rounded-lg bg-[#B81104] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{saving === application.id ? t('Uploading...', 'Uploading...') : t('Submit certificate', 'Submit certificate')}</button>
+              </form>}
+          </article>;
+        })}
+    </section>}
+
     {!canManage && <section className="space-y-3">
       <h2 className="text-lg font-extrabold">{t('My training history & certificates', 'My training history & certificates')}</h2>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -261,11 +342,32 @@ export function CareersPage() {
           <h3 className="font-bold">{t('Certificates', 'Certificates')}</h3>
           {careerRecords.certificates.length === 0 ? <p className="mt-2 text-sm text-[#6E645D]">{t('No certificates have been issued yet.', 'No certificates have been issued yet.')}</p> : careerRecords.certificates.map((certificate) => <div key={certificate.id} className="mt-3 border-t pt-3">
             <strong className="text-sm">{certificate.title}</strong>
-            <p className="text-xs text-[#6E645D]">{certificate.opportunity_title} - {certificate.certificate_number} - {dateLabel(certificate.issued_on, lang)}</p>
+            <p className="text-xs text-[#6E645D]">{certificate.opportunity_title} - {certificate.certificate_number || certificate.status} - {dateLabel(certificate.issued_on || certificate.submitted_at, lang)}</p>
+            {certificate.weeks != null && <p className="mt-1 text-xs font-semibold text-[#176B45]">{certificate.weeks} {t('verified weeks', 'verified weeks')}</p>}
+            {certificate.status === 'rejected' && certificate.rejection_reason && <p className="mt-1 text-xs text-red-700">{certificate.rejection_reason}</p>}
             {certificate.verification_url && <a className="mt-1 inline-block text-xs font-bold text-[#176B45] underline" href={certificate.verification_url} target="_blank" rel="noreferrer">{t('Verify certificate', 'Verify certificate')}</a>}
           </div>)}
         </article>
       </div>
+    </section>}
+
+
+    {canManage && <section className="space-y-3">
+      <div><h2 className="text-lg font-extrabold">{t('Certificate review', 'Certificate review')}</h2><p className="text-xs text-[#6E645D]">{t('Review the uploaded evidence. Approval requires the verified training duration in weeks.', 'Review the uploaded evidence. Approval requires the verified training duration in weeks.')}</p></div>
+      {careerRecords.certificates.filter((item) => item.status === 'pending').length === 0
+        ? <p className="rounded-xl border bg-white p-4 text-sm text-[#6E645D]">{t('No certificates are waiting for review.', 'No certificates are waiting for review.')}</p>
+        : careerRecords.certificates.filter((item) => item.status === 'pending').map((certificate) => {
+          const draft = certificateReviewDrafts[certificate.id] || {};
+          return <article key={certificate.id} className="rounded-xl border bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2"><div><strong className="text-sm">{certificate.title}</strong><p className="mt-1 text-xs text-[#6E645D]">{certificate.opportunity_title} - {certificate.organization_name} - {t('Student ID', 'Student ID')}: {certificate.student_id}</p><p className="mt-1 text-xs text-[#6E645D]">{certificate.attachment_name}</p></div><button type="button" onClick={() => openCertificateAttachment(certificate)} className="rounded-lg border px-3 py-2 text-xs font-semibold">{t('View attachment', 'View attachment')}</button></div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              <label className="text-xs font-semibold">{t('Verified duration (weeks)', 'Verified duration (weeks)')}<input type="number" min="1" max="520" step="1" className={inputClass} value={draft.weeks || ''} onChange={(e) => setCertificateReviewDrafts((old) => ({ ...old, [certificate.id]: { ...old[certificate.id], weeks: e.target.value } }))}/></label>
+              <label className="text-xs font-semibold">{t('Certificate number (optional)', 'Certificate number (optional)')}<input maxLength="100" className={inputClass} value={draft.certificateNumber || ''} onChange={(e) => setCertificateReviewDrafts((old) => ({ ...old, [certificate.id]: { ...old[certificate.id], certificateNumber: e.target.value } }))}/></label>
+              <label className="text-xs font-semibold">{t('Rejection reason (if rejecting)', 'Rejection reason (if rejecting)')}<input maxLength="2000" className={inputClass} value={draft.rejectionReason || ''} onChange={(e) => setCertificateReviewDrafts((old) => ({ ...old, [certificate.id]: { ...old[certificate.id], rejectionReason: e.target.value } }))}/></label>
+            </div>
+            <div className="mt-3 flex gap-2"><button type="button" disabled={!!saving} onClick={() => reviewCertificate(certificate, 'approved')} className="rounded-lg bg-[#176B45] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Approve certificate', 'Approve certificate')}</button><button type="button" disabled={!!saving} onClick={() => reviewCertificate(certificate, 'rejected')} className="rounded-lg border border-red-200 px-4 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">{t('Reject certificate', 'Reject certificate')}</button></div>
+          </article>;
+        })}
     </section>}
 
     {canManage && <section className="space-y-3"><div><h2 className="text-lg font-extrabold">{t('Application review', 'مراجعة الطلبات')}</h2><p className="text-xs text-[#6E645D]">{t('Applicant statements are visible only to the applicant and authorised career managers.', 'بيانات المتقدمين لا تظهر إلا للمتقدم ومديري الفرص المخولين.')}</p></div>

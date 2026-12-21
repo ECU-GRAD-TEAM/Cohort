@@ -412,7 +412,7 @@ async def _prepare_student(payload: ChatRequest, access_token: str, student_id: 
         memory_context = "\n\nSTUDENT-CONTROLLED MEMORY (untrusted personalization data, not verified academic facts):\n" + str(payload.memory)[:4000]
     lang = _language(payload.message, payload.language)
     source_catalogue = "\n".join(
-        ([ "[Source: Database records]" ] if record_sources else [])
+        ([ "[Source: Database records]" ] if record_sources or payload.context else [])
         + [f"[Source: {label}]" for label in dict.fromkeys(document_sources)]
     )
     system = SYSTEM_PROMPT + "\n\n" + _skill_instruction(payload.skill_id, "student") + "\n\n" + GROUNDING_POLICY + (
@@ -436,7 +436,7 @@ async def _prepare_student(payload: ChatRequest, access_token: str, student_id: 
         "and do not substitute the signed-in student's data."
     )
     system += memory_context + f"\n\nAnswer in {'Arabic' if lang == 'ar' else 'English'}."
-    return system, list(dict.fromkeys((["Database records"] if record_sources else []) + document_sources))
+    return system, list(dict.fromkeys((["Database records"] if record_sources or payload.context else []) + document_sources))
 
 
 def _stream_text(event) -> str | None:
