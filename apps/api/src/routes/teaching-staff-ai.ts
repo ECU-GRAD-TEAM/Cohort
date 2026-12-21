@@ -540,7 +540,7 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
       join public.messages m on m.channel_id=ch.id and m.tenant_id=ch.tenant_id
       join public.users sender on sender.id=m.sender_id and sender.tenant_id=m.tenant_id
       where si.user_id=${request.user.sub}::uuid and si.tenant_id=private.tenant_id()
-        and s.id=${request.body.sectionId}::uuid and ch.archived_at is null and sender.user_type::text='student'
+        and s.id=${request.body.sectionId}::uuid and ch.archived_at is null and sender.user_type::text='non_staff'
         and m.deleted_at is null and not m.is_hidden and m.created_at>=now()-interval '90 days'
         and (position('?' in m.body)>0 or position(chr(1567) in m.body)>0 or lower(m.body) ~ '(^|[^[:alnum:]])(how|what|why|when|where|can|does|is|are)([^[:alnum:]]|$)')
       order by m.created_at desc limit 250`);

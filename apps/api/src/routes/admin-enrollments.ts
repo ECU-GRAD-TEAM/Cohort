@@ -69,7 +69,7 @@ export const adminEnrollmentRoutes: FastifyPluginAsync = async (app) => {
     const students = await tx.$queryRaw<Array<{ id: string; name: string; institutional_id: string | null }>>`
       select u.id::text as id,coalesce(nullif(p.display_name,''),u.institutional_id,'Student') as name,u.institutional_id
       from public.users u left join public.user_profiles p on p.user_id=u.id and p.tenant_id=u.tenant_id
-      where u.tenant_id=(select private.tenant_id()) and u.user_type='student' and u.status='active'
+      where u.tenant_id=(select private.tenant_id()) and u.user_type='non_staff' and u.status='active'
       order by coalesce(nullif(p.display_name,''),u.institutional_id,'Student') limit 1000`;
     const offerings = await tx.$queryRaw<Array<{ id: string; course_code: string; course_title: string; credit_hours: number;
       term_id: string; term_name: string; department_id: string | null }>>`
@@ -124,7 +124,7 @@ export const adminEnrollmentRoutes: FastifyPluginAsync = async (app) => {
     }
     const student = await tx.$queryRaw<{ id: string }[]>`
       select id::text as id from public.users where id=${request.body.studentId}::uuid
-        and tenant_id=(select private.tenant_id()) and user_type='student' and status='active'
+        and tenant_id=(select private.tenant_id()) and user_type='non_staff' and status='active'
       for update`;
     if (!student[0]) throw new ApiError(404, "not_found", "Active student account not found in this university.");
 

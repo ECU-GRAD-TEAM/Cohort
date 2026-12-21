@@ -46,7 +46,9 @@ export const adminDirectoryRoutes: FastifyPluginAsync = async (app) => {
       order by p.display_name nulls last,u.email limit 1000`;
     return { users: rows.map((row) => ({
       id: row.id, email: row.email, name: row.display_name || row.email,
-      category: row.user_type === "student" ? "Student" : row.user_type === "administrator" ? "Administrator" : "Academic Staff",
+      // `user_type` is staff or non_staff; administrators are staff holding an administrator role.
+      category: row.user_type === "non_staff" ? "Student"
+        : (row.role_keys || []).some((key) => ["administrator", "it_officer"].includes(key)) ? "Administrator" : "Academic Staff",
       lifecycle: row.status === "graduated" ? "Graduated" : row.status === "archived" ? "Archived" : row.status === "invited" ? "Invited" : row.status === "suspended" ? "Suspended" : "Active",
       institutionalId: row.institutional_id, department: row.department_name || "Unassigned",
       faculty: row.faculty_name || "Unassigned", roles: row.role_keys || [], roleAssignments: row.role_assignments || [],
