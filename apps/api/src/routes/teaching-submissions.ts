@@ -119,7 +119,7 @@ export const teachingSubmissionRoutes: FastifyPluginAsync = async (app) => {
       const rows = await tx.$queryRaw<{ id: string; published_at: Date }[]>`
         update public.grade_entries
         set status='published'
-        where id=\${request.params.id}::uuid
+        where id=${request.params.id}::uuid
           and status='draft'
           and tenant_id=private.tenant_id()
           and private.teaches_offering(offering_id)
