@@ -379,7 +379,7 @@ export function AcademicAffairsPage() {
               {livePetitions.length}
             </p>
             <p className="mt-1 text-xs text-[#B81104] font-semibold">
-              {t('Advisor review required', 'يتطلب قرار المرشد الأكاديمي')}
+              {t('Awaiting university review', 'يتطلب قرار المرشد الأكاديمي')}
             </p>
           </div>
         </div>
@@ -744,7 +744,7 @@ export function AcademicAffairsPage() {
         </div>
       </div>
 
-      {/* What-If Calculator + Advisor & Petitions */}
+      {/* What-If Calculator + Academic Petitions */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="cohort-card p-6 lg:col-span-5 space-y-4">
           <div className="flex items-center gap-2">
@@ -803,30 +803,8 @@ export function AcademicAffairsPage() {
           </div>
         </div>
 
-        {/* Academic Advisor & Petitions */}
+        {/* Academic Petitions */}
         <div className="cohort-card p-6 lg:col-span-7 space-y-5">
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#E9DBA9] bg-[#FFF9E4] p-4 sm:flex-row sm:items-center">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#B81104]">
-                {t('YOUR ACADEMIC ADVISOR', 'المرشد الأكاديمي الخاص بك')}
-              </span>
-              <h3 className="mt-0.5 text-base font-bold text-[#302521]">
-                {lang === 'ar' ? advisor?.nameAr : advisor?.name}
-              </h3>
-              <p className="text-xs text-[#6E645D]">
-                {advisor?.room} · {advisor?.officeHours}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('messages', { chatThread: 'advisor-leila' })}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-white hover:bg-[#940E03]"
-            >
-              <MessageSquare className="h-4 w-4" aria-hidden="true" />
-              <span>{t('Ask Academic Advisor', 'مراسلة المرشد الأكاديمي')}</span>
-            </button>
-          </div>
-
           <form onSubmit={handlePetitionSubmit} className="space-y-3">
             <div className="flex items-center gap-2">
               <FileText className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
