@@ -96,6 +96,19 @@ export function TeachingAssessmentManager() {
     finally { setBusy(false); }
   };
 
+  const releaseGrades = async () => {
+    if (!selected || busy || selected.status !== 'closed' || !selected.canReleaseGrades || selected.draftGradeCount < 1) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api.releaseTeachingAssessmentGrades(selected.id);
+      await refresh();
+      showToast(result.scheduled
+        ? t(`Published ${result.publishedCount} grade(s). Students can view them from ${new Date(result.gradesReleasedAt).toLocaleString()}.`, `\u062a\u0645 \u0627\u0639\u062a\u0645\u0627\u062f ${result.publishedCount} \u062f\u0631\u062c\u0629. \u0633\u062a\u0638\u0647\u0631 \u0644\u0644\u0637\u0644\u0627\u0628 \u0641\u064a ${new Date(result.gradesReleasedAt).toLocaleString()}.`)
+        : t(`Released ${result.publishedCount} grade(s) to students.`, `\u062a\u0645 \u0646\u0634\u0631 ${result.publishedCount} \u062f\u0631\u062c\u0629 \u0644\u0644\u0637\u0644\u0627\u0628.`));
+    } catch (err) { setError(err?.message || t('Could not release assessment grades.', '\u062a\u0639\u0630\u0631 \u0646\u0634\u0631 \u062f\u0631\u062c\u0627\u062a \u0627\u0644\u062a\u0642\u064a\u064a\u0645.')); }
+    finally { setBusy(false); }
+  };
+
   const fieldClass = 'w-full rounded-xl border border-[#E5DCCF] bg-white px-3 py-2 text-sm text-[#1A1715]';
   const buttonClass = 'rounded-xl px-4 py-2 text-sm font-bold transition-colors disabled:opacity-50';
   return (
@@ -130,8 +143,14 @@ export function TeachingAssessmentManager() {
             <div className="flex flex-wrap gap-2">
               {selected.status === 'draft' && <><button type="button" onClick={() => beginEdit(selected)} className={buttonClass + ' border border-[#E5DCCF]'}>{t('Edit draft', 'تعديل المسودة')}</button><button type="button" disabled={busy || selected.questionCount < 1} onClick={() => changeStatus('published')} className={buttonClass + ' bg-[#146C43] text-white'}>{t('Publish', 'نشر')}</button></>}
               {selected.status === 'published' && <button type="button" disabled={busy} onClick={() => changeStatus('closed')} className={buttonClass + ' bg-[#6E645D] text-white'}>{t('Close assessment', 'إغلاق التقييم')}</button>}
-              {selected.status === 'closed' && <button type="button" disabled={busy || selected.questionCount < 1} onClick={() => changeStatus('published')} className={buttonClass + ' bg-[#146C43] text-white'}>{t('Reopen', 'إعادة فتح')}</button>}
+              {selected.status === 'closed' && !selected.gradesReleasedAt && <button type="button" disabled={busy || selected.questionCount < 1} onClick={() => changeStatus('published')} className={buttonClass + ' bg-[#146C43] text-white'}>{t('Reopen', 'إعادة فتح')}</button>}
             </div>
+            {selected.status === 'closed' && selected.canReleaseGrades && <div className="rounded-xl border border-[#D8C9A9] bg-[#FFFCF5] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{t('Grade release approval', '\u0627\u0639\u062a\u0645\u0627\u062f \u0646\u0634\u0631 \u0627\u0644\u062f\u0631\u062c\u0627\u062a')}</strong><span className="text-xs text-[#6E645D]">{selected.draftGradeCount} {t('draft grades ready', '\u062f\u0631\u062c\u0629 \u0645\u0633\u0648\u062f\u0629 \u062c\u0627\u0647\u0632\u0629')}</span></div>
+              {selected.gradesReleasedAt && <p className="text-xs text-[#6E645D]">{t('Initial release time:', '\u0645\u0648\u0639\u062f \u0627\u0644\u0646\u0634\u0631 \u0627\u0644\u0623\u0648\u0644:')} {new Date(selected.gradesReleasedAt).toLocaleString()}</p>}
+              <p className="text-xs text-[#6E645D]">{t('Only users with grades.manage for this offering can publish reviewed draft grades. The assessment must be closed and all submitted attempts graded.', '\u064a\u0645\u0643\u0646 \u0641\u0642\u0637 \u0644\u0645\u0646 \u0644\u062f\u064a\u0647\u0645 \u0635\u0644\u0627\u062d\u064a\u0629 \u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u062f\u0631\u062c\u0627\u062a \u0644\u0647\u0630\u0627 \u0627\u0644\u0645\u0642\u0631\u0631 \u0646\u0634\u0631 \u0627\u0644\u062f\u0631\u062c\u0627\u062a \u0627\u0644\u0645\u0639\u062a\u0645\u062f\u0629. \u064a\u062c\u0628 \u0625\u063a\u0644\u0627\u0642 \u0627\u0644\u062a\u0642\u064a\u064a\u0645 \u0648\u062a\u0635\u062d\u064a\u062d \u062c\u0645\u064a\u0639 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0627\u062a \u0627\u0644\u0645\u0642\u062f\u0645\u0629.')}</p>
+              <button type="button" disabled={busy || selected.draftGradeCount < 1} onClick={releaseGrades} className={buttonClass + ' bg-[#146C43] text-white'}>{busy ? t('Publishing grades?', '\u062c\u0627\u0631\u064d \u0646\u0634\u0631 \u0627\u0644\u062f\u0631\u062c\u0627\u062a...') : t('Approve & release draft grades', '\u0627\u0639\u062a\u0645\u0627\u062f \u0648\u0646\u0634\u0631 \u0627\u0644\u062f\u0631\u062c\u0627\u062a \u0627\u0644\u0645\u0633\u0648\u062f\u0629')}</button>
+            </div>}
             {selected.status === 'draft' && <form onSubmit={addQuestion} className="pt-3 border-t border-[#E5DCCF] space-y-3">
               <h5 className="text-sm font-extrabold text-[#1A1715]">{t('Add written-response question', 'إضافة سؤال إجابة كتابية')}</h5>
               <textarea required minLength={5} maxLength={5000} value={question.stem} onChange={(e) => setQuestion((v) => ({ ...v, stem: e.target.value }))} placeholder={t('Question prompt', 'نص السؤال')} className={fieldClass} rows={3} />

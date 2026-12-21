@@ -34,6 +34,7 @@ const DraftInput = AssessmentFields.omit({ offeringId: true }).superRefine((valu
   if (due !== null && closes !== null && closes < due) ctx.addIssue({ code: "custom", path: ["closesAt"], message: "Closing time cannot precede the due date." });
 });
 const StatusInput = z.object({ status: z.enum(["published", "closed"]) }).strict();
+const ReleaseGradesInput = z.object({ releaseAt: z.string().datetime({ offset: true }).optional() }).strict();
 const QuestionInput = z.object({
   stem: z.string().trim().min(5).max(5000),
   type: z.enum(["short_answer", "essay", "problem", "programming"]),
@@ -48,6 +49,7 @@ type AssessmentRow = {
   closes_at: Date | null; time_limit_minutes: number | null; max_attempts: number;
   max_score: number | null; ai_assistance: string; status: string; question_count: number;
   course_code: string; course_title: string; term_code: string | null;
+  can_release_grades: boolean; draft_grade_count: number; grades_released_at: Date | null;
 };
 
 export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
@@ -59,14 +61,17 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
         select a.id, a.offering_id, a.section_id, a.kind::text as kind, a.delivery::text as delivery,
           a.title, a.instructions, a.opens_at, a.due_at, a.closes_at, a.time_limit_minutes,
           a.max_attempts, a.max_score::float8 as max_score, a.ai_assistance::text as ai_assistance,
-          a.status::text as status,
+          a.status::text as status, a.grades_released_at,
+          private.has_permission_for_offering('grades.manage', a.offering_id) as can_release_grades,
+          (select count(*)::int from public.grade_entries ge where ge.assessment_id=a.id and ge.tenant_id=a.tenant_id and ge.status='draft') as draft_grade_count,
           (select count(*)::int from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id) as question_count,
           c.code as course_code, c.title as course_title, t.code as term_code
         from public.assessments a
         join public.course_offerings o on o.id=a.offering_id and o.tenant_id=a.tenant_id
         join public.courses c on c.id=o.course_id and c.tenant_id=o.tenant_id
         left join public.terms t on t.id=o.term_id and t.tenant_id=o.tenant_id
-        where a.tenant_id=private.tenant_id() and private.teaches_offering(a.offering_id)
+        where a.tenant_id=private.tenant_id()
+          and (private.teaches_offering(a.offering_id) or private.has_permission_for_offering('grades.manage', a.offering_id))
         order by a.updated_at desc limit 200
       `;
       const assigned = await tx.$queryRaw<{ id: string; course_code: string; course_title: string; term_code: string | null }[]> `
@@ -88,6 +93,8 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
         timeLimitMinutes: a.time_limit_minutes, maxAttempts: a.max_attempts, maxScore: a.max_score,
         aiAssistance: a.ai_assistance, status: a.status, questionCount: a.question_count,
         courseCode: a.course_code, courseTitle: a.course_title, termCode: a.term_code,
+        canReleaseGrades: a.can_release_grades, draftGradeCount: a.draft_grade_count,
+        gradesReleasedAt: a.grades_released_at?.toISOString() ?? null,
       })),
     };
   });
@@ -188,13 +195,59 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
     return reply.code(201).send(result);
   });
 
+  api.post("/teaching/assessments/:id/release-grades", { schema: { params: IdParams, body: ReleaseGradesInput } }, async (request) => {
+    return request.withDb(async (tx) => {
+      const found = await tx.$queryRaw<{
+        id: string; status: string; can_release: boolean; grades_released_at: Date | null; has_ungraded: boolean;
+      }[]>`
+        select a.id, a.status::text as status,
+          private.has_permission_for_offering('grades.manage', a.offering_id) as can_release,
+          a.grades_released_at,
+          private.assessment_has_ungraded_submissions(a.id) as has_ungraded
+        from public.assessments a
+        where a.id=${request.params.id}::uuid and a.tenant_id=private.tenant_id()
+        for update of a
+      `;
+      const assessment = found[0];
+      if (!assessment) throw new ApiError(404, "not_found", "Assessment not found in your university.");
+      if (!assessment.can_release) throw new ApiError(403, "forbidden", "The grades.manage permission is required for this offering.");
+      if (assessment.status !== "closed") throw new ApiError(409, "conflict", "Close the assessment before releasing its grades.");
+      if (assessment.has_ungraded) throw new ApiError(409, "conflict", "Grade every submitted attempt before releasing this assessment's results.");
+
+      const drafts = await tx.$queryRaw<{ count: number }[]>`
+        select count(*)::int as count from public.grade_entries
+        where tenant_id=private.tenant_id() and assessment_id=${request.params.id}::uuid and status='draft'
+      `;
+      const draftCount = drafts[0]?.count ?? 0;
+      if (draftCount < 1) throw new ApiError(409, "conflict", "There are no draft grades waiting for release.");
+
+      const published = await tx.$queryRaw<{ id: string }[]>`
+        update public.grade_entries set status='published'
+        where tenant_id=private.tenant_id() and assessment_id=${request.params.id}::uuid and status='draft'
+        returning id
+      `;
+      if (published.length !== draftCount) throw new ApiError(409, "conflict", "The draft grade set changed while release was being processed.");
+
+      const releaseAt = assessment.grades_released_at ?? (request.body.releaseAt ? new Date(request.body.releaseAt) : new Date());
+      const released = await tx.$queryRaw<{ grades_released_at: Date }[]>`
+        update public.assessments set grades_released_at=coalesce(grades_released_at, ${releaseAt}::timestamptz)
+        where id=${request.params.id}::uuid and tenant_id=private.tenant_id()
+        returning grades_released_at
+      `;
+      if (!released[0]) throw new ApiError(409, "conflict", "The assessment release time could not be saved.");
+      return { id: request.params.id, publishedCount: published.length,
+        gradesReleasedAt: released[0].grades_released_at.toISOString(),
+        scheduled: released[0].grades_released_at.getTime() > Date.now() };
+    });
+  });
+
   api.patch("/teaching/assessments/:id/status", { schema: { params: IdParams, body: StatusInput } }, async (request) => {
     const { status } = request.body;
     return request.withDb(async (tx) => {
-      const found = await tx.$queryRaw<{ id: string; status: string; question_count: number; max_score: number | null; question_points: number | null }[]> `
+      const found = await tx.$queryRaw<{ id: string; status: string; question_count: number; max_score: number | null; question_points: number | null; grades_released_at: Date | null }[]> `
         select a.id, a.status::text as status,
           (select count(*)::int from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id) as question_count,
-          a.max_score::float8 as max_score,
+          a.max_score::float8 as max_score, a.grades_released_at,
           (select sum(aq.points)::float8 from public.assessment_questions aq where aq.assessment_id=a.id and aq.tenant_id=a.tenant_id) as question_points
         from public.assessments a
         where a.id=${request.params.id}::uuid and a.tenant_id=private.tenant_id()
@@ -208,7 +261,11 @@ export const teachingAssessmentRoutes: FastifyPluginAsync = async (app) => {
           throw new ApiError(409, "conflict", "Only draft or closed assessments can be published or reopened.");
         }
         const maximum = assessment.max_score ?? assessment.question_points;
-        if (assessment.question_count < 1 || maximum === null || maximum <= 0) {
+        if (assessment.status === "closed" && assessment.grades_released_at !== null) {
+          throw new ApiError(409, "conflict", "An assessment cannot be reopened after grade release.");
+        }
+        if (assessment.question_count < 1 || maximum === null || maximum <= 0 ||
+            (assessment.max_score !== null && assessment.question_points !== null && assessment.question_points > assessment.max_score)) {
           throw new ApiError(409, "conflict", "Add at least one question and a valid maximum score before publishing.");
         }
       } else if (assessment.status !== "published") {

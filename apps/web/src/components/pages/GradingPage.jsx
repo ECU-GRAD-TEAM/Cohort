@@ -250,7 +250,7 @@ export function GradingPage() {
               {t('My assessments', 'تقييماتي')}
             </button>
           )}
-          {role === 'Academic Staff' && (
+          {isStaff && (
             <button type="button" role="tab" aria-selected={activeTab === 'assessments'} onClick={() => setActiveTab('assessments')}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-colors ${activeTab === 'assessments' ? 'bg-[#B81104] text-[#FFFACD] shadow-sm' : 'text-[#6E645D] hover:text-[#1A1715]'}`}>
               <ListChecks className="w-4 h-4" aria-hidden="true" />

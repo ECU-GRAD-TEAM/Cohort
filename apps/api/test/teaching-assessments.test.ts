@@ -53,3 +53,15 @@ it("requires authentication to change assessment status", async () => {
   });
   expect(response.statusCode).toBe(401);
 });
+
+
+it("requires authentication to release assessment grades", async () => {
+  const response = await t.app.inject({ method: "POST", url: "/teaching/assessments/00000000-0000-4000-8000-000000000003/release-grades", payload: {} });
+  expect(response.statusCode).toBe(401);
+});
+
+it("validates grade release scheduling input before database access", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({ method: "POST", url: "/teaching/assessments/00000000-0000-4000-8000-000000000003/release-grades", headers: { authorization: `Bearer ${token}` }, payload: { releaseAt: "not-a-date", unexpected: true } });
+  expect(response.statusCode).toBe(400);
+});

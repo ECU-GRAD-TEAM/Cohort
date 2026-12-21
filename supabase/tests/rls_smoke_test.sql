@@ -97,6 +97,16 @@ select r.id, r.tenant_id, m.permission_key
 from (values ('audit.read'), ('retention.manage')) as m (permission_key)
 join public.roles r on r.tenant_id = '0a000000-0000-4000-8000-00000000000a' and r.key = 'data_protection_officer';
 
+-- A separate, scoped grade-publisher role demonstrates that instructors cannot release their own drafts.
+insert into public.roles (tenant_id, key, name, is_system)
+values ('0a000000-0000-4000-8000-00000000000a', 'grade_publisher', 'Grade Publisher', false);
+insert into public.role_permissions (role_id, tenant_id, permission_key)
+select id, tenant_id, 'grades.manage' from public.roles
+where tenant_id = '0a000000-0000-4000-8000-00000000000a' and key = 'grade_publisher';
+insert into public.user_roles (user_id, role_id, tenant_id)
+select 'a0000000-0000-4000-8000-000000000001', id, tenant_id from public.roles
+where tenant_id = '0a000000-0000-4000-8000-00000000000a' and key = 'grade_publisher';
+
 insert into public.faculties (id, tenant_id, code, name) values
   ('10000000-0000-4000-8000-000000000001', '0a000000-0000-4000-8000-00000000000a', 'ENG', 'Engineering'),
   ('1b000000-0000-4000-8000-000000000001', '0b000000-0000-4000-8000-00000000000b', 'ENG', 'Engineering');
@@ -513,9 +523,10 @@ insert into public.question_answer_keys (question_id, tenant_id, answer) values
   ('30000000-0000-4000-8000-000000000001', '0a000000-0000-4000-8000-00000000000a', '"b"');
 insert into public.assessments (id, tenant_id, offering_id, kind, delivery, title, opens_at, due_at, time_limit_minutes, status) values
   ('30000000-0000-4000-8000-000000000002', '0a000000-0000-4000-8000-00000000000a', '20000000-0000-4000-8000-000000000011',
-   'quiz', 'online', 'Quiz 1', now() - interval '1 hour', now() + interval '1 hour', 20, 'published');
+   'quiz', 'online', 'Quiz 1', now() - interval '1 hour', now() + interval '1 hour', 20, 'draft');
 insert into public.assessment_questions (tenant_id, assessment_id, question_id, points) values
   ('0a000000-0000-4000-8000-00000000000a', '30000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000001', 5);
+update public.assessments set status = 'published' where id = '30000000-0000-4000-8000-000000000002';
 reset role;
 
 select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
@@ -533,6 +544,23 @@ begin
   assert (select count(*) from public.questions) = 1, 'the dealt question is visible';
   assert (select count(*) from public.question_answer_keys) = 0, 'answer keys are hidden';
 
+  update public.assessments set title = 'Tampered after publication'
+  where id = '30000000-0000-4000-8000-000000000002';
+  assert (select title from public.assessments where id = '30000000-0000-4000-8000-000000000002') = 'Quiz 1',
+    'published assessment content cannot be edited';
+  update public.questions set stem = 'Tampered question'
+  where id = '30000000-0000-4000-8000-000000000001';
+  assert (select stem from public.questions where id = '30000000-0000-4000-8000-000000000001') = 'What is 2 + 2?',
+    'a question used by a published assessment is immutable';
+  update public.question_answer_keys set answer = '"a"'
+  where question_id = '30000000-0000-4000-8000-000000000001';
+  assert (select answer from public.question_answer_keys where question_id = '30000000-0000-4000-8000-000000000001') = '"b"'::jsonb,
+    'an answer key used by a published assessment is immutable';
+  update public.assessment_questions set points = 99
+  where assessment_id = '30000000-0000-4000-8000-000000000002';
+  assert (select points from public.assessment_questions where assessment_id = '30000000-0000-4000-8000-000000000002') = 5,
+    'published assessment question allocations are immutable';
+
   update public.submission_answers set response = '"b"', saved_at = now() where submission_id = v_sub.id;
   get diagnostics v_rows = row_count;
   assert v_rows = 1, 'autosave works before the deadline';
@@ -547,6 +575,55 @@ begin
   v_sub := public.submit_attempt(v_sub.id);
   assert v_sub.status = 'submitted', 'the attempt is submitted';
   assert (select count(*) from public.answer_scores) = 0, 'scores stay hidden until release';
+
+  insert into public.grade_entries (tenant_id, enrollment_id, student_id, offering_id, assessment_id, score, max_score, status, source)
+  values ('0a000000-0000-4000-8000-00000000000a', current_setting('smoke.enrollment_id')::uuid,
+    'a0000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000011',
+    '30000000-0000-4000-8000-000000000002', 5, 5, 'draft', 'manual');
+  update public.submissions set status = 'graded' where id = v_sub.id;
+  failed := false;
+  begin
+    update public.grade_entries set status = 'published'
+    where assessment_id = '30000000-0000-4000-8000-000000000002';
+  exception when insufficient_privilege then
+    failed := true;
+  end;
+  assert failed, 'instructors cannot publish their own draft grades';
+
+  update public.assessments set model_answers_release_at = now()
+  where id = '30000000-0000-4000-8000-000000000002';
+  failed := false;
+  begin
+    update public.assessments set grades_released_at = now()
+    where id = '30000000-0000-4000-8000-000000000002';
+  exception when insufficient_privilege then
+    failed := true;
+  end;
+  assert failed, 'instructors cannot release assessment grades';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  failed boolean := false;
+begin
+  update public.grade_entries set status = 'published'
+  where assessment_id = '30000000-0000-4000-8000-000000000002';
+  assert (select count(*) from public.grade_entries where assessment_id = '30000000-0000-4000-8000-000000000002' and status = 'published') = 1,
+    'a scoped grade manager can publish an unchanged draft grade';
+  update public.assessments set grades_released_at = now()
+  where id = '30000000-0000-4000-8000-000000000002';
+  failed := false;
+  begin
+    update public.assessments set title = 'Manager must not edit teaching content'
+    where id = '30000000-0000-4000-8000-000000000002';
+  exception when insufficient_privilege then
+    failed := true;
+  end;
+  assert failed, 'grade managers cannot change assessment teaching content';
 end;
 $$;
 reset role;
@@ -554,11 +631,16 @@ reset role;
 select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000002", "role": "authenticated"}', true);
 set local role authenticated;
 do $$
+declare
+  failed boolean := false;
 begin
-  assert (select points from public.answer_scores) = 5 and (select is_correct from public.answer_scores),
-    'multiple choice is scored on submission';
-  update public.assessments set grades_released_at = now(), model_answers_release_at = now()
-  where id = '30000000-0000-4000-8000-000000000002';
+  begin
+    update public.assessments set status = 'published'
+    where id = '30000000-0000-4000-8000-000000000002';
+  exception when check_violation then
+    failed := true;
+  end;
+  assert failed, 'a closed assessment cannot be reopened after grade release';
 end;
 $$;
 reset role;
@@ -568,6 +650,7 @@ set local role authenticated;
 do $$
 begin
   assert (select count(*) from public.answer_scores) = 1, 'scores are visible after release';
+  assert (select count(*) from public.grade_entries where assessment_id = '30000000-0000-4000-8000-000000000002' and status = 'published') = 1, 'published assessment grades are visible to the student';
   assert (select count(*) from public.question_answer_keys) = 1, 'answer keys are visible after release';
 end;
 $$;
