@@ -32,14 +32,75 @@ function RegistrarEnrollmentQueue() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [options, setOptions] = useState(null);
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsError, setOptionsError] = useState('');
+  const [studentId, setStudentId] = useState('');
+  const [offeringId, setOfferingId] = useState('');
+  const [sectionIds, setSectionIds] = useState({});
+  const [creating, setCreating] = useState(false);
+  const [canCreate, setCanCreate] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true); setError('');
-    try { const result = await api.adminEnrollments(); setItems(result.enrollments || []); }
+    try { const result = await api.adminEnrollments(); setItems(result.enrollments || []); setCanCreate(Boolean(result.canCreate)); }
     catch (cause) { setError(cause?.message || t('Enrolments could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u062a\u0633\u062c\u064a\u0644\u0627\u062a.')); }
     finally { setLoading(false); }
   }, [api, t]);
   useEffect(() => { refresh(); }, [refresh]);
+
+  const loadOptions = useCallback(async () => {
+    setOptionsLoading(true); setOptionsError('');
+    try {
+      const result = await api.adminEnrollmentOptions();
+      setOptions(result);
+      setStudentId(result.students?.[0]?.id || '');
+      const initialOfferingId = result.offerings?.[0]?.id || '';
+      setOfferingId(initialOfferingId);
+      const initialOffering = result.offerings.find((item) => item.id === initialOfferingId);
+      const defaults = {};
+      for (const kind of [...new Set((initialOffering?.sections || []).map((section) => section.kind))]) {
+        const section = initialOffering.sections.find((item) => item.kind === kind && (item.available === null || item.available > 0));
+        if (section) defaults[kind] = section.id;
+      }
+      setSectionIds(defaults);
+    } catch (cause) { setOptionsError(cause?.message || t('Enrollment options could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u062e\u064a\u0627\u0631\u0627\u062a \u0627\u0644\u062a\u0633\u062c\u064a\u0644.')); }
+    finally { setOptionsLoading(false); }
+  }, [api, t]);
+
+  const selectedOffering = options?.offerings?.find((item) => item.id === offeringId) || null;
+  const sectionKinds = [...new Set((selectedOffering?.sections || []).map((section) => section.kind))];
+  const selectedSectionIds = sectionKinds.map((kind) => sectionIds[kind]).filter(Boolean);
+
+  const handleOpenCreate = async () => {
+    setShowCreate(true);
+    await loadOptions();
+  };
+
+  const handleOfferingChange = (nextOfferingId) => {
+    setOfferingId(nextOfferingId);
+    const nextOffering = options?.offerings?.find((item) => item.id === nextOfferingId);
+    const defaults = {};
+    for (const kind of [...new Set((nextOffering?.sections || []).map((section) => section.kind))]) {
+      const section = nextOffering.sections.find((item) => item.kind === kind && (item.available === null || item.available > 0));
+      if (section) defaults[kind] = section.id;
+    }
+    setSectionIds(defaults);
+  };
+
+  const createEnrollment = async (event) => {
+    event.preventDefault();
+    if (!studentId || !selectedOffering || selectedSectionIds.length !== sectionKinds.length || creating) return;
+    setCreating(true); setOptionsError('');
+    try {
+      const result = await api.createAdminEnrollment({ studentId, offeringId, sectionIds: selectedSectionIds });
+      showToast(t(`Student enrolled in ${selectedOffering.courseCode}.`, `\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0637\u0627\u0644\u0628 \u0641\u064a ${selectedOffering.courseCode}.`));
+      setShowCreate(false); setSectionIds({}); await refresh();
+      return result;
+    } catch (cause) { setOptionsError(cause?.message || t('The enrolment could not be created.', '\u062a\u0639\u0630\u0631 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u062a\u0633\u062c\u064a\u0644.')); }
+    finally { setCreating(false); }
+  };
 
   const update = async (item, status) => {
     if (busyId) return;
@@ -69,9 +130,37 @@ function RegistrarEnrollmentQueue() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">{t('Persistent enrolment management', '\u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u062a\u0633\u062c\u064a\u0644\u0627\u062a \u0627\u0644\u0641\u0639\u0644\u064a\u0629')}</h1>
           <p className="mt-1 text-sm text-[#6E645D]">{t('University-scoped enrolments from the academic database. Only offerings within your enrolment-management permissions are shown.', '\u062a\u0633\u062c\u064a\u0644\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629 \u0645\u0646 \u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u0623\u0643\u0627\u062f\u064a\u0645\u064a\u0629. \u062a\u0638\u0647\u0631 \u0627\u0644\u0645\u0642\u0631\u0631\u0627\u062a \u0627\u0644\u062a\u064a \u062a\u0642\u0639 \u0636\u0645\u0646 \u0635\u0644\u0627\u062d\u064a\u0627\u062a \u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0645\u0645\u0646\u0648\u062d\u0629 \u0644\u0643 \u0641\u0642\u0637.')}</p>
         </div>
-        <button type="button" onClick={refresh} disabled={loading} className="rounded-xl border border-[#E5DCCF] px-4 py-2 text-xs font-bold disabled:opacity-50">{loading ? t('Refreshing...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u062d\u062f\u064a\u062b...') : t('Refresh', '\u062a\u062d\u062f\u064a\u062b')}</button>
+        <div className="flex flex-wrap gap-2">
+          {canCreate ? <button type="button" onClick={handleOpenCreate} disabled={optionsLoading} className="rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Enrol a student', '\u062a\u0633\u062c\u064a\u0644 \u0637\u0627\u0644\u0628')}</button> : null}
+          <button type="button" onClick={refresh} disabled={loading} className="rounded-xl border border-[#E5DCCF] px-4 py-2 text-xs font-bold disabled:opacity-50">{loading ? t('Refreshing...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u062d\u062f\u064a\u062b...') : t('Refresh', '\u062a\u062d\u062f\u064a\u062b')}</button>
+        </div>
       </div>
       <ProfileHubNav />
+      {showCreate ? <form onSubmit={createEnrollment} className="cohort-card space-y-4 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-base font-bold text-[#302521]">{t('Create registrar enrolment', '\u0625\u0646\u0634\u0627\u0621 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0645\u0633\u062c\u0644')}</h2><p className="text-xs text-[#6E645D]">{t('Choose an active student, an open published offering, and one section of each required type.', '\u0627\u062e\u062a\u0631 \u0637\u0627\u0644\u0628\u064b\u0627 \u0646\u0634\u0637\u064b\u0627 \u0648\u0645\u0642\u0631\u0631\u064b\u0627 \u0645\u0646\u0634\u0648\u0631\u064b\u0627 \u0648\u0645\u0641\u062a\u0648\u062d\u064b\u0627 \u0648\u0634\u0639\u0628\u0629\u064b \u0645\u0646 \u0643\u0644 \u0646\u0648\u0639 \u0645\u0637\u0644\u0648\u0628.')}</p></div><button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold">{t('Close', '\u0625\u063a\u0644\u0627\u0642')}</button></div>
+        {optionsLoading && <p role="status" className="text-xs text-[#6E645D]">{t('Loading students and open offerings...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0637\u0644\u0627\u0628 \u0648\u0627\u0644\u0645\u0642\u0631\u0631\u0627\u062a \u0627\u0644\u0645\u062a\u0627\u062d\u0629...')}</p>}
+        {optionsError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{optionsError}</p>}
+        {options && <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-bold text-[#514740]">{t('Student', '\u0627\u0644\u0637\u0627\u0644\u0628')}
+              <select required value={studentId} onChange={(event) => setStudentId(event.target.value)} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm"><option value="">{t('Choose a student', '\u0627\u062e\u062a\u0631 \u0637\u0627\u0644\u0628\u064b\u0627')}</option>{options.students.map((student) => <option key={student.id} value={student.id}>{student.name}{student.institutionalId ? ` ? ${student.institutionalId}` : ''}</option>)}</select>
+            </label>
+            <label className="text-xs font-bold text-[#514740]">{t('Published offering', '\u0627\u0644\u0645\u0642\u0631\u0631 \u0627\u0644\u0645\u0646\u0634\u0648\u0631')}
+              <select required value={offeringId} onChange={(event) => handleOfferingChange(event.target.value)} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm"><option value="">{t('Choose an offering', '\u0627\u062e\u062a\u0631 \u0645\u0642\u0631\u0631\u064b\u0627')}</option>{options.offerings.map((offering) => <option key={offering.id} value={offering.id}>{offering.courseCode} ? {offering.courseTitle} ? {offering.term} ? {offering.creditHours} {t('credits', '\u0633\u0627\u0639\u0627\u062a')}</option>)}</select>
+            </label>
+          </div>
+          {selectedOffering ? <div className="space-y-3 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-4">
+            <p className="text-xs font-bold text-[#302521]">{selectedOffering.courseCode} ? {selectedOffering.courseTitle} ? {selectedOffering.creditHours} {t('credit hours', '\u0633\u0627\u0639\u0627\u062a')}</p>
+            {sectionKinds.map((kind) => <label key={kind} className="block text-xs font-bold capitalize text-[#514740]">{t(kind === 'lecture' ? 'Lecture section' : kind === 'lab' ? 'Lab section' : 'Tutorial section', kind === 'lecture' ? '\u0634\u0639\u0628\u0629 \u0645\u062d\u0627\u0636\u0631\u0629' : kind === 'lab' ? '\u0634\u0639\u0628\u0629 \u0645\u0639\u0645\u0644' : '\u0634\u0639\u0628\u0629 \u0633\u0643\u0634\u0646')}
+              <select required value={sectionIds[kind] || ''} onChange={(event) => setSectionIds((current) => ({ ...current, [kind]: event.target.value }))} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-white px-3 py-2.5 text-sm"><option value="">{t('Choose a section', '\u0627\u062e\u062a\u0631 \u0634\u0639\u0628\u0629')}</option>{selectedOffering.sections.filter((section) => section.kind === kind).map((section) => <option key={section.id} value={section.id} disabled={section.available !== null && section.available < 1}>{section.code} ? {section.available === null ? t('Unlimited seats', '\u0645\u0642\u0627\u0639\u062f \u063a\u064a\u0631 \u0645\u062d\u062f\u0648\u062f\u0629') : `${section.available} ${t('seats available', '\u0645\u0642\u0639\u062f \u0645\u062a\u0627\u062d')}`}</option>)}</select>
+              {sectionIds[kind] ? <p className="mt-1 text-[10px] font-normal text-[#6E645D]">{selectedOffering.sections.find((section) => section.id === sectionIds[kind])?.meetings.map((meeting) => `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][meeting.dayOfWeek]} ${meeting.startsAt.slice(0,5)}-${meeting.endsAt.slice(0,5)}`).join(' ? ') || t('No meeting time published', '\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0648\u0639\u062f \u0645\u0646\u0634\u0648\u0631')}</p> : null}
+            </label>)}
+            <p className="text-[10px] leading-5 text-[#8A8178]">{t('The server validates active student status, programme eligibility, prerequisites, term credit limits, section capacity and timetable clashes. Full sections cannot be added to the waitlist from this workflow.', '\u064a\u062a\u062d\u0642\u0642 \u0627\u0644\u062e\u0627\u062f\u0645 \u0645\u0646 \u0646\u0634\u0627\u0637 \u0627\u0644\u0637\u0627\u0644\u0628 \u0648\u0623\u0647\u0644\u064a\u0629 \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062c \u0648\u0627\u0644\u0645\u062a\u0637\u0644\u0628\u0627\u062a \u0627\u0644\u0633\u0627\u0628\u0642\u0629 \u0648\u062d\u062f \u0627\u0644\u0633\u0627\u0639\u0627\u062a \u0648\u0633\u0639\u0629 \u0627\u0644\u0634\u0639\u0628\u0629 \u0648\u062a\u0639\u0627\u0631\u0636 \u0627\u0644\u0645\u0648\u0627\u0639\u064a\u062f. \u0644\u0627 \u064a\u0645\u0643\u0646 \u0625\u0636\u0627\u0641\u0629 \u0627\u0644\u0634\u0639\u0628 \u0627\u0644\u0645\u0643\u062a\u0645\u0644\u0629 \u0625\u0644\u0649 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0627\u0646\u062a\u0638\u0627\u0631 \u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0645\u0633\u0627\u0631.')}</p>
+          </div> : null}
+          {options.offerings.length === 0 && <p className="text-xs text-[#6E645D]">{t('There are no published offerings with an open registration window.', '\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0642\u0631\u0631\u0627\u062a \u0645\u0646\u0634\u0648\u0631\u0629 \u0628\u0646\u0627\u0641\u0630\u0629 \u062a\u0633\u062c\u064a\u0644 \u0645\u0641\u062a\u0648\u062d\u0629.')}</p>}
+          <button type="submit" disabled={creating || optionsLoading || !studentId || !selectedOffering || sectionKinds.length !== selectedSectionIds.length} className="rounded-xl bg-[#B81104] px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">{creating ? t('Creating enrolment...', '\u062c\u0627\u0631\u064d \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u062a\u0633\u062c\u064a\u0644...') : t('Create enrolment', '\u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u062a\u0633\u062c\u064a\u0644')}</button>
+        </>}
+      </form> : null}
       <div className="cohort-card space-y-4 rounded-2xl p-5">
         <div className="flex flex-wrap gap-2">{filters.map((item) => <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)} className={`rounded-full border px-3 py-1.5 text-[11px] font-bold ${filter === item.id ? 'border-[#B81104] bg-[#FFFACD] text-[#B81104]' : 'border-[#E8E3D9] bg-white text-[#6E645D]'}`}>{item.label}</button>)}</div>
         {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}

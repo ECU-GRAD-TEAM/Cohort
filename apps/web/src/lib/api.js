@@ -82,6 +82,8 @@ export function createApi(getToken, onUnauthorized) {
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
     adminDirectory: () => request('GET', '/admin/directory'),
     adminEnrollments: () => request('GET', '/admin/enrollments'),
+    adminEnrollmentOptions: () => request('GET', '/admin/enrollment-options'),
+    createAdminEnrollment: (input) => request('POST', '/admin/enrollments', null, input),
     tenantSettings: () => request('GET', '/admin/tenant-settings'),
     adminSupportTickets: () => request('GET', '/admin/support-tickets'),
     mySupportTickets: () => request('GET', '/me/support-tickets'),
