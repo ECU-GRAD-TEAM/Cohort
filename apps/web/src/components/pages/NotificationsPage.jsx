@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff, CheckCheck, ExternalLink, Moon, Settings, ShieldAlert } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -20,14 +20,33 @@ export function NotificationsPage() {
   const [filter, setFilter] = useState('all');
   const [emergencyAlerts, setEmergencyAlerts] = useState([]);
   const [acknowledging, setAcknowledging] = useState('');
+  const [desktopPermission, setDesktopPermission] = useState(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+  const seenEmergencyIds = useRef(new Set());
 
   useEffect(() => {
     let active = true;
-    const load = () => api.emergencyAlerts().then((rows) => { if (active) setEmergencyAlerts(rows); }).catch((error) => { if (active) showToast(error?.message || t('Emergency alerts could not be loaded.', 'Emergency alerts could not be loaded.')); });
+    const load = () => api.emergencyAlerts().then((rows) => {
+      if (!active) return;
+      const activeRows = rows.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now()));
+      if (seenEmergencyIds.current.size && desktopPermission === 'granted' && prefs?.pushAlerts !== false) {
+        activeRows.filter((alert) => !seenEmergencyIds.current.has(alert.id)).forEach((alert) => {
+          try { new Notification(alert.title, { body: alert.body, tag: `cohort-emergency-${alert.id}`, requireInteraction: true }); } catch { /* Browser notifications are an optional enhancement. */ }
+        });
+      }
+      seenEmergencyIds.current = new Set(activeRows.map((alert) => alert.id));
+      setEmergencyAlerts(rows);
+    }).catch((error) => { if (active) showToast(error?.message || t('Emergency alerts could not be loaded.', 'Emergency alerts could not be loaded.')); });
     load();
     const timer = window.setInterval(load, 30000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [api, showToast, t]);
+  }, [api, desktopPermission, prefs?.pushAlerts, showToast, t]);
+
+  async function enableDesktopAlerts() {
+    if (typeof Notification === 'undefined') { setDesktopPermission('unsupported'); return; }
+    const permission = await Notification.requestPermission();
+    setDesktopPermission(permission);
+    if (permission === 'granted') showToast(t('Desktop emergency alerts enabled while Cohort is open.', '?? ????? ??????? ??? ?????? ????? ??? ??????.'));
+  }
 
   async function acknowledgeEmergency(id) {
     setAcknowledging(id);
@@ -141,6 +160,7 @@ export function NotificationsPage() {
             <Settings className="w-3.5 h-3.5 text-[#B81104]" aria-hidden="true" />
             <span>{t('Preferences', 'التفضيلات')}</span>
           </button>
+          {desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DCCF] bg-white px-3.5 py-2 text-xs font-bold text-[#1A1715]">{t('Enable desktop alerts','????? ??????? ??? ??????')}</button> : null}
           <button
             type="button"
             onClick={markAllNotificationsRead}
@@ -214,7 +234,7 @@ export function NotificationsPage() {
 
       {emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).length > 0 ? (
         <section aria-labelledby="emergency-alerts-heading" className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 sm:p-5">
-          <div className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-red-700"/><h2 id="emergency-alerts-heading" className="font-extrabold text-red-900">{t('Active emergency alerts', '??????? ??????? ??????')}</h2></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-red-700"/><h2 id="emergency-alerts-heading" className="font-extrabold text-red-900">{t('Active emergency alerts', '??????? ??????? ??????')}</h2></div>{desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-bold text-red-800">{t('Enable desktop alerts','????? ??????? ??? ??????')}</button> : desktopPermission === 'granted' ? <span className="text-xs font-semibold text-emerald-700">{t('Desktop alerts enabled','??????? ??? ?????? ?????')}</span> : null}</div>
           <div className="mt-3 space-y-3">{emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).map((alert) => (
             <article key={alert.id} className="rounded-xl border border-red-200 bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-bold text-red-900">{alert.title}</p><span className="rounded-full bg-red-100 px-2 py-1 text-[11px] font-bold uppercase text-red-800">{alert.severity}</span></div>

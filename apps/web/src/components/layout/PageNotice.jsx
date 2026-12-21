@@ -53,7 +53,7 @@ const PAGE_NOTES = {
   'lost-found': { kind: 'live', en: 'Lost and found reports are stored in university records. Members can contact reporters through secure messages, submit ownership claims, withdraw pending claims and review or decide claims on their own found-item reports.', ar: 'Lost and found reports are stored in university records. Members can contact reporters through secure messages, submit ownership claims, withdraw pending claims and review or decide claims on their own found-item reports.' },
   notifications: {
     kind: 'mixed',
-    en: 'University notifications and read status are server-synchronized. Notification and display preferences are saved to your account; seeded/demo notification entries may also appear.',
+    en: 'University announcements, event publications, survey releases, emergency alerts and read status are server-synchronized. Preferences are saved to your account. Desktop emergency notifications work while the app is open; external email/SMS/push delivery still requires provider credentials.',
     ar: 'تُحمّل إشعارات الجامعة من الخادم وتُزامن حالة القراءة. وقد تظهر أيضًا بعض الإشعارات التجريبية وتفضيلات الإشعارات المحفوظة محليًا.',
   },
   registration: {
