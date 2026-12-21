@@ -29,6 +29,9 @@ export function AdminDirectoryPage() {
   const [directoryError, setDirectoryError] = useState('');
   const [availableRoles, setAvailableRoles] = useState([]);
   const [faculties, setFaculties] = useState([]);
+  const [academicCourses, setAcademicCourses] = useState([]);
+  const [courseDepartmentId, setCourseDepartmentId] = useState('');
+  const [courseFacultyId, setCourseFacultyId] = useState('');
   const [structureStatus, setStructureStatus] = useState('loading');
   const [structureError, setStructureError] = useState('');
   const [selectedRoleId, setSelectedRoleId] = useState('');
@@ -54,6 +57,7 @@ export function AdminDirectoryPage() {
     api.adminAcademicStructure().then((result) => {
       if (!active) return;
       setFaculties(result.faculties || []);
+      setAcademicCourses(result.courses || []);
       setData((previous) => ({ ...previous, departments: result.departments || [] }));
       setStructureStatus('ready'); setStructureError('');
     }).catch((error) => {
@@ -362,31 +366,25 @@ export function AdminDirectoryPage() {
     setCourseError('');
     if (c) {
       setEditingCourseId(c.id);
-      setCourseCode(c.id);
-      setCourseName(c.name);
-      setCourseNameAr(c.nameAr || c.name);
-      setCourseCredits(c.credits || 3);
-      setCoursePrereq(c.prerequisite || '');
-      setCourseTeacher(c.teacher || 'Dr. Michael Tan');
-      setCourseTa(c.ta || 'Eng. Kareem Adel');
-      setCourseEnrolled(c.enrolled || 0);
-      setCourseCapacity(c.capacity || 45);
+      setCourseCode(c.code);
+      setCourseName(c.title);
+      setCourseNameAr(c.title);
+      setCourseCredits(c.creditHours || 3);
+      setCourseDepartmentId(c.departmentId || '');
+      setCourseFacultyId(c.facultyId || '');
     } else {
       setEditingCourseId(null);
       setCourseCode('');
       setCourseName('');
       setCourseNameAr('');
       setCourseCredits(3);
-      setCoursePrereq('CS201');
-      setCourseTeacher('Dr. Michael Tan');
-      setCourseTa('Eng. Kareem Adel');
-      setCourseEnrolled(0);
-      setCourseCapacity(45);
+      setCourseDepartmentId(departments[0]?.id || '');
+      setCourseFacultyId('');
     }
     setCourseDrawerOpen(true);
   };
 
-  const handleSaveCourse = (e) => {
+  const handleSaveCourseLegacy = (e) => {
     e.preventDefault();
     const cleanCode = courseCode.trim().toUpperCase();
     if (!cleanCode || !courseName.trim()) {
@@ -482,6 +480,29 @@ export function AdminDirectoryPage() {
     );
     setCourseDrawerOpen(false);
     showToast(t(`Saved course ${cleanCode}.`, `تم حفظ المقرر ${cleanCode}.`));
+  };
+
+  const handleSaveCourse = async (e) => {
+    e.preventDefault();
+    const cleanCode = courseCode.trim().toUpperCase();
+    if (!cleanCode || !courseName.trim() || (Boolean(courseDepartmentId) === Boolean(courseFacultyId))) {
+      setCourseError(t('Course code, title and exactly one academic owner are required.', 'رمز المقرر واسمه وتحديد جهة أكاديمية واحدة مطلوبة.'));
+      return;
+    }
+    try {
+      const input = { code: cleanCode, title: courseName.trim(), creditHours: Number(courseCredits), departmentId: courseDepartmentId || null, facultyId: courseFacultyId || null };
+      if (editingCourseId) await api.updateAdminCourse(editingCourseId, input);
+      else await api.createAdminCourse(input);
+      const refreshed = await api.adminAcademicStructure();
+      setFaculties(refreshed.faculties || []);
+      setAcademicCourses(refreshed.courses || []);
+      setData((previous) => ({ ...previous, departments: refreshed.departments || [] }));
+      logAudit(editingCourseId ? 'Academic Course Updated' : 'Academic Course Created', cleanCode, input.title);
+      setCourseDrawerOpen(false);
+      showToast(t(`Saved course ${cleanCode}.`, `تم حفظ المقرر ${cleanCode}.`));
+    } catch (error) {
+      setCourseError(error?.message || t('Course could not be saved.', 'تعذر حفظ المقرر.'));
+    }
   };
 
   return (
@@ -802,8 +823,8 @@ export function AdminDirectoryPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[#6E645D]">
               {t(
-                'Capacity changes and new offerings sync live with Student Course Registration and Faculty workspaces.',
-                'تنعكس تعديلات السعة والمقررات الجديدة فوراً في بوابة التسجيل ومساحات التدريس.'
+                'Course catalogue records are stored in the university database and scoped to the owning department or faculty.',
+                'تُحفظ بيانات المقررات في قاعدة الجامعة وترتبط بالقسم أو الكلية المالكة.'
               )}
             </p>
             <button
@@ -812,7 +833,7 @@ export function AdminDirectoryPage() {
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>{t('Add Course Offering', 'إضافة مقرر دراسي')}</span>
+              <span>{t('Add Academic Course', 'إضافة مقرر أكاديمي')}</span>
             </button>
           </div>
           <div className="cohort-card overflow-hidden">
@@ -821,54 +842,26 @@ export function AdminDirectoryPage() {
                 <thead>
                   <tr className="h-[44px] border-b border-[#E8E3D9] bg-[#FCFBF6] text-[11px] font-bold text-[#6E645D]">
                     <th className="px-4 text-start">{t('Course', 'المقرر')}</th>
-                    <th className="px-3 text-start">{t('Lecturer & TA', 'المحاضر والمعيد')}</th>
+                    <th className="px-3 text-start">{t('Academic Owner', 'الجهة الأكاديمية')}</th>
                     <th className="px-3 text-center">{t('Credits', 'الساعات')}</th>
-                    <th className="px-3 text-start">{t('Prerequisite', 'المتطلب')}</th>
-                    <th className="px-3 text-end">{t('Seats (Enrolled / Cap)', 'المقاعد')}</th>
+                    <th className="px-3 text-start">{t('Level', 'المستوى')}</th>
+                    <th className="px-3 text-end">{t('Status', 'الحالة')}</th>
                     <th className="px-4 text-end">{t('Actions', 'إجراءات')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E3D9]">
-                  {courses.map((c) => {
-                    const fillPct = c.capacity ? Math.round((c.enrolled / c.capacity) * 100) : 0;
-                    return (
-                      <tr key={c.id} className="h-[52px] hover:bg-[#FCFBF6]">
-                        <td className="px-4 py-2.5 font-bold text-[#302521]">
-                          {c.id} · {lang === 'ar' ? c.nameAr : c.name}
-                        </td>
-                        <td className="px-3 py-2.5 text-xs text-[#6E645D]">
-                          {c.teacher} · {c.ta}
-                        </td>
-                        <td className="px-3 py-2.5 text-center tabular-nums font-semibold">
-                          {c.credits}
-                        </td>
-                        <td className="px-3 py-2.5 text-xs font-semibold text-[#960D03]">
-                          {c.prerequisite || t('None', 'لا يوجد')}
-                        </td>
-                        <td className="px-3 py-2.5 text-end tabular-nums text-xs font-bold text-[#302521]">
-                          {c.enrolled} / {c.capacity} ({fillPct}%)
-                        </td>
-                        <td className="px-4 py-2.5 text-end">
-                          <div className="inline-flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openCourseEditor(c)}
-                              className="rounded-lg border border-[#E8E3D9] bg-white px-2.5 py-1 text-xs font-bold text-[#B81104] hover:border-[#B81104]"
-                            >
-                              {t('Edit Cap', 'تعديل')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('registration')}
-                              className="rounded-lg bg-[#FFFACD] px-2.5 py-1 text-xs font-bold text-[#960D03]"
-                            >
-                              {t('Enrolments', 'التسجيل')}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {academicCourses.map((c) => (
+                    <tr key={c.id} className="h-[52px] hover:bg-[#FCFBF6]">
+                      <td className="px-4 py-2.5 font-bold text-[#302521]">{c.code} · {c.title}</td>
+                      <td className="px-3 py-2.5 text-xs text-[#6E645D]">{c.owner}</td>
+                      <td className="px-3 py-2.5 text-center tabular-nums font-semibold">{c.creditHours}</td>
+                      <td className="px-3 py-2.5 text-xs font-semibold text-[#960D03]">{c.level ? t('Level', 'المستوى') + ' ' + c.level : t('Not set', 'غير محدد')}</td>
+                      <td className="px-3 py-2.5 text-end text-xs font-bold text-[#302521]">{c.active ? t('Active', 'نشط') : t('Inactive', 'غير نشط')}</td>
+                      <td className="px-4 py-2.5 text-end">
+                        <button type="button" onClick={() => openCourseEditor(c)} className="rounded-lg border border-[#E8E3D9] bg-white px-2.5 py-1 text-xs font-bold text-[#B81104] hover:border-[#B81104]">{t('Edit course', 'تعديل المقرر')}</button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -1137,8 +1130,8 @@ export function AdminDirectoryPage() {
       <AdminSlideOver
         open={courseDrawerOpen}
         onClose={() => setCourseDrawerOpen(false)}
-        title={editingCourseId ? t(`Edit ${courseCode}`, `تعديل ${courseCode}`) : t('Add Course Offering', 'إضافة مقرر دراسي')}
-        subtitle={t('Validates seat capacity and prerequisite cycles.', 'يتحقق من سعة القاعات وعدم وجود تعارض في المتطلب السابق.')}
+        title={editingCourseId ? t(`Edit ${courseCode}`, `تعديل ${courseCode}`) : t('Add Academic Course', 'إضافة مقرر أكاديمي')}
+        subtitle={t('Create or update a persistent course catalogue record.', 'إنشاء أو تحديث سجل مقرر أكاديمي دائم.')}
       >
         <form onSubmit={handleSaveCourse} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1167,55 +1160,16 @@ export function AdminDirectoryPage() {
             placeholder={t('Course Name (EN)', 'اسم المقرر (إنجليزي)')}
             className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
           />
-          <input
-            type="text"
-            value={courseNameAr}
-            onChange={(e) => setCourseNameAr(e.target.value)}
-            placeholder={t('Course Name (AR)', 'اسم المقرر (عربي)')}
-            className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-          />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <input
-              type="text"
-              value={courseTeacher}
-              onChange={(e) => setCourseTeacher(e.target.value)}
-              placeholder={t('Lecturer', 'المحاضر')}
-              className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-            />
-            <input
-              type="text"
-              value={coursePrereq}
-              onChange={(e) => setCoursePrereq(e.target.value)}
-              placeholder={t('Prerequisite Code', 'المتطلب السابق')}
-              className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-bold text-[#6E645D] mb-1">
-                {t('Enrolled', 'المسجلون')}
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={courseEnrolled}
-                onChange={(e) => setCourseEnrolled(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-[#6E645D] mb-1">
-                {t('Seat Capacity', 'السعة القصوى')}
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={courseCapacity}
-                onChange={(e) => setCourseCapacity(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs tabular-nums"
-              />
-            </div>
-          </div>
+          <select value={courseDepartmentId} onChange={(e) => { setCourseDepartmentId(e.target.value); if (e.target.value) setCourseFacultyId(''); }} required className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs">
+            <option value="">{t('Select owning department', 'اختر القسم الأكاديمي')}</option>
+            {departments.map((department) => <option key={department.id} value={department.id}>{department.code} · {department.name}</option>)}
+          </select>
+          <select value={courseFacultyId} onChange={(e) => { setCourseFacultyId(e.target.value); if (e.target.value) setCourseDepartmentId(''); }} className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs">
+            <option value="">{t('Or select a faculty owner', 'أو اختر كلية مالكة')}</option>
+            {faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{faculty.code} · {faculty.name}</option>)}
+          </select>
+
+
           {courseError ? (
             <p role="alert" className="rounded-xl bg-[#FFE9E5] px-3 py-2 text-xs font-semibold text-[#9E1C0E]">
               {courseError}

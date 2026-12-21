@@ -84,6 +84,8 @@ export function createApi(getToken, onUnauthorized) {
     adminAcademicStructure: () => request('GET', '/admin/academic-structure'),
     createAdminDepartment: (input) => request('POST', '/admin/departments', null, input),
     updateAdminDepartment: (id, input) => request('PATCH', '/admin/departments/' + encodeURIComponent(id), null, input),
+    createAdminCourse: (input) => request('POST', '/admin/courses', null, input),
+    updateAdminCourse: (id, input) => request('PATCH', '/admin/courses/' + encodeURIComponent(id), null, input),
     createAdminFaculty: (input) => request('POST', '/admin/faculties', null, input),
     updateAdminFaculty: (id, input) => request('PATCH', '/admin/faculties/' + encodeURIComponent(id), null, input),
     adminRoles: () => request('GET', '/admin/roles'),

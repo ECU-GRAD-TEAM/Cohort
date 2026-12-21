@@ -28,6 +28,24 @@ it("validates department payloads before database access", async () => {
   expect(response.statusCode).toBe(400);
 });
 
+it("requires authentication to create an academic course", async () => {
+  const response = await t.app.inject({
+    method: "POST", url: "/admin/courses",
+    payload: { code: "CS401", title: "Algorithms", creditHours: 3, departmentId: "00000000-0000-4000-8000-000000000001", facultyId: null },
+  });
+  expect(response.statusCode).toBe(401);
+});
+
+it("requires exactly one academic owner for a course before database access", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({
+    method: "POST", url: "/admin/courses",
+    headers: { authorization: `Bearer ${token}` },
+    payload: { code: "CS401", title: "Algorithms", creditHours: 3, departmentId: null, facultyId: null },
+  });
+  expect(response.statusCode).toBe(400);
+});
+
 it("validates faculty identifiers before database access", async () => {
   const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
   const response = await t.app.inject({
