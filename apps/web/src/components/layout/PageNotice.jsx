@@ -21,9 +21,9 @@ const PAGE_NOTES = {
     ar: 'محاضراتك الأسبوعية بيانات حقيقية. تقويم الشهر للمواعيد النهائية والحجوزات بيانات تجريبية حاليًا.',
   },
   assistant: {
-    kind: 'mixed',
-    en: 'General and course questions go to the Cohort assistant, and those conversations are saved to your account. Answers in the Materials, Assignments, Exams and People modes are sample data for now.',
-    ar: 'الأسئلة العامة وأسئلة المقررات تذهب إلى مساعد Cohort، وتُحفظ هذه المحادثات في حسابك. إجابات أوضاع المواد والتكليفات والاختبارات والأشخاص بيانات تجريبية حاليًا.',
+    kind: 'live',
+    en: 'All assistant modes use the authenticated Cohort AI service, with role-scoped university records, supported document attachments and saved conversations. University policy can disable student access or lock it during assigned active examinations.',
+    ar: 'تستخدم جميع أوضاع المساعد خدمة Cohort AI الموثقة، مع سجلات جامعية محددة حسب الصلاحيات ومرفقات مدعومة ومحادثات محفوظة. ويمكن لسياسة الجامعة إيقاف وصول الطلاب أو قفله أثناء الاختبارات النشطة المسندة إليهم.',
   },
   profile: {
     kind: 'mixed',
@@ -56,6 +56,11 @@ const PAGE_NOTES = {
     en: 'University notifications are loaded from the server and read status is synchronized. Some seeded/demo notification entries and local notification preferences may also appear.',
     ar: 'تُحمّل إشعارات الجامعة من الخادم وتُزامن حالة القراءة. وقد تظهر أيضًا بعض الإشعارات التجريبية وتفضيلات الإشعارات المحفوظة محليًا.',
   },
+  registration: {
+    kind: 'mixed',
+    en: 'Student registration and registrar enrolment creation, drop and withdrawal actions use university records. Waitlist promotion and advisor-specific approval workflows are not yet connected.',
+    ar: 'يستخدم تسجيل الطلاب وإنشاء التسجيلات لدى المسجل وإجراءات الحذف والانسحاب سجلات الجامعة. لم تُربط بعد ترقية قوائم الانتظار ومسارات موافقة المرشد الأكاديمي.',
+  },
   support: {
     kind: 'live',
     en: 'Support requests, ticket history and replies are submitted to and retrieved from the university service. Staff ticket handling is connected.',
@@ -63,23 +68,33 @@ const PAGE_NOTES = {
   },
   'admin-directory': {
     kind: 'mixed',
-    en: 'University directory, academic structure and role assignments are connected. Manual account creation, CSV import and several profile/lifecycle edits currently update local demo state rather than provisioning university accounts.',
-    ar: 'دليل الجامعة والهيكل الأكاديمي وتعيين الأدوار متصلة. لكن إنشاء الحسابات يدويًا واستيراد CSV وبعض تعديلات الملف والحالة تحدّث بيانات تجريبية محلية بدلًا من إنشاء حسابات جامعية.',
+    en: 'The university directory, academic structure, role assignments and account lifecycle changes are saved through university services. New identity creation and CSV invitation imports remain unavailable until the authorized identity invitation service is configured.',
+    ar: 'دليل الجامعة والهيكل الأكاديمي وتعيين الأدوار وتغييرات حالة الحسابات محفوظة عبر خدمات الجامعة. يظل إنشاء هويات جديدة واستيراد دعوات CSV غير متاحين حتى إعداد خدمة دعوات الهوية المعتمدة.',
   },
   'admin-governance': {
     kind: 'mixed',
-    en: 'Petition and support-ticket queues, ticket replies, announcements and university settings use connected services. Regulations, AI-governance controls, audit entries and some assignment actions still use local state and are not persisted as institutional policy records.',
-    ar: 'تستخدم قوائم الالتماسات وتذاكر الدعم والردود والإعلانات وإعدادات الجامعة خدمات متصلة. لكن اللوائح وضوابط حوكمة الذكاء الاصطناعي وسجلات التدقيق وبعض إجراءات الإسناد لا تزال محلية ولا تُحفظ كسجلات سياسات مؤسسية.',
+    en: 'Petition and support queues, replies, announcements, university settings, AI governance policy, the policy register and the append-only audit trail are server-backed. Policy-register entries are not automatically ingested into AI document retrieval; AI cost metering and the executive AI assistant are not available yet.',
+    ar: 'تُحفظ قوائم الالتماسات والدعم والردود والإعلانات وإعدادات الجامعة وسياسة حوكمة الذكاء الاصطناعي وسجل السياسات وسجل التدقيق على الخادم. لا تُفهرس اللوائح تلقائيًا ضمن استرجاع مستندات الذكاء الاصطناعي، وقياس استخدام الذكاء الاصطناعي غير متصل بسقف الميزانية، ومساعد الإدارة التنفيذي غير متاح بعد.',
   },
 };
-// Advisor approvals are still sample data; a student's registration page is live.
-const STAFF_NOTES = { registration: { kind: 'preview' } };
-// These administrator-only views remain sample data; connected administrative workflows are described separately in PAGE_NOTES.
+// The administrator's course route opens the connected academic catalogue.
+const STAFF_NOTES = {};
 const ADMIN_NOTES = {
-  dashboard: { kind: 'preview' },
-  courses: { kind: 'preview' },
-  schedule: { kind: 'preview' },
-  registration: { kind: 'preview' },
+  dashboard: {
+    kind: 'live',
+    en: 'The administrator dashboard aggregates live university directory, academic structure, enrolment, petition and support-ticket records. Policy settings and the policy register are server-backed; AI usage cost metering is not connected.',
+    ar: 'تعرض لوحة الإدارة ملخصات مباشرة لدليل الجامعة والهيكل الأكاديمي والتسجيل والالتماسات وتذاكر الدعم. كما تُحفظ إعدادات السياسات وسجلها على الخادم، بينما لا يتوفر قياس تكلفة استخدام الذكاء الاصطناعي.',
+  },
+  courses: {
+    kind: 'live',
+    en: 'The administrator course catalogue, faculties, departments, course records and offering capacity summaries are loaded from university services. Teaching materials and assessment content are managed in their dedicated workflows.',
+    ar: 'يُحمّل دليل المقررات والكليات والأقسام وسجلات المقررات وملخصات سعة الشعب للمسؤول من خدمات الجامعة. وتُدار المواد التعليمية والتقييمات ضمن مساراتها المخصصة.',
+  },
+  schedule: {
+    kind: 'live',
+    en: 'Student and staff timetables use university records. The administrator master timetable is loaded from section meetings, rooms, terms and course coordinators; the administrator view is read-only.',
+    ar: 'تستخدم جداول الطلاب والموظفين سجلات الجامعة. ويُحمّل الجدول العام للمسؤول من اجتماعات الشعب والقاعات والفصول ومنسقي المقررات، وتكون شاشة المسؤول للعرض فقط.',
+  },
 };
 
 const PREVIEW_TEXT = {

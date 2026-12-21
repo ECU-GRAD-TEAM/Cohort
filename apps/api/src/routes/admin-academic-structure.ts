@@ -26,9 +26,22 @@ export const adminAcademicStructureRoutes: FastifyPluginAsync = async (app) => {
     const faculties = await tx.$queryRaw<Array<{ id: string; code: string; name: string }>>`
       select id,code,name from public.faculties
       where tenant_id=(select private.tenant_id()) order by name`;
-    const courses = await tx.$queryRaw<Array<{ id: string; code: string; title: string; description: string | null; credit_hours: number; level: number | null; department_id: string | null; faculty_id: string | null; owner_name: string; is_active: boolean }>>`
+    const courses = await tx.$queryRaw<Array<{ id: string; code: string; title: string; description: string | null; credit_hours: number; level: number | null; department_id: string | null; faculty_id: string | null; owner_name: string; is_active: boolean; capacity: number; enrolled: number }>>`
       select c.id,c.code,c.title,c.description,c.credit_hours::float8 as credit_hours,c.level,c.department_id,c.faculty_id,
-        coalesce(d.name,f.name) as owner_name,c.is_active
+        coalesce(d.name,f.name) as owner_name,c.is_active,
+        coalesce((select sum(per_offering.capacity)::int from (
+          select o.id,min(section_capacity.total_capacity)::int as capacity
+          from public.course_offerings o
+          join (
+            select offering_id,kind,sum(capacity)::int as total_capacity
+            from public.sections where tenant_id=(select private.tenant_id()) and capacity is not null
+            group by offering_id,kind
+          ) section_capacity on section_capacity.offering_id=o.id
+          where o.course_id=c.id and o.tenant_id=c.tenant_id and o.status='published' group by o.id
+        ) per_offering),0) as capacity,
+        coalesce((select count(*)::int from public.enrollments e
+          join public.course_offerings o on o.id=e.offering_id and o.tenant_id=e.tenant_id
+          where o.course_id=c.id and o.status='published' and e.tenant_id=c.tenant_id and e.status='enrolled'),0) as enrolled
       from public.courses c
       left join public.departments d on d.id=c.department_id and d.tenant_id=c.tenant_id
       left join public.faculties f on f.id=c.faculty_id and f.tenant_id=c.tenant_id
@@ -44,7 +57,7 @@ export const adminAcademicStructureRoutes: FastifyPluginAsync = async (app) => {
       where d.tenant_id=(select private.tenant_id()) order by f.name,d.name`;
     return {
       faculties: faculties.map((f) => ({ id: f.id, code: f.code, name: f.name })),
-      courses: courses.map((c) => ({ id: c.id, code: c.code, title: c.title, description: c.description, creditHours: c.credit_hours, level: c.level, departmentId: c.department_id, facultyId: c.faculty_id, owner: c.owner_name, active: c.is_active })),
+      courses: courses.map((c) => ({ id: c.id, code: c.code, title: c.title, description: c.description, creditHours: c.credit_hours, level: c.level, departmentId: c.department_id, facultyId: c.faculty_id, owner: c.owner_name, active: c.is_active, capacity: c.capacity, enrolled: c.enrolled })),
       departments: departments.map((d) => ({ id: d.id, code: d.code, name: d.name, facultyId: d.faculty_id, faculty: d.faculty_name, activeCourses: d.active_courses, studentCount: d.student_count, status: "Active" })),
     };
   }));
@@ -120,4 +133,36 @@ export const adminAcademicStructureRoutes: FastifyPluginAsync = async (app) => {
     if (!rows[0]) throw new ApiError(404, "not_found", "Course or academic owner not found in this university.");
     return rows[0];
   }));
+
+  api.get("/admin/schedule", async (request) => request.withDb(async (tx) => {
+    await requireAcademicManager(tx);
+    const rows = await tx.$queryRaw<Array<{
+      id: string; day_of_week: number; starts_at: string; ends_at: string; meeting_type: string;
+      section_code: string; section_kind: string; course_code: string; course_title: string;
+      term_name: string; room_code: string | null; room_name: string | null;
+      building_name: string | null; instructor_name: string | null;
+    }>>`
+      select sm.id::text as id,sm.day_of_week,sm.starts_at::text as starts_at,sm.ends_at::text as ends_at,
+        sm.meeting_type,s.code as section_code,s.kind::text as section_kind,c.code as course_code,c.title as course_title,
+        t.name as term_name,r.code as room_code,r.name as room_name,b.name as building_name,
+        instructor.display_name as instructor_name
+      from public.section_meetings sm
+      join public.sections s on s.id=sm.section_id and s.tenant_id=sm.tenant_id and s.offering_id=sm.offering_id
+      join public.course_offerings o on o.id=sm.offering_id and o.tenant_id=sm.tenant_id
+      join public.courses c on c.id=o.course_id and c.tenant_id=o.tenant_id
+      join public.terms t on t.id=o.term_id and t.tenant_id=o.tenant_id
+      left join public.rooms r on r.id=sm.room_id and r.tenant_id=sm.tenant_id
+      left join public.buildings b on b.id=r.building_id and b.tenant_id=r.tenant_id
+      left join lateral (select display_name from public.directory_names(array[o.coordinator_id]) limit 1) instructor on true
+      where sm.tenant_id=(select private.tenant_id())
+      order by sm.day_of_week,sm.starts_at,c.code,s.code limit 2000`;
+    return { schedule: rows.map((row) => ({
+      id: row.id, dayOfWeek: row.day_of_week, start: row.starts_at.slice(0, 5), end: row.ends_at.slice(0, 5),
+      type: row.meeting_type, section: row.section_code, sectionKind: row.section_kind,
+      courseCode: row.course_code, courseName: row.course_title, term: row.term_name,
+      room: row.room_code, location: [row.building_name, row.room_name || row.room_code].filter(Boolean).join(' ? ') || 'Room not assigned',
+      instructor: row.instructor_name || 'Unassigned',
+    })), truncated: rows.length === 2000 };
+  }));
+
 };

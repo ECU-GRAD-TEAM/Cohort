@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -17,6 +17,17 @@ import { StatusBadge } from '../common/StatusBadge';
 import { AdminSlideOver } from '../admin/AdminSlideOver';
 import { downloadSafeCsv } from '../../utils/exportCsv';
 
+const DEFAULT_GOVERNANCE = {
+  aiGovernance: {
+    studentAssistantEnabled: true,
+    examWindowLock: true,
+    staffGradingHitl: true,
+    adminExecutiveAiEnabled: false,
+    monthlyBudgetUsd: 1200,
+    disclosureText: '',
+  },
+  regulations: [],
+};
 
 export function AdminGovernancePage() {
   const { lang, t, data, setData, showToast, logAudit, api } = useCohort();
@@ -25,6 +36,11 @@ export function AdminGovernancePage() {
   const [tenantLoading, setTenantLoading] = useState(false);
   const [tenantSaving, setTenantSaving] = useState(false);
   const [tenantError, setTenantError] = useState('');
+  const [governanceState, setGovernanceState] = useState(DEFAULT_GOVERNANCE);
+  const [governanceLoading, setGovernanceLoading] = useState(false);
+  const [governanceError, setGovernanceError] = useState('');
+  const [auditEntries, setAuditEntries] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
 
   // Tab 1: Requests & Petitions Queue
   const [queueFilter, setQueueFilter] = useState('All');
@@ -103,10 +119,44 @@ export function AdminGovernancePage() {
       setTicketError(cause?.message || t('Support tickets could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u062a\u0630\u0627\u0643\u0631 \u0627\u0644\u062f\u0639\u0645.'));
     } finally { setTicketLoading(false); }
   }, [api, t]);
-  useEffect(() => { if (activeTab === 'requests') { loadSupportTickets(); loadAdminPetitions(); } }, [activeTab, loadSupportTickets, loadAdminPetitions]);
-  const regulations = useMemo(() => data.regulations || [], [data.regulations]);
-  const aiGov = useMemo(() => data.aiGovernance || {}, [data.aiGovernance]);
-  const auditLog = useMemo(() => data.auditLog || [], [data.auditLog]);
+  const loadGovernance = useCallback(async () => {
+    setGovernanceLoading(true);
+    setGovernanceError('');
+    try {
+      const result = await api.adminGovernance();
+      const saved = result.governance || {};
+      setGovernanceState({
+        aiGovernance: { ...DEFAULT_GOVERNANCE.aiGovernance, ...(saved.aiGovernance || {}), adminExecutiveAiEnabled: false, staffGradingHitl: true },
+        regulations: Array.isArray(saved.regulations) ? saved.regulations : [],
+      });
+    } catch (cause) {
+      setGovernanceError(cause?.message || t('Governance settings could not be loaded.', 'تعذر تحميل إعدادات الحوكمة.'));
+    } finally {
+      setGovernanceLoading(false);
+    }
+  }, [api, t]);
+
+  const loadAuditLog = useCallback(async () => {
+    setAuditLoading(true);
+    setGovernanceError('');
+    try {
+      const result = await api.adminAuditLog();
+      setAuditEntries(result.entries || []);
+    } catch (cause) {
+      setGovernanceError(cause?.message || t('The institutional audit log could not be loaded.', 'تعذر تحميل سجل التدقيق المؤسسي.'));
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [api, t]);
+
+  useEffect(() => {
+    if (activeTab === 'requests') { loadSupportTickets(); loadAdminPetitions(); }
+    if (activeTab === 'regulations' || activeTab === 'ai') loadGovernance();
+    if (activeTab === 'audit') loadAuditLog();
+  }, [activeTab, loadSupportTickets, loadAdminPetitions, loadGovernance, loadAuditLog]);
+  const regulations = governanceState.regulations || [];
+  const aiGov = governanceState.aiGovernance || DEFAULT_GOVERNANCE.aiGovernance;
+  const auditLog = auditEntries;
 
   const unifiedQueue = useMemo(() => {
     const petRows = petitions.map((p) => ({
@@ -272,32 +322,41 @@ export function AdminGovernancePage() {
     }
   };
 
-  const handleToggleRagIndex = (regId) => {
-    const reg = regulations.find((r) => r.id === regId);
-    const nextIndexed = !reg?.ragIndexed;
-    setData((prev) => ({
-      ...prev,
-      regulations: prev.regulations.map((r) =>
-        r.id === regId ? { ...r, ragIndexed: nextIndexed } : r
-      ),
-    }));
-    logAudit(
-      nextIndexed ? 'Regulation Indexed for AI' : 'Regulation Removed from AI Index',
-      reg?.code || regId,
-      reg?.title || ''
-    );
-    showToast(
-      nextIndexed
-        ? t(`${reg?.code} synced into AI Assistant corpus.`, `تمت فهرسة ${reg?.code} في قاعدة المساعد الذكي.`)
-        : t(`${reg?.code} paused from AI Assistant citations.`, `تم إيقاف استشهاد المساعد الذكي بـ ${reg?.code}.`)
-    );
+  const saveGovernance = async (nextState, successMessage) => {
+    setGovernanceLoading(true);
+    setGovernanceError('');
+    try {
+      const result = await api.updateAdminGovernance(nextState);
+      const saved = result.governance || nextState;
+      setGovernanceState({
+        aiGovernance: { ...DEFAULT_GOVERNANCE.aiGovernance, ...(saved.aiGovernance || {}), adminExecutiveAiEnabled: false, staffGradingHitl: true },
+        regulations: Array.isArray(saved.regulations) ? saved.regulations : [],
+      });
+      showToast(successMessage);
+      return true;
+    } catch (cause) {
+      setGovernanceError(cause?.message || t('Governance changes could not be saved.', 'تعذر حفظ تغييرات الحوكمة.'));
+      return false;
+    } finally {
+      setGovernanceLoading(false);
+    }
   };
 
-  const handleAddRegulation = (e) => {
+  const handleToggleRegulationStatus = (regId) => {
+    const reg = regulations.find((item) => item.id === regId);
+    if (!reg) return;
+    const nextRegulations = regulations.map((item) => item.id === regId
+      ? { ...item, status: item.status === 'Published' ? 'Archived' : 'Published' }
+      : item);
+    void saveGovernance({ ...governanceState, regulations: nextRegulations },
+      t('Regulation register status saved.', 'تم حفظ حالة اللائحة في السجل.'));
+  };
+
+  const handleAddRegulation = async (e) => {
     e.preventDefault();
     if (!regTitle.trim() || !regSummary.trim()) return;
     const item = {
-      id: `regu-${Date.now()}`,
+      id: `reg-${Date.now()}`,
       code: regCode.trim().toUpperCase(),
       title: regTitle.trim(),
       titleAr: regTitleAr.trim() || regTitle.trim(),
@@ -305,32 +364,25 @@ export function AdminGovernancePage() {
       version: regVersion.trim() || 'v1.0',
       effectiveDate: new Date().toISOString().slice(0, 10),
       status: 'Published',
-      ragIndexed: true,
       summary: regSummary.trim(),
       summaryAr: regSummary.trim(),
     };
-    setData((prev) => ({
-      ...prev,
-      regulations: [item, ...(prev.regulations || [])],
-    }));
-    logAudit('Regulation Published', `${item.code} (${item.version})`, item.title);
+    const saved = await saveGovernance({ ...governanceState, regulations: [item, ...regulations] },
+      t(`Published ${item.code} to the university policy register.`, `تم نشر ${item.code} في سجل سياسات الجامعة.`));
+    if (!saved) return;
     setRegDrawerOpen(false);
     setRegTitle('');
     setRegTitleAr('');
     setRegSummary('');
-    showToast(t(`Published ${item.code} and indexed for AI.`, `تم نشر ${item.code} وفهرسته للمساعد الذكي.`));
   };
 
   const updateAiGov = (patch, auditAction) => {
-    setData((prev) => ({
-      ...prev,
-      aiGovernance: {
-        ...(prev.aiGovernance || {}),
-        ...patch,
-      },
-    }));
-    logAudit(auditAction, 'Cohort AI Policy', JSON.stringify(patch));
-    showToast(t('AI governance policy updated live.', 'تم تحديث سياسة الذكاء الاصطناعي وتطبيقها فوراً.'));
+    const nextState = {
+      ...governanceState,
+      aiGovernance: { ...aiGov, ...patch },
+      regulations,
+    };
+    void saveGovernance(nextState, t('AI governance policy saved.', 'تم حفظ سياسة حوكمة الذكاء الاصطناعي.'));
   };
 
   const filteredAudit = useMemo(() => {
@@ -371,10 +423,6 @@ export function AdminGovernancePage() {
     } finally { setTenantSaving(false); }
   };
 
-  const budgetPct = aiGov.monthlyBudgetUsd
-    ? Math.min(100, Math.round(((Number(aiGov.monthlySpendUsd) || 0) / Number(aiGov.monthlyBudgetUsd)) * 100))
-    : 0;
-
   return (
     <section className="page-enter space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -387,6 +435,9 @@ export function AdminGovernancePage() {
           </h1>
         </div>
       </div>
+
+      {governanceError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{governanceError}</p> : null}
+      {governanceLoading || auditLoading ? <p role="status" className="text-xs text-[#6E645D]">{t('Loading saved governance records?', 'جارٍ تحميل سجلات الحوكمة المحفوظة')}</p> : null}
 
       {/* Navigation Tabs */}
       <div
@@ -578,11 +629,14 @@ export function AdminGovernancePage() {
           </form>
 
           <div className="cohort-card p-5 space-y-4 lg:col-span-7">
+            <p className="rounded-lg border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-2 text-xs text-[#6E645D]">
+              {t('Policy-register records and AI governance settings are saved to this university. Publishing a register entry does not automatically ingest its full text into AI document retrieval.', 'تُحفظ اللوائح وإعدادات حوكمة الذكاء الاصطناعي في قاعدة بيانات الجامعة. نشر لائحة في السجل لا يعني فهرسة نصها تلقائيًا ضمن مستندات المساعد الذكي.')}
+            </p>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <BookOpenCheck className="h-5 w-5 text-[#B81104]" aria-hidden="true" />
                 <h2 className="text-base font-extrabold text-[#302521]">
-                  {t('Versioned University Regulations & AI Corpus', 'اللوائح الجامعية وفهرس المساعد الذكي')}
+                  {t('University Policy Register', 'اللوائح الجامعية وفهرس المساعد الذكي')}
                 </h2>
               </div>
               <button
@@ -612,17 +666,17 @@ export function AdminGovernancePage() {
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={Boolean(reg.ragIndexed)}
-                      onClick={() => handleToggleRagIndex(reg.id)}
+                      aria-checked={reg.status === 'Published'}
+                      onClick={() => handleToggleRegulationStatus(reg.id)}
                       className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
-                        reg.ragIndexed
+                        reg.status === 'Published'
                           ? 'border-[#16845B]/40 bg-[#E8F5EC] text-[#16845B]'
                           : 'border-[#E8E3D9] bg-white text-[#6E645D]'
                       }`}
                     >
-                      {reg.ragIndexed
-                        ? t('✓ Indexed for AI Assistant', '✓ مفهرسة للمساعد الذكي')
-                        : t('Paused from AI', 'موقوفة عن الذكاء')}
+                      {reg.status === 'Published'
+                        ? t('✓ Published', '✓ مفهرسة للمساعد الذكي')
+                        : t('Archived', 'موقوفة عن الذكاء')}
                     </button>
                   </div>
                   <p className="text-xs text-[#6E645D]">
@@ -666,11 +720,6 @@ export function AdminGovernancePage() {
                   title: t('Mandatory Human Review for Staff Grading', 'إلزام المراجعة البشرية لتصحيح هيئة التدريس'),
                   desc: t('Ensures all written assessment scores require instructor confirmation before publication.', 'يُلزم اعتماد عضو هيئة التدريس لجميع الدرجات المقالية قبل النشر.'),
                 },
-                {
-                  key: 'adminExecutiveAiEnabled',
-                  title: t('Admin Executive AI Insights', 'المساعد التنفيذي للإدارة الجامعية'),
-                  desc: t('Enables aggregate-only capacity, petition, and quota Q&A in Executive AI.', 'يفعل الاستعلامات التحليلية المجمعة للإدارة دون كشف محادثات خاصة.'),
-                },
               ].map((item) => {
                 const checked = Boolean(aiGov[item.key]);
                 const inputId = `aigov-${item.key}`;
@@ -692,6 +741,7 @@ export function AdminGovernancePage() {
                       aria-checked={checked}
                       aria-describedby={descId}
                       checked={checked}
+                      disabled={item.key === 'staffGradingHitl'}
                       onChange={(e) =>
                         updateAiGov({ [item.key]: e.target.checked }, `AI Toggle: ${item.key}`)
                       }
@@ -708,19 +758,9 @@ export function AdminGovernancePage() {
               <h2 className="text-base font-extrabold text-[#302521]">
                 {t('Monthly Budget & Disclosure Banner', 'الميزانية الشهرية ونص الإفصاح')}
               </h2>
-              <p className="text-xs text-[#6E645D] mt-1 tabular-nums">
-                ${aiGov.monthlySpendUsd || 0} / ${aiGov.monthlyBudgetUsd || 1200} USD ({budgetPct}%){' '}
-                · {aiGov.tokenUsedMillions || 14.8}M / {aiGov.tokenLimitMillions || 25}M tokens
+              <p className="text-xs text-[#6E645D] mt-1">
+                {t('The monthly budget threshold is saved as policy. Actual cost and token metering are not connected yet.', 'تم حفظ حد الميزانية الشهرية كسياسة. قياس التكلفة والرموز الفعلي غير متصل حتى الآن.')}
               </p>
-              <div
-                role="progressbar"
-                aria-valuenow={budgetPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#EFECE5]"
-              >
-                <div className="h-full rounded-full bg-[#16845B]" style={{ width: `${budgetPct}%` }} />
-              </div>
             </div>
 
             <div>
@@ -733,9 +773,11 @@ export function AdminGovernancePage() {
                 min={200}
                 max={10000}
                 value={aiGov.monthlyBudgetUsd || 1200}
-                onChange={(e) =>
-                  updateAiGov({ monthlyBudgetUsd: Math.max(200, Number(e.target.value) || 1200) }, 'Budget Cap Adjusted')
-                }
+                onChange={(e) => setGovernanceState((current) => ({
+                  ...current,
+                  aiGovernance: { ...(current.aiGovernance || DEFAULT_GOVERNANCE.aiGovernance), monthlyBudgetUsd: Number(e.target.value) || 200 },
+                }))}
+                onBlur={(e) => updateAiGov({ monthlyBudgetUsd: Math.max(200, Number(e.target.value) || 1200) }, 'Budget Cap Adjusted')}
                 className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold tabular-nums"
               />
             </div>
@@ -1017,7 +1059,7 @@ export function AdminGovernancePage() {
       <AdminSlideOver
         open={regDrawerOpen}
         onClose={() => setRegDrawerOpen(false)}
-        title={t('Publish & Index University Regulation', 'نشر وفهرسة لائحة جامعية')}
+        title={t('Add University Regulation to Policy Register', 'نشر وفهرسة لائحة جامعية')}
       >
         <form onSubmit={handleAddRegulation} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -1068,7 +1110,7 @@ export function AdminGovernancePage() {
             type="submit"
             className="w-full min-h-[44px] rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD]"
           >
-            {t('Publish & Index in AI Corpus', 'نشر وفهرسة اللائحة')}
+            {t('Save to University Policy Register', 'نشر وفهرسة اللائحة')}
           </button>
         </form>
       </AdminSlideOver>

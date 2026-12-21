@@ -52,9 +52,15 @@ const PAGE_MAP = {
   'admin-governance': AdminGovernancePage,
 };
 
+function AdminCoursesPage() {
+  return <AdminDirectoryPage initialTab="courses" />;
+}
+
 function CohortShell() {
-  const { page, toastMessage, prefs } = useCohort();
-  const ActivePage = PAGE_MAP[page] || DashboardPage;
+  const { page, role, toastMessage, prefs } = useCohort();
+  const ActivePage = role === 'Administrator' && page === 'courses'
+    ? AdminCoursesPage
+    : PAGE_MAP[page] || DashboardPage;
 
   return (
     <div

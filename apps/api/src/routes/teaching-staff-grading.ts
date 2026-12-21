@@ -195,7 +195,7 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
       join public.submissions sub on sub.id=sa.submission_id and sub.tenant_id=sa.tenant_id
       join public.assessments a on a.id=sub.assessment_id and a.tenant_id=sub.tenant_id
       join public.assessment_questions aq on aq.id=sa.assessment_question_id and aq.tenant_id=sa.tenant_id
-      where gs.id=\${request.params.id}::uuid
+      where gs.id=${request.params.id}::uuid
         and gs.status='pending_review'
         and gs.tenant_id=private.tenant_id()
         and private.teaches_offering(gs.offering_id)
@@ -207,8 +207,8 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
     if (request.body.status === "rejected") {
       const rejected = await tx.$queryRaw<{ id: string }[]>`
         update public.ai_grade_suggestions
-        set status='rejected', reviewed_by=\${request.user.sub}::uuid, reviewed_at=now()
-        where id=\${suggestion.id}::uuid and status='pending_review'
+        set status='rejected', reviewed_by=${request.user.sub}::uuid, reviewed_at=now()
+        where id=${suggestion.id}::uuid and status='pending_review'
         returning id
       `;
       if (!rejected[0]) throw new ApiError(409, "conflict", "This suggestion was already reviewed.");
@@ -222,8 +222,8 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
 
     const existingScore = await tx.$queryRaw<{ submission_answer_id: string }[]>`
       select submission_answer_id from public.answer_scores
-      where submission_answer_id=\${suggestion.submission_answer_id}::uuid
-        and tenant_id=\${suggestion.tenant_id}::uuid
+      where submission_answer_id=${suggestion.submission_answer_id}::uuid
+        and tenant_id=${suggestion.tenant_id}::uuid
       for update
     `;
     if (existingScore.length) {
@@ -247,7 +247,7 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
       const allowed = await tx.$queryRaw<{ id: string; max_points: number }[]>`
         select id::text as id, max_points::float8 as max_points
         from public.rubric_criteria
-        where rubric_id=\${suggestion.rubric_id}::uuid and tenant_id=\${suggestion.tenant_id}::uuid
+        where rubric_id=${suggestion.rubric_id}::uuid and tenant_id=${suggestion.tenant_id}::uuid
       `;
       const byId = new Map(allowed.map((item) => [item.id, item.max_points]));
       if (criteria.length !== allowed.length ||
@@ -260,26 +260,26 @@ export const teachingStaffGradingRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const feedback = criteria.map((item) =>
-      (item.rationale + (item.quote ? \` Evidence: "\${item.quote}"\` : "")).trim()
-    ).filter(Boolean).join("\\n");
+      (item.rationale + (item.quote ? ` Evidence: "${item.quote}"` : "")).trim()
+    ).filter(Boolean).join("\n");
     await tx.$executeRaw`
       insert into public.answer_scores
         (submission_answer_id,tenant_id,points,is_correct,source,feedback,scored_by)
-      values (\${suggestion.submission_answer_id}::uuid,\${suggestion.tenant_id}::uuid,
-        \${suggestion.total_points},null,'ai_accepted',nullif(\${feedback},''),\${request.user.sub}::uuid)
+      values (${suggestion.submission_answer_id}::uuid,${suggestion.tenant_id}::uuid,
+        ${suggestion.total_points},null,'ai_accepted',nullif(${feedback},''),${request.user.sub}::uuid)
     `;
     for (const item of criteria) {
       await tx.$executeRaw`
         insert into public.rubric_scores
           (tenant_id,submission_answer_id,criterion_id,points,comment,source,scored_by)
-        values (\${suggestion.tenant_id}::uuid,\${suggestion.submission_answer_id}::uuid,
-          \${item.id}::uuid,\${item.points},nullif(\${item.rationale},''),'ai_accepted',\${request.user.sub}::uuid)
+        values (${suggestion.tenant_id}::uuid,${suggestion.submission_answer_id}::uuid,
+          ${item.id}::uuid,${item.points},nullif(${item.rationale},''),'ai_accepted',${request.user.sub}::uuid)
       `;
     }
     const accepted = await tx.$queryRaw<{ id: string }[]>`
       update public.ai_grade_suggestions
-      set status='accepted', reviewed_by=\${request.user.sub}::uuid, reviewed_at=now()
-      where id=\${suggestion.id}::uuid and status='pending_review'
+      set status='accepted', reviewed_by=${request.user.sub}::uuid, reviewed_at=now()
+      where id=${suggestion.id}::uuid and status='pending_review'
       returning id
     `;
     if (!accepted[0]) throw new ApiError(409, "conflict", "This suggestion was already reviewed.");

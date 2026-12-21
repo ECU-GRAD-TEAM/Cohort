@@ -3,6 +3,29 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ApiError } from "../errors.ts";
 
+const GovernanceBody = z.object({
+  aiGovernance: z.object({
+    studentAssistantEnabled: z.boolean(),
+    examWindowLock: z.boolean(),
+    staffGradingHitl: z.literal(true),
+    adminExecutiveAiEnabled: z.literal(false),
+    monthlyBudgetUsd: z.number().min(200).max(10000),
+    disclosureText: z.string().max(2000),
+  }).strict(),
+  regulations: z.array(z.object({
+    id: z.string().min(1).max(80),
+    code: z.string().trim().min(2).max(40),
+    title: z.string().trim().min(2).max(200),
+    titleAr: z.string().trim().max(200),
+    category: z.string().trim().min(2).max(80),
+    version: z.string().trim().min(1).max(30),
+    effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    status: z.enum(["Published", "Archived"]),
+    summary: z.string().trim().min(8).max(5000),
+    summaryAr: z.string().trim().max(5000),
+  }).strict()).max(200),
+}).strict();
+
 const SettingsBody = z.object({
   name: z.string().trim().min(2).max(160),
   countryCode: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).nullable(),
@@ -61,5 +84,53 @@ export const tenantSettingsRoutes: FastifyPluginAsync = async (app) => {
         min_group_size,max_credits_per_term::float8 as max_credits_per_term,status::text as status`;
     if (!rows[0]) throw new ApiError(404, "not_found", "University settings were not found.");
     return { settings: mapSettings(rows[0]) };
+  }));
+
+  // The tenant JSON document stores the institution's governance register and AI policy.
+  // Updating tenants is automatically captured by the append-only audit trigger.
+  api.get("/admin/governance", async (request) => request.withDb(async (tx) => {
+    await requireTenantSettingsManager(tx);
+    const rows = await tx.$queryRaw<{ governance: unknown }[]> `
+      select coalesce(settings->'cohort_governance', '{}'::jsonb) as governance
+      from public.tenants where id=(select private.tenant_id()) limit 1`;
+    return { governance: rows[0]?.governance ?? {} };
+  }));
+
+  api.patch("/admin/governance", { schema: { body: GovernanceBody } }, async (request) =>
+    request.withDb(async (tx) => {
+      await requireTenantSettingsManager(tx);
+      const rows = await tx.$queryRaw<{ governance: unknown }[]> `
+        update public.tenants
+        set settings=jsonb_set(coalesce(settings,'{}'::jsonb),'{cohort_governance}',
+          ${JSON.stringify(request.body)}::jsonb,true),updated_at=now()
+        where id=(select private.tenant_id())
+        returning settings->'cohort_governance' as governance`;
+      if (!rows[0]) throw new ApiError(404, "not_found", "University settings were not found.");
+      return { governance: rows[0].governance };
+    })
+  );
+
+  api.get("/admin/audit-log", async (request) => request.withDb(async (tx) => {
+    const permission = await tx.$queryRaw<{ allowed: boolean }[]> `
+      select private.has_permission('audit.read') as allowed`;
+    if (!permission[0]?.allowed) throw new ApiError(403, "forbidden", "You do not have permission to read the audit log.");
+    const rows = await tx.$queryRaw<Array<{
+      id: bigint; occurred_at: Date; actor: string | null; db_role: string; action: string;
+      table_name: string | null; record_id: string | null; reason: string | null;
+      old_data: unknown; new_data: unknown;
+    }>> `
+      select a.id,a.occurred_at,coalesce(actor_name.display_name,'System') as actor,a.db_role,
+        a.action,a.table_name,a.record_id,a.reason,a.old_data,a.new_data
+      from public.audit_log a
+      left join lateral (
+        select display_name from public.directory_names(array[a.actor_id]) limit 1
+      ) actor_name on true
+      where a.tenant_id=(select private.tenant_id())
+      order by a.occurred_at desc,a.id desc limit 500`;
+    return { entries: rows.map((row) => ({
+      id: row.id.toString(), at: row.occurred_at.toISOString(), actor: row.actor || "System",
+      role: row.db_role, action: row.action, target: [row.table_name, row.record_id].filter(Boolean).join(" · "),
+      detail: row.reason || JSON.stringify(row.new_data ?? row.old_data ?? {}),
+    })) };
   }));
 };

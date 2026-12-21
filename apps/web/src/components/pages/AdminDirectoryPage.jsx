@@ -23,7 +23,7 @@ const SAMPLE_CSV = `name,email,category,department,room
 Dr. Nadia Farouk,n.farouk@cohort.edu,Academic Staff,Computer Science,Eng Bldg · Room B-225
 Youssef Adel,y.adel@cohort.edu,Student,Information Systems,Student Cohort · Level 4`;
 
-export function AdminDirectoryPage() {
+export function AdminDirectoryPage({ initialTab = 'users' } = {}) {
   const { lang, t, data, setData, showToast, logAudit, navigate, api } = useCohort();
   const [directoryStatus, setDirectoryStatus] = useState('loading');
   const [directoryError, setDirectoryError] = useState('');
@@ -98,7 +98,7 @@ export function AdminDirectoryPage() {
     finally { setRoleActionBusy(false); }
   };
 
-  const [activeTab, setActiveTab] = useState('users');
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   // Users & Roles state
   const [userQuery, setUserQuery] = useState('');
@@ -229,22 +229,18 @@ export function AdminDirectoryPage() {
     );
   };
 
-  const handleBulkLifecycle = (nextLifecycle) => {
+  const handleBulkLifecycle = async (nextLifecycle) => {
     if (!selectedUserIds.length) return;
-    setData((prev) => ({
-      ...prev,
-      directoryUsers: prev.directoryUsers.map((u) =>
-        selectedUserIds.includes(u.id) ? { ...u, lifecycle: nextLifecycle } : u
-      ),
-    }));
-    logAudit('Bulk Lifecycle Update', `${selectedUserIds.length} accounts`, `Updated lifecycle to ${nextLifecycle}.`);
-    showToast(
-      t(
-        `Updated ${selectedUserIds.length} account(s) to ${nextLifecycle}.`,
-        `تم تحديث ${selectedUserIds.length} حسابات إلى ${nextLifecycle}.`
-      )
-    );
-    setSelectedUserIds([]);
+    const status = ({ Active: 'active', Invited: 'invited', Suspended: 'suspended', Graduated: 'graduated', Archived: 'archived' })[nextLifecycle];
+    if (!status) return;
+    try {
+      await api.updateAdminUserStatuses(selectedUserIds, status);
+      await refreshDirectory();
+      showToast(t(`Updated ${selectedUserIds.length} account(s) to ${nextLifecycle}.`, `تم تحديث ${selectedUserIds.length} حسابات إلى ${nextLifecycle}.`));
+      setSelectedUserIds([]);
+    } catch (error) {
+      showToast(error?.message || t('Account lifecycle could not be updated.', 'تعذر تحديث حالة الحسابات.'));
+    }
   };
 
   const handleCreateUser = (e) => {
@@ -318,14 +314,18 @@ export function AdminDirectoryPage() {
     );
   };
 
-  const updateSingleUser = (id, patch, auditAction) => {
-    setData((prev) => ({
-      ...prev,
-      directoryUsers: prev.directoryUsers.map((u) => (u.id === id ? { ...u, ...patch } : u)),
-    }));
-    const target = users.find((u) => u.id === id);
-    logAudit(auditAction, target?.name || id, JSON.stringify(patch));
-    showToast(t('Account governance updated.', 'تم تحديث صلاحيات وحالة الحساب.'));
+  const updateSingleUser = async (id, patch, auditAction) => {
+    if (!Object.prototype.hasOwnProperty.call(patch, 'lifecycle')) return;
+    const status = ({ Active: 'active', Invited: 'invited', Suspended: 'suspended', Graduated: 'graduated', Archived: 'archived' })[patch.lifecycle];
+    if (!status) return;
+    try {
+      await api.updateAdminUserStatuses([id], status);
+      await refreshDirectory();
+      const target = users.find((u) => u.id === id);
+      showToast(t(`Updated ${target?.name || 'account'} to ${patch.lifecycle}.`, `تم تحديث حالة الحساب إلى ${patch.lifecycle}.`));
+    } catch (error) {
+      showToast(error?.message || t('Account governance could not be updated.', 'تعذر تحديث حالة الحساب.'));
+    }
   };
 
   const openFacultyEditor = (faculty = null) => {
@@ -545,7 +545,7 @@ export function AdminDirectoryPage() {
             {t('USERS, FACULTIES & COURSE CATALOG', 'الدليل والأقسام وهيكل المقررات')}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">
-            {t('Institutional Directory & Academic Structure', 'الدليل الجامعي والهيكل الأكاديمي')}
+            {activeTab === 'courses' ? t('University Course Catalogue', 'University Course Catalogue') : t('Institutional Directory & Academic Structure', 'الدليل الجامعي والهيكل الأكاديمي')}
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#6E645D]">
             {t(
@@ -701,15 +701,20 @@ export function AdminDirectoryPage() {
                   <button
                     type="button"
                     onClick={() => handleBulkLifecycle('Active')}
-                    disabled
                     className="rounded-lg bg-[#16845B] px-2.5 py-1 text-[11px] font-bold text-white"
                   >
                     {t('Set Active', 'تفعيل')}
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleBulkLifecycle('Suspended')}
+                    className="rounded-lg border border-[#E9DBA9] bg-white px-2.5 py-1 text-[11px] font-bold text-[#80540D]"
+                  >
+                    {t('Suspend', 'إيقاف')}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleBulkLifecycle('Archived')}
-                    disabled
                     className="rounded-lg border border-[#C93636]/40 bg-white px-2.5 py-1 text-[11px] font-bold text-[#C93636]"
                   >
                     {t('Archive', 'أرشفة')}
@@ -944,11 +949,10 @@ export function AdminDirectoryPage() {
                 {t('Account Lifecycle State', 'حالة الحساب في النظام')}
               </h3>
               <div className="flex flex-wrap gap-2">
-                {['Active', 'Admitted', 'Graduated', 'Archived'].map((state) => (
+                {['Active', 'Invited', 'Suspended', 'Graduated', 'Archived'].map((state) => (
                   <button
                     key={state}
                     type="button"
-                    disabled
                     onClick={() =>
                       updateSingleUser(inspectedUser.id, { lifecycle: state }, 'Lifecycle Transition')
                     }

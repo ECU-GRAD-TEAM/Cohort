@@ -7,6 +7,10 @@ import type { Tx } from "../db.ts";
 const UserParams = z.object({ id: z.string().uuid() });
 const AssignmentParams = z.object({ id: z.string().uuid(), assignmentId: z.string().uuid() });
 const AssignRoleBody = z.object({ roleId: z.string().uuid() }).strict();
+const UpdateUserStatusesBody = z.object({
+  userIds: z.array(z.string().uuid()).min(1).max(200),
+  status: z.enum(["invited", "active", "suspended", "graduated", "archived"]),
+}).strict().refine((value) => new Set(value.userIds).size === value.userIds.length, "Account IDs must be unique.");
 
 type DirectoryRow = {
   id: string; email: string; user_type: string; status: string; institutional_id: string | null;
@@ -42,13 +46,31 @@ export const adminDirectoryRoutes: FastifyPluginAsync = async (app) => {
       order by p.display_name nulls last,u.email limit 1000`;
     return { users: rows.map((row) => ({
       id: row.id, email: row.email, name: row.display_name || row.email,
-      category: row.user_type === "non_staff" ? "Student" : "Academic Staff",
+      category: row.user_type === "student" ? "Student" : row.user_type === "administrator" ? "Administrator" : "Academic Staff",
       lifecycle: row.status === "graduated" ? "Graduated" : row.status === "archived" ? "Archived" : row.status === "invited" ? "Invited" : row.status === "suspended" ? "Suspended" : "Active",
       institutionalId: row.institutional_id, department: row.department_name || "Unassigned",
       faculty: row.faculty_name || "Unassigned", roles: row.role_keys || [], roleAssignments: row.role_assignments || [],
       createdAt: row.created_at.toISOString(),
     })) };
   }));
+
+  api.patch("/admin/users/status", { schema: { body: UpdateUserStatusesBody } }, async (request) =>
+    request.withDb(async (tx) => {
+      await requireAccountManager(tx);
+      if (request.body.userIds.includes(request.user.sub) && ["suspended", "archived"].includes(request.body.status)) {
+        throw new ApiError(409, "conflict", "You cannot suspend or archive your own signed-in account.");
+      }
+      const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+        update public.users
+        set status=${request.body.status}::public.account_status,updated_at=now()
+        where tenant_id=(select private.tenant_id()) and id=any(${request.body.userIds}::uuid[])
+        returning id,status::text as status`;
+      if (rows.length !== request.body.userIds.length) {
+        throw new ApiError(404, "not_found", "One or more accounts were not found in this university.");
+      }
+      return { updated: rows.length, users: rows };
+    })
+  );
 
   api.get("/admin/roles", async (request) => request.withDb(async (tx) => {
     await requireAccountManager(tx);

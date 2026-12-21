@@ -98,6 +98,28 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
     if (!accessToken) throw new ApiError(401, "unauthorized", "Sign in to continue.");
     const normalizedMessage = request.body.message || ("Please review the attached file(s): " + request.body.attachments.map((a) => a.name).join(", "));
     const prepared = await request.withDb(async (tx) => {
+      const policyRows = await tx.$queryRaw<{ assistant_enabled: boolean; exam_window_lock: boolean }[]> `
+        select
+          coalesce((t.settings->'cohort_governance'->'aiGovernance'->>'studentAssistantEnabled')::boolean,true) as assistant_enabled,
+          coalesce((t.settings->'cohort_governance'->'aiGovernance'->>'examWindowLock')::boolean,true) as exam_window_lock
+        from public.tenants t where t.id=private.tenant_id() limit 1`;
+      const policy = policyRows[0];
+      if (policy && !policy.assistant_enabled) {
+        throw new ApiError(403, "forbidden", "The university has temporarily disabled the student AI assistant.");
+      }
+      if (policy?.exam_window_lock) {
+        const activeExam = await tx.$queryRaw<{ active: boolean }[]> `
+          select exists (
+            select 1
+            from public.exam_sessions es
+            where es.tenant_id=private.tenant_id()
+              and private.enrolled_in_offering(es.offering_id)
+              and es.starts_at<=now() and es.ends_at>now()
+          ) as active`;
+        if (activeExam[0]?.active) {
+          throw new ApiError(403, "forbidden", "The student AI assistant is unavailable during your active examination window.");
+        }
+      }
       let conversationId = request.body.conversationId;
       if (conversationId) {
         const found = await tx.$queryRaw<{id:string}[]> `select id from public.ai_conversations where id=${conversationId}::uuid and user_id=${request.user.sub}::uuid limit 1`;

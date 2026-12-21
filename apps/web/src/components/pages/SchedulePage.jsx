@@ -98,11 +98,13 @@ const EVENT_TYPE_STYLES = {
 };
 
 export function SchedulePage() {
-  const { role, lang, t, profile, data, setData, navigate, showToast, logAudit } = useCohort();
+  const { role, lang, t, profile, data, setData, navigate, showToast, logAudit, api } = useCohort();
   const isAdmin = role === 'Administrator';
   const isStaff = role === 'Academic Staff';
-  const canEditSchedule = isStaff || isAdmin;
+  const canEditSchedule = isStaff;
 
+  const [masterScheduleLoading, setMasterScheduleLoading] = useState(isAdmin);
+  const [masterScheduleError, setMasterScheduleError] = useState('');
   const [courseFilter, setCourseFilter] = useState('All');
   const [dayFilter, setDayFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
@@ -129,6 +131,37 @@ export function SchedulePage() {
   const [newLocation, setNewLocation] = useState('Room B-214');
   const [newBuildingId, setNewBuildingId] = useState('Engineering');
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let active = true;
+    setMasterScheduleLoading(true);
+    setMasterScheduleError('');
+    setData((previous) => ({ ...previous, schedule: [] }));
+    api.adminSchedule().then((result) => {
+      if (!active) return;
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      setData((previous) => ({
+        ...previous,
+        schedule: (result.schedule || []).map((item) => ({
+          id: item.id,
+          day: days[Number(item.dayOfWeek)] || `Day ${item.dayOfWeek}`,
+          start: item.start,
+          end: item.end,
+          courseCode: item.courseCode,
+          courseName: item.courseName,
+          type: String(item.type || 'session').replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+          section: item.section,
+          term: item.term,
+          location: item.location,
+          instructor: item.instructor,
+        })),
+      }));
+    }).catch((error) => {
+      if (active) setMasterScheduleError(error?.message || 'The university timetable could not be loaded.');
+    }).finally(() => { if (active) setMasterScheduleLoading(false); });
+    return () => { active = false; };
+  }, [api, isAdmin, setData]);
 
   // Role-scoped schedule: Admin sees master campus timetable; Staff sees duties & classes; Student sees student timetable
   const roleSchedule = useMemo(
@@ -457,6 +490,8 @@ export function SchedulePage() {
 
   return (
     <section className="page-enter space-y-6">
+      {isAdmin && masterScheduleError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{masterScheduleError}</p> : null}
+      {isAdmin && masterScheduleLoading ? <p role="status" className="text-xs text-[#6E645D]">Loading university timetable?</p> : null}
       <div className="no-print flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div>
           <p className="text-[11px] font-bold tracking-widest text-[#6E645D] uppercase">
