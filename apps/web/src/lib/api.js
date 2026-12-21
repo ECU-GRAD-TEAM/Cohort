@@ -184,6 +184,7 @@ export function createApi(getToken, onUnauthorized) {
     releaseTeachingAssessmentGrades: (id, input = {}) => request('POST', `/teaching/assessments/${encodeURIComponent(id)}/release-grades`, null, input),
     addTeachingAssessmentQuestion: (id, input) => request('POST', `/teaching/assessments/${encodeURIComponent(id)}/questions`, null, input),
     saveTeachingDraftGrade: (submissionId, input) => request('POST', `/teaching/submissions/${encodeURIComponent(submissionId)}/grade-draft`, null, input),
+    publishTeachingGrade: (gradeEntryId) => request('PATCH', `/teaching/grade-entries/${encodeURIComponent(gradeEntryId)}/publish`),
     teachingStaffPerformanceAnalysis: (input = {}) => request('POST', '/teaching-staff-ai/performance-analysis', null, input),
     teachingStaffSections: () => request('GET', '/teaching-staff-ai/sections'),
     teachingStaffPreparations: () => request('GET', '/teaching-staff-ai/teaching-preparations'),
