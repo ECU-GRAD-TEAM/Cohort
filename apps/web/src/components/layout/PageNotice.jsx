@@ -50,7 +50,7 @@ const PAGE_NOTES = {
     en: 'Building, room and facility records are loaded from the university database. The visual campus layout is schematic; live turn-by-turn navigation, published opening hours and complete staff-location data are not provided.',
     ar: 'تُحمّل بيانات المباني والغرف والمرافق من قاعدة بيانات الجامعة. مخطط الحرم تخطيطي؛ ولا تتوفر ملاحة مباشرة أو ساعات عمل منشورة أو بيانات مكتملة لمواقع الموظفين.',
   },
-  'lost-found': { kind: 'mixed', en: 'Reports are loaded from your university database and new reports are submitted under your signed-in account. Contact and claim-handling workflows are not yet included.', ar: 'تُحمّل البلاغات من قاعدة بيانات الجامعة وتُسجّل البلاغات الجديدة بحسابك. لم تُضف بعد إجراءات التواصل واستلام الأغراض.' },
+  'lost-found': { kind: 'live', en: 'Lost and found reports are stored in university records. Members can contact reporters through secure messages, submit ownership claims, withdraw pending claims and review or decide claims on their own found-item reports.', ar: 'Lost and found reports are stored in university records. Members can contact reporters through secure messages, submit ownership claims, withdraw pending claims and review or decide claims on their own found-item reports.' },
   notifications: {
     kind: 'mixed',
     en: 'University notifications are loaded from the server and read status is synchronized. Some seeded/demo notification entries and local notification preferences may also appear.',

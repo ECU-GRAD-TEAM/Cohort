@@ -4,6 +4,9 @@ import { z } from "zod";
 import { ApiError } from "../errors.ts";
 
 const ItemParams = z.object({ id: z.string().uuid() });
+const ClaimParams = z.object({ id: z.string().uuid(), claimId: z.string().uuid() });
+const CreateClaim = z.object({ message: z.string().trim().min(8).max(1000) }).strict();
+const UpdateClaim = z.object({ status: z.enum(["approved", "rejected", "withdrawn"]) }).strict();
 const CreateItem = z.object({
   kind: z.enum(["lost", "found"]),
   title: z.string().trim().min(3).max(120),
@@ -54,4 +57,77 @@ export const campusRoutes: FastifyPluginAsync = async (app) => {
     if (!rows[0]) throw new ApiError(404, "not_found", "The report was not found or you cannot update it.");
     return rows[0];
   }));
+
+  api.get("/campus/lost-found/:id/claims", { schema: { params: ItemParams } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<Array<{
+      id: string; claimant_id: string; claimant_name: string | null; message: string;
+      status: string; created_at: Date; reviewed_at: Date | null;
+    }>>`
+      select c.id::text,c.claimant_id::text,
+        (select dn.display_name from public.directory_names(array[c.claimant_id]) dn limit 1) as claimant_name,
+        c.message,c.status::text,c.created_at,c.reviewed_at
+      from public.lost_item_claims c
+      where c.item_id=${request.params.id}::uuid and c.tenant_id=private.tenant_id()
+      order by c.created_at desc limit 100`;
+    return { claims: rows };
+  }));
+
+  api.post("/campus/lost-found/:id/claims", { schema: { params: ItemParams, body: CreateClaim } }, async (request) => request.withDb(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      with eligible_item as (
+        select li.id from public.lost_items li
+        where li.id=${request.params.id}::uuid and li.tenant_id=private.tenant_id()
+          and li.kind='found' and li.status='open' and li.reporter_id<>${request.user.sub}::uuid
+      )
+      insert into public.lost_item_claims as existing (tenant_id,item_id,claimant_id,message)
+      select private.tenant_id(),eligible_item.id,${request.user.sub}::uuid,${request.body.message}
+      from eligible_item
+      on conflict (item_id,claimant_id) do update
+        set message=excluded.message,status='pending',reviewed_by=null,reviewed_at=null
+        where public.lost_item_claims.status in ('rejected','withdrawn')
+      returning id::text`;
+    if (!rows[0]) throw new ApiError(409, "conflict", "This found item is not available for a new claim, or you already have an active claim.");
+    return { id: rows[0].id };
+  }));
+
+  api.patch("/campus/lost-found/:id/claims/:claimId", { schema: { params: ClaimParams, body: UpdateClaim } }, async (request) => request.withDb(async (tx) => {
+    const { status } = request.body;
+    if (status === "withdrawn") {
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        update public.lost_item_claims
+        set status='withdrawn'
+        where id=${request.params.claimId}::uuid and item_id=${request.params.id}::uuid
+          and tenant_id=private.tenant_id() and claimant_id=${request.user.sub}::uuid and status='pending'
+        returning id::text`;
+      if (!rows[0]) throw new ApiError(404, "not_found", "Your pending claim could not be found.");
+      return { id: rows[0].id, status: "withdrawn" };
+    }
+
+    const rows = await tx.$queryRaw<{ id: string; item_id: string }[]>`
+      update public.lost_item_claims c
+      set status=${status}::public.lost_item_claim_status,reviewed_by=${request.user.sub}::uuid,reviewed_at=now()
+      from public.lost_items li
+      where c.id=${request.params.claimId}::uuid and c.item_id=${request.params.id}::uuid
+        and c.tenant_id=private.tenant_id() and c.status='pending'
+        and li.id=c.item_id and li.tenant_id=c.tenant_id and li.status='open'
+        and (li.reporter_id=${request.user.sub}::uuid or private.has_permission('campus.manage'))
+      returning c.id::text,c.item_id::text`;
+    if (!rows[0]) throw new ApiError(404, "not_found", "The pending claim was not found or you cannot review it.");
+
+    if (status === "approved") {
+      const item = await tx.$queryRaw<{ id: string }[]>`
+        update public.lost_items set status='claimed'
+        where id=${rows[0].item_id}::uuid and tenant_id=private.tenant_id() and status='open'
+          and (reporter_id=${request.user.sub}::uuid or private.has_permission('campus.manage'))
+        returning id::text`;
+      if (!item[0]) throw new ApiError(409, "conflict", "The found item is no longer available to claim.");
+      await tx.$executeRaw`
+        update public.lost_item_claims
+        set status='rejected',reviewed_by=${request.user.sub}::uuid,reviewed_at=now()
+        where item_id=${rows[0].item_id}::uuid and tenant_id=private.tenant_id()
+          and status='pending' and id<>${rows[0].id}::uuid`;
+    }
+    return { id: rows[0].id, status };
+  }));
+
 };

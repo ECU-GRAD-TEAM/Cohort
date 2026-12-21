@@ -23,6 +23,9 @@ export function LostFoundPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [actionId, setActionId] = useState('');
+  const [claimsByItem, setClaimsByItem] = useState({});
+  const [claimMessages, setClaimMessages] = useState({});
+  const [claimsOpen, setClaimsOpen] = useState({});
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -72,6 +75,53 @@ export function LostFoundPage() {
       navigate('messages', { chatThread: channel.id });
     } catch (failure) {
       showToast(failure.message || t('This reporter cannot be contacted.', 'لا يمكن التواصل مع صاحب البلاغ.'));
+    } finally {
+      setActionId('');
+    }
+  }
+
+  async function loadClaims(item) {
+    setActionId(item.item_id);
+    try {
+      const result = await api.lostFoundClaims(item.item_id);
+      setClaimsByItem((previous) => ({ ...previous, [item.item_id]: result.claims || [] }));
+      setClaimsOpen((previous) => ({ ...previous, [item.item_id]: true }));
+    } catch (failure) {
+      showToast(failure.message || t('Could not load item claims.', 'Could not load item claims.'));
+    } finally {
+      setActionId('');
+    }
+  }
+
+  async function submitClaim(item) {
+    const message = (claimMessages[item.item_id] || '').trim();
+    if (message.length < 8) {
+      showToast(t('Add at least 8 characters explaining your claim.', 'Add at least 8 characters explaining your claim.'));
+      return;
+    }
+    setActionId(item.item_id);
+    try {
+      await api.createLostFoundClaim(item.item_id, message);
+      setClaimMessages((previous) => ({ ...previous, [item.item_id]: '' }));
+      showToast(t('Your claim request was sent to the reporter.', 'Your claim request was sent to the reporter.'));
+      await loadClaims(item);
+    } catch (failure) {
+      showToast(failure.message || t('Could not submit this claim.', 'Could not submit this claim.'));
+    } finally {
+      setActionId('');
+    }
+  }
+
+  async function updateClaim(item, claim, status) {
+    setActionId(item.item_id);
+    try {
+      await api.updateLostFoundClaim(item.item_id, claim.id, status);
+      showToast(t(status === 'approved' ? 'Claim approved and item marked claimed.' : status === 'rejected' ? 'Claim declined.' : 'Claim withdrawn.', status === 'approved' ? 'Claim approved and item marked claimed.' : status === 'rejected' ? 'Claim declined.' : 'Claim withdrawn.'));
+      const result = await api.lostFoundClaims(item.item_id);
+      setClaimsByItem((previous) => ({ ...previous, [item.item_id]: result.claims || [] }));
+      await load();
+    } catch (failure) {
+      showToast(failure.message || t('Could not update this claim.', 'Could not update this claim.'));
     } finally {
       setActionId('');
     }
@@ -132,6 +182,24 @@ export function LostFoundPage() {
         <h3 className="mt-2 font-bold">{item.title}</h3><p className="mt-1 whitespace-pre-wrap text-sm text-[#6E645D]">{item.description}</p>
         <p className="mt-2 text-xs text-[#6E645D]">{[item.building_name, item.location_text, dateLabel(item.occurred_at, lang)].filter(Boolean).join(' · ')}</p>
         {item.category ? <p className="mt-1 text-xs text-[#6E645D]">{item.category}</p> : null}
+        {item.item_kind === 'found' && !ownItem ? (() => {
+          const ownClaim = (claimsByItem[item.item_id] || []).find((claim) => claim.claimant_id === profile.id);
+          return ownClaim ? <div className="mt-3 rounded-lg border border-[#E8E3D9] bg-[#FAF8F4] p-3 text-xs">
+            <p className="font-semibold">{t('Your claim', 'Your claim')}: {t(ownClaim.status, ownClaim.status)}</p>
+            {ownClaim.status === 'pending' ? <button type="button" disabled={actionId === item.item_id} onClick={() => updateClaim(item, ownClaim, 'withdrawn')} className="mt-2 rounded-lg border border-[#D8CFC2] px-3 py-2 font-semibold">{t('Withdraw claim', 'Withdraw claim')}</button> : null}
+          </div> : item.status !== 'open' ? <p className="mt-3 rounded-lg border border-[#E8E3D9] bg-[#FAF8F4] p-3 text-xs text-[#6E645D]">{t('This item is no longer available to claim.', 'This item is no longer available to claim.')}</p> : claimsByItem[item.item_id] === undefined ? <button type="button" disabled={actionId === item.item_id} onClick={() => loadClaims(item)} className="mt-3 rounded-lg border border-[#D8CFC2] px-3 py-2 text-xs font-semibold disabled:opacity-50">{t('Check claim status', 'Check claim status')}</button> : <div className="mt-3 space-y-2 rounded-lg border border-[#E8E3D9] bg-[#FAF8F4] p-3">
+            <label className="block text-xs font-semibold">{t('Why is this item yours?', 'Why is this item yours?')}<textarea minLength={8} maxLength={1000} rows={2} value={claimMessages[item.item_id] || ''} onChange={(event) => setClaimMessages((previous) => ({ ...previous, [item.item_id]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#E8E3D9] bg-white p-2 text-sm" placeholder={t('Describe identifying details to help verify ownership.', 'Describe identifying details to help verify ownership.')} /></label>
+            <button type="button" disabled={actionId === item.item_id} onClick={() => submitClaim(item)} className="rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Request to claim', 'Request to claim')}</button>
+          </div>;
+        })() : null}
+        {item.item_kind === 'found' && ownItem ? <div className="mt-3">
+          <button type="button" disabled={actionId === item.item_id} onClick={() => claimsOpen[item.item_id] ? setClaimsOpen((previous) => ({ ...previous, [item.item_id]: false })) : loadClaims(item)} className="rounded-lg border border-[#D8CFC2] px-3 py-2 text-xs font-semibold">{claimsOpen[item.item_id] ? t('Hide claims', 'Hide claims') : t('Review claims', 'Review claims')}</button>
+          {claimsOpen[item.item_id] ? <div className="mt-2 space-y-2">{(claimsByItem[item.item_id] || []).length ? claimsByItem[item.item_id].map((claim) => <div key={claim.id} className="rounded-lg border border-[#E8E3D9] bg-[#FAF8F4] p-3 text-xs">
+            <div className="flex flex-wrap justify-between gap-2"><strong>{claim.claimant_name || t('University member', 'University member')}</strong><span>{t(claim.status, claim.status)}</span></div>
+            <p className="mt-2 whitespace-pre-wrap text-[#6E645D]">{claim.message}</p>
+            {claim.status === 'pending' && item.status === 'open' ? <div className="mt-2 flex gap-2"><button type="button" disabled={actionId === item.item_id} onClick={() => updateClaim(item, claim, 'approved')} className="rounded-lg bg-[#236B48] px-3 py-2 font-bold text-white disabled:opacity-50">{t('Approve claim', 'Approve claim')}</button><button type="button" disabled={actionId === item.item_id} onClick={() => updateClaim(item, claim, 'rejected')} className="rounded-lg border border-[#D8CFC2] px-3 py-2 font-semibold">{t('Decline', 'Decline')}</button></div> : null}
+          </div>) : <p className="text-xs text-[#6E645D]">{t('No claim requests yet.', 'No claim requests yet.')}</p>}</div> : null}
+        </div> : null}
         <div className="mt-3 flex flex-wrap gap-2">
           {!ownItem ? <button type="button" disabled={actionId === item.item_id} onClick={() => contactReporter(item)} className="rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Contact reporter', 'تواصل مع صاحب البلاغ')}</button> : <>
             <span className="self-center text-xs text-[#6E645D]">{t('Your report', 'بلاغك')}</span>
