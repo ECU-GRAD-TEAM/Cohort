@@ -30,19 +30,51 @@ const PAGE_NOTES = {
     en: 'Your name, email and university come from your account. Other details you add are saved on this device only.',
     ar: 'اسمك وبريدك وجامعتك من حسابك. التفاصيل الأخرى التي تضيفها تُحفظ على هذا الجهاز فقط.',
   },
-  'academic-affairs': { kind: 'preview' },
-  grading: { kind: 'preview' },
-  messages: { kind: 'preview' },
-  map: { kind: 'preview' },
+  'academic-affairs': {
+    kind: 'mixed',
+    en: 'Academic petitions are submitted, loaded and reviewed against university records. Advisor details, advisee lists, grade projections and some institutional summaries are illustrative or calculated locally.',
+    ar: 'تُقدَّم الالتماسات الأكاديمية وتُحمّل وتُراجع باستخدام سجلات الجامعة. بيانات المرشدين وقوائم الطلاب والتوقعات وبعض الملخصات المؤسسية توضيحية أو تُحسب محليًا.',
+  },
+  grading: {
+    kind: 'mixed',
+    en: 'The teaching assessment, submission review, AI grading suggestions and model-answer workflows use connected services. The legacy gradebook, sample assignments/quizzes and grade-appeal interactions on this page are not all persisted as official records.',
+    ar: 'تستخدم إدارة التقييمات ومراجعة التسليمات واقتراحات التصحيح بالذكاء الاصطناعي وإجراءات الإجابات النموذجية خدمات متصلة. لكن سجل الدرجات القديم والتكليفات والاختبارات التجريبية وبعض إجراءات التظلم لا تُحفظ كلها كسجلات رسمية.',
+  },
+  messages: {
+    kind: 'live',
+    en: 'Channels, direct and group messages, message history, reactions, reports and moderation are connected to university services.',
+    ar: 'القنوات والرسائل المباشرة والجماعية وسجل الرسائل والتفاعلات والبلاغات والإشراف متصلة بخدمات الجامعة.',
+  },
+  map: {
+    kind: 'mixed',
+    en: 'Building, room and facility records are loaded from the university database. The visual campus layout is schematic; live turn-by-turn navigation, published opening hours and complete staff-location data are not provided.',
+    ar: 'تُحمّل بيانات المباني والغرف والمرافق من قاعدة بيانات الجامعة. مخطط الحرم تخطيطي؛ ولا تتوفر ملاحة مباشرة أو ساعات عمل منشورة أو بيانات مكتملة لمواقع الموظفين.',
+  },
   'lost-found': { kind: 'mixed', en: 'Reports are loaded from your university database and new reports are submitted under your signed-in account. Contact and claim-handling workflows are not yet included.', ar: 'تُحمّل البلاغات من قاعدة بيانات الجامعة وتُسجّل البلاغات الجديدة بحسابك. لم تُضف بعد إجراءات التواصل واستلام الأغراض.' },
-  notifications: { kind: 'preview' },
-  support: { kind: 'preview' },
-  'admin-directory': { kind: 'preview' },
-  'admin-governance': { kind: 'preview' },
+  notifications: {
+    kind: 'mixed',
+    en: 'University notifications are loaded from the server and read status is synchronized. Some seeded/demo notification entries and local notification preferences may also appear.',
+    ar: 'تُحمّل إشعارات الجامعة من الخادم وتُزامن حالة القراءة. وقد تظهر أيضًا بعض الإشعارات التجريبية وتفضيلات الإشعارات المحفوظة محليًا.',
+  },
+  support: {
+    kind: 'live',
+    en: 'Support requests, ticket history and replies are submitted to and retrieved from the university service. Staff ticket handling is connected.',
+    ar: 'تُرسل طلبات الدعم وسجل التذاكر والردود إلى خدمة الجامعة وتُسترجع منها. كما أن معالجة التذاكر من الموظفين متصلة.',
+  },
+  'admin-directory': {
+    kind: 'mixed',
+    en: 'University directory, academic structure and role assignments are connected. Manual account creation, CSV import and several profile/lifecycle edits currently update local demo state rather than provisioning university accounts.',
+    ar: 'دليل الجامعة والهيكل الأكاديمي وتعيين الأدوار متصلة. لكن إنشاء الحسابات يدويًا واستيراد CSV وبعض تعديلات الملف والحالة تحدّث بيانات تجريبية محلية بدلًا من إنشاء حسابات جامعية.',
+  },
+  'admin-governance': {
+    kind: 'mixed',
+    en: 'Petition and support-ticket queues, ticket replies, announcements and university settings use connected services. Regulations, AI-governance controls, audit entries and some assignment actions still use local state and are not persisted as institutional policy records.',
+    ar: 'تستخدم قوائم الالتماسات وتذاكر الدعم والردود والإعلانات وإعدادات الجامعة خدمات متصلة. لكن اللوائح وضوابط حوكمة الذكاء الاصطناعي وسجلات التدقيق وبعض إجراءات الإسناد لا تزال محلية ولا تُحفظ كسجلات سياسات مؤسسية.',
+  },
 };
 // Advisor approvals are still sample data; a student's registration page is live.
 const STAFF_NOTES = { registration: { kind: 'preview' } };
-// Administrator command views are sample data until administrative API endpoints are connected.
+// These administrator-only views remain sample data; connected administrative workflows are described separately in PAGE_NOTES.
 const ADMIN_NOTES = {
   dashboard: { kind: 'preview' },
   courses: { kind: 'preview' },
