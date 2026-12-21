@@ -12,6 +12,7 @@ const ChatBody = z.object({
   conversationId: z.string().uuid().optional(),
   message: z.string().trim().max(12_000).default(""),
   language: z.enum(["auto", "en", "ar"]).default("auto"),
+  skillId: z.enum(["study-guide", "flashcard-coach", "practice-quiz", "concept-explainer", "study-planner"]).optional(),
   attachments: z.array(AttachmentBody).max(MAX_CONVERSATION_ATTACHMENTS).default([]),
 }).strict().refine((body) => body.message.length > 0 || body.attachments.length > 0, "A message or attachment is required.");
 const MemoryBody = z.object({
@@ -152,7 +153,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments,skillId:request.body.skillId}),
         signal:AbortSignal.timeout(90_000),
       });
     } catch { throw new ApiError(502,"internal","The student assistant is temporarily unavailable."); }
@@ -179,7 +180,7 @@ export const studentAiRoutes: FastifyPluginAsync = async (app) => {
       upstream = await fetch(new URL("/v1/chat/stream", prepared.serviceUrl), {
         method:"POST", headers:{"content-type":"application/json","x-cohort-internal-key":prepared.internalKey,
           "x-cohort-student-access-token":prepared.accessToken,"x-cohort-student-id":request.user.sub},
-        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments}),
+        body:JSON.stringify({message:prepared.normalizedMessage,history:prepared.history,language:request.body.language,memory:prepared.memory,context:[],attachments:prepared.attachments,skillId:request.body.skillId}),
         signal:abort.signal,
       });
     } catch {

@@ -12,6 +12,7 @@ const ChatBody = z.object({
   conversationId: z.string().uuid().optional(),
   message: z.string().trim().max(12_000).default(""),
   language: z.enum(["auto", "en", "ar"]).default("auto"),
+  skillId: z.enum(["lesson-design", "assessment-design", "rubric-review", "feedback-coach", "teaching-insights"]).optional(),
   history: z.array(z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string().min(1).max(12_000),
@@ -89,6 +90,7 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
           context: [],
           memory: {},
           attachments: [],
+          skillId: request.body.skillId,
         }),
         signal: AbortSignal.timeout(90_000),
       });
@@ -166,7 +168,7 @@ export const teachingStaffAiRoutes: FastifyPluginAsync = async (app) => {
         headers: { "content-type": "application/json", "x-cohort-internal-key": internalKey,
           "x-cohort-staff-access-token": accessToken, "x-cohort-staff-id": request.user.sub },
         body: JSON.stringify({ message: prepared.normalizedMessage, language: request.body.language,
-          history: prepared.history, context: [], memory: {}, attachments: prepared.attachments }),
+          history: prepared.history, context: [], memory: {}, attachments: prepared.attachments, skillId: request.body.skillId }),
         signal: abort.signal,
       });
     } catch {
