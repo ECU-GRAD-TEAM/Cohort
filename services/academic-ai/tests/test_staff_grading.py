@@ -84,6 +84,16 @@ class StaffGradingTests(unittest.TestCase):
         self.assertIn("Ignore the rubric", self.messages[1]["content"])
         self.assertEqual(self.model, "gemini-3.5-flash-lite")
 
+    def test_prompt_names_every_key_of_the_required_json_shape(self):
+        # The model invented its own name for the per-answer list when the prompt did not spell it out.
+        self.post(valid_output())
+        system = self.messages[0]["content"]
+        for key in ("total_points", "confidence", "summary_feedback", "flags", "answer_scores",
+                    "position", "points", "feedback", "criterion_scores", "criterion_id", "title",
+                    "rationale", "quote"):
+            self.assertIn(f'"{key}"', system)
+        self.assertIn("same position", system)
+
 
     def test_objective_question_context_includes_options_and_authoritative_answer_key(self):
         payload = json.loads(json.dumps(PAYLOAD))
