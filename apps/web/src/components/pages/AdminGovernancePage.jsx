@@ -22,6 +22,10 @@ const ADMIN_ASSIGNEES = ['Dr. Elena Vance', 'Mr. Tarek Mansour', 'Dr. Leila Hass
 export function AdminGovernancePage() {
   const { lang, t, data, setData, showToast, logAudit, updatePetitionStatus, api } = useCohort();
   const [activeTab, setActiveTab] = useState('requests');
+  const [tenantForm, setTenantForm] = useState(null);
+  const [tenantLoading, setTenantLoading] = useState(false);
+  const [tenantSaving, setTenantSaving] = useState(false);
+  const [tenantError, setTenantError] = useState('');
 
   // Tab 1: Requests & Petitions Queue
   const [queueFilter, setQueueFilter] = useState('All');
@@ -262,6 +266,36 @@ export function AdminGovernancePage() {
       `${a.actor} ${a.action} ${a.target} ${a.detail}`.toLowerCase().includes(q)
     );
   }, [auditLog, auditQuery]);
+
+  const loadTenantSettings = useCallback(async () => {
+    setTenantLoading(true); setTenantError('');
+    try {
+      const result = await api.tenantSettings();
+      setTenantForm(result.settings);
+    } catch (cause) {
+      setTenantError(cause?.message || t('University settings could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629.'));
+    } finally { setTenantLoading(false); }
+  }, [api, t]);
+
+  useEffect(() => { if (activeTab === 'university') loadTenantSettings(); }, [activeTab, loadTenantSettings]);
+
+  const handleSaveTenantSettings = async (event) => {
+    event.preventDefault();
+    if (!tenantForm || tenantSaving) return;
+    setTenantSaving(true); setTenantError('');
+    try {
+      const result = await api.updateTenantSettings({
+        name: tenantForm.name.trim(), countryCode: tenantForm.countryCode?.trim() ? tenantForm.countryCode.trim().toUpperCase() : null,
+        defaultLocale: tenantForm.defaultLocale.trim(), timezone: tenantForm.timezone.trim(),
+        minGroupSize: Number(tenantForm.minGroupSize), maxCreditsPerTerm: Number(tenantForm.maxCreditsPerTerm),
+      });
+      setTenantForm(result.settings);
+      logAudit('University Settings Updated', result.settings.slug, 'Updated locale, time zone, privacy aggregation threshold, and academic credit limit.');
+      showToast(t('University settings saved.', '\u062a\u0645 \u062d\u0641\u0638 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629.'));
+    } catch (cause) {
+      setTenantError(cause?.message || t('University settings could not be saved.', '\u062a\u0639\u0630\u0631 \u062d\u0641\u0638 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629.'));
+    } finally { setTenantSaving(false); }
+  };
 
   const budgetPct = aiGov.monthlyBudgetUsd
     ? Math.min(100, Math.round(((Number(aiGov.monthlySpendUsd) || 0) / Number(aiGov.monthlyBudgetUsd)) * 100))
@@ -643,6 +677,49 @@ export function AdminGovernancePage() {
       ) : null}
 
       {/* TAB 4: AUDIT LOG */}
+      {activeTab === 'university' ? (
+        <form onSubmit={handleSaveTenantSettings} className="cohort-card space-y-5 rounded-2xl p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-extrabold text-[#302521]">{t('University configuration', '\u0625\u0639\u062f\u0627\u062f \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</h2>
+              <p className="mt-1 max-w-3xl text-sm text-[#6E645D]">{t('Configure this university?s locale, time zone, privacy aggregation threshold and academic credit limit. Changes apply only to your tenant.', '\u062d\u062f\u062f \u0627\u0644\u0644\u063a\u0629 \u0648\u0627\u0644\u062a\u0648\u0642\u064a\u062a \u0627\u0644\u0645\u062d\u0644\u064a \u0648\u062d\u062f \u062a\u062c\u0645\u064a\u0639 \u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u062e\u0635\u0648\u0635\u064a\u0629 \u0648\u0627\u0644\u062d\u062f \u0627\u0644\u0623\u0642\u0635\u0649 \u0644\u0644\u0633\u0627\u0639\u0627\u062a \u0627\u0644\u0645\u0639\u062a\u0645\u062f\u0629. \u062a\u0637\u0628\u0642 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0639\u0644\u0649 \u062c\u0627\u0645\u0639\u062a\u0643 \u0641\u0642\u0637.')}</p>
+            </div>
+            <button type="button" onClick={loadTenantSettings} disabled={tenantLoading || tenantSaving} className="rounded-xl border border-[#E5DCCF] px-3 py-2 text-xs font-bold disabled:opacity-50">{t('Refresh', '\u062a\u062d\u062f\u064a\u062b')}</button>
+          </div>
+          {tenantError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{tenantError}</p>}
+          {tenantLoading && <p role="status" className="py-5 text-sm text-[#6E645D]">{t('Loading university configuration...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629...')}</p>}
+          {!tenantLoading && tenantForm && <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="text-xs font-bold text-[#514740]">{t('University name', '\u0627\u0633\u0645 \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}
+                <input required minLength={2} maxLength={160} value={tenantForm.name} onChange={(event) => setTenantForm((current) => ({ ...current, name: event.target.value }))} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Country code (ISO 3166-1 alpha-2)', '\u0631\u0645\u0632 \u0627\u0644\u062f\u0648\u0644\u0629')}
+                <input maxLength={2} value={tenantForm.countryCode || ''} onChange={(event) => setTenantForm((current) => ({ ...current, countryCode: event.target.value.toUpperCase() }))} placeholder="EG" className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm uppercase" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Default locale', '\u0627\u0644\u0644\u063a\u0629 \u0627\u0644\u0627\u0641\u062a\u0631\u0627\u0636\u064a\u0629')}
+                <input required maxLength={35} value={tenantForm.defaultLocale} onChange={(event) => setTenantForm((current) => ({ ...current, defaultLocale: event.target.value }))} placeholder="en or ar-EG" className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('IANA time zone', '\u0627\u0644\u0645\u0646\u0637\u0642\u0629 \u0627\u0644\u0632\u0645\u0646\u064a\u0629')}
+                <input required maxLength={80} value={tenantForm.timezone} onChange={(event) => setTenantForm((current) => ({ ...current, timezone: event.target.value }))} placeholder="Africa/Cairo" className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Minimum group size for analytics', '\u0627\u0644\u062d\u062f \u0627\u0644\u0623\u062f\u0646\u0649 \u0644\u062d\u062c\u0645 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629 \u0641\u064a \u0627\u0644\u062a\u062d\u0644\u064a\u0644\u0627\u062a')}
+                <input required type="number" min={3} max={1000} step={1} value={tenantForm.minGroupSize} onChange={(event) => setTenantForm((current) => ({ ...current, minGroupSize: Number(event.target.value) }))} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Maximum credits per term', '\u0627\u0644\u062d\u062f \u0627\u0644\u0623\u0642\u0635\u0649 \u0644\u0644\u0633\u0627\u0639\u0627\u062a \u0641\u064a \u0627\u0644\u0641\u0635\u0644')}
+                <input required type="number" min={1} max={99} step="0.5" value={tenantForm.maxCreditsPerTerm} onChange={(event) => setTenantForm((current) => ({ ...current, maxCreditsPerTerm: Number(event.target.value) }))} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+            </div>
+            <div className="grid gap-3 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 text-xs sm:grid-cols-3">
+              <div><p className="font-bold text-[#6E645D]">{t('Tenant slug', '\u0645\u0639\u0631\u0641 \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</p><p className="mt-1 font-semibold text-[#302521]">{tenantForm.slug}</p></div>
+              <div><p className="font-bold text-[#6E645D]">{t('Data residency region', '\u0645\u0646\u0637\u0642\u0629 \u0627\u0642\u0627\u0645\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a')}</p><p className="mt-1 font-semibold text-[#302521]">{tenantForm.dataRegion}</p></div>
+              <div><p className="font-bold text-[#6E645D]">{t('Tenant status', '\u062d\u0627\u0644\u0629 \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</p><p className="mt-1 font-semibold capitalize text-[#302521]">{tenantForm.status}</p></div>
+            </div>
+            <p className="text-[11px] leading-5 text-[#8A8178]">{t('The tenant slug and data-residency region are read-only here. Changing either requires a separately reviewed platform operation.', '\u0645\u0639\u0631\u0641 \u0627\u0644\u062c\u0627\u0645\u0639\u0629 \u0648\u0645\u0646\u0637\u0642\u0629 \u0625\u0642\u0627\u0645\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0644\u0627 \u064a\u0645\u0643\u0646 \u062a\u0639\u062f\u064a\u0644\u0647\u0645\u0627 \u0645\u0646 \u0647\u0646\u0627. \u064a\u062a\u0637\u0644\u0628 \u062a\u063a\u064a\u064a\u0631\u0647\u0645\u0627 \u0645\u0631\u0627\u062c\u0639\u0629 \u0645\u0646\u0641\u0635\u0644\u0629 \u0644\u0639\u0645\u0644\u064a\u0629 \u0627\u0644\u0645\u0646\u0635\u0629.')}</p>
+            <button type="submit" disabled={tenantSaving || !tenantForm.name.trim() || tenantForm.minGroupSize < 3 || tenantForm.maxCreditsPerTerm < 1} className="rounded-xl bg-[#B81104] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{tenantSaving ? t('Saving...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062d\u0641\u0638...') : t('Save university settings', '\u062d\u0641\u0638 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</button>
+          </>}
+        </form>
+      ) : null}
+
       {activeTab === 'audit' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

@@ -82,6 +82,8 @@ export function createApi(getToken, onUnauthorized) {
     overview: () => request('GET', '/me/overview', StudentOverviewResponse),
     adminDirectory: () => request('GET', '/admin/directory'),
     adminEnrollments: () => request('GET', '/admin/enrollments'),
+    tenantSettings: () => request('GET', '/admin/tenant-settings'),
+    updateTenantSettings: (input) => request('PATCH', '/admin/tenant-settings', null, input),
     updateAdminEnrollment: (id, status) => request('PATCH', `/admin/enrollments/${encodeURIComponent(id)}`, null, { status }),
     adminAcademicStructure: () => request('GET', '/admin/academic-structure'),
     createAdminDepartment: (input) => request('POST', '/admin/departments', null, input),
