@@ -168,7 +168,7 @@ export function TeachingPerformanceInsights() {
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-xs font-bold text-[#514740] sm:col-span-2">{t('Assigned section', '\u0627\u0644\u0634\u0639\u0628\u0629 \u0627\u0644\u0645\u0633\u0646\u062f\u0629')}
             <select value={prepSectionId} onChange={(event) => setPrepSectionId(event.target.value)} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm">
-              {teachingSections.map((item) => <option key={item.id} value={item.id}>{item.course.code} \u00b7 {item.course.title} \u00b7 {item.code}</option>)}
+              {teachingSections.map((item) => <option key={item.id} value={item.id}>{item.course.code} · {item.course.title} · {item.code}</option>)}
             </select>
           </label>
           <label className="text-xs font-bold text-[#514740]">{t('Duration (minutes)', '\u0627\u0644\u0645\u062f\u0629 (\u0628\u0627\u0644\u062f\u0642\u0627\u0626\u0642)')}
@@ -181,7 +181,7 @@ export function TeachingPerformanceInsights() {
         <button type="button" onClick={generatePreparation} disabled={prepLoading || !prepSectionId || prepTopic.trim().length < 3 || Number(prepDuration) < 15 || Number(prepDuration) > 180} className="rounded-xl bg-[#B81104] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{prepLoading ? t('Preparing session...', '\u062c\u0627\u0631\u064d \u0625\u0639\u062f\u0627\u062f \u0627\u0644\u062c\u0644\u0633\u0629...') : t('Generate teaching plan', '\u0625\u0646\u0634\u0627\u0621 \u062e\u0637\u0629 \u0627\u0644\u062a\u062f\u0631\u064a\u0633')}</button>
         {prepError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{prepError}</p>}
         {prepResult && <div className="space-y-4 rounded-xl border border-[#E8E3D9] p-4">
-          <div><p className="text-xs text-[#6E645D]">{prepResult.course?.code} \u00b7 {prepResult.course?.title}</p><h4 className="text-lg font-extrabold">{prepResult.session_title}</h4></div>
+          <div><p className="text-xs text-[#6E645D]">{prepResult.course?.code} · {prepResult.course?.title}</p><h4 className="text-lg font-extrabold">{prepResult.session_title}</h4></div>
           <div><h5 className="font-bold">{t('Learning objectives', '\u0623\u0647\u062f\u0627\u0641 \u0627\u0644\u062a\u0639\u0644\u0645')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.objectives.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
           <div><h5 className="font-bold">{t('Session agenda', '\u062c\u062f\u0648\u0644 \u0627\u0644\u062c\u0644\u0633\u0629')}</h5><ol className="mt-2 space-y-2">{prepResult.agenda.map((item, index) => <li key={index} className="flex gap-3 rounded-lg bg-[#F7F4ED] p-3 text-sm"><strong className="shrink-0 tabular-nums">{item.minutes}m</strong><span>{item.activity}</span></li>)}</ol></div>
           <div><h5 className="font-bold">{t('Teaching activities', '\u0627\u0644\u0623\u0646\u0634\u0637\u0629 \u0627\u0644\u062a\u0639\u0644\u064a\u0645\u064a\u0629')}</h5><ul className="mt-2 list-disc space-y-1 ps-5 text-sm">{prepResult.activities.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
