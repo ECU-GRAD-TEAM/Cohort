@@ -47,6 +47,28 @@ class StaffTeachingPreparationTests(unittest.TestCase):
                     "type", "title", "content", "understanding_checks", "preparation_notes", "limitations"):
             self.assertIn(f'"{key}"', system)
 
+    def test_retries_with_the_reason_when_the_reply_is_not_valid_json(self):
+        replies = [json.dumps(RESULT)[:-40] + '"broken', json.dumps(RESULT)]
+        seen = []
+        async def fake_call(model, messages, plan=None):
+            seen.append(messages)
+            return replies[len(seen) - 1]
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            result = TestClient(main.app).post("/v1/staff/teaching-preparation", json=PAYLOAD, headers=HEADERS)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(len(seen), 2)
+        self.assertIn("That reply was rejected", seen[1][-1]["content"])
+
+    def test_gives_up_after_three_invalid_replies(self):
+        calls = []
+        async def fake_call(model, messages, plan=None):
+            calls.append(1)
+            return "{not json"
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            result = TestClient(main.app).post("/v1/staff/teaching-preparation", json=PAYLOAD, headers=HEADERS)
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(len(calls), 3)
+
     def test_rejects_preparation_without_teaching_content_blocks(self):
         async def fake_call(model, messages, plan=None):
             result = dict(RESULT); result.pop("teaching_content")
