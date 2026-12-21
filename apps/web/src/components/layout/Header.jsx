@@ -13,6 +13,10 @@ import {
   BarChart3,
   LogOut,
   Sparkles,
+  CalendarDays,
+  ClipboardList,
+  BriefcaseBusiness,
+  PackageSearch,
 } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
@@ -113,23 +117,20 @@ export function Header() {
           Icon: ClipboardCheck,
         },
     {
-      id: 'map',
-      label: t('Campus Map & Rooms', 'خريطة الجامعة والغرف'),
-      desc: t('Labs, halls, TA rooms & admins', 'المعامل والقاعات وغرف المعيدين والإدارة'),
-      Icon: MapPin,
-    },
-    {
       id: 'settings',
       label: t('Preferences & Notifications', 'التفضيلات والإشعارات'),
       desc: t('Alerts, quiet hours, RTL & motion', 'التنبيهات وأوقات الهدوء واللغة'),
       Icon: SlidersHorizontal,
     },
-    {
-      id: 'support',
-      label: t('Help & Support', 'الدعم والمساعدة'),
-      desc: t('Requests & campus desk', 'الطلبات ومكتب الدعم'),
-      Icon: HelpCircle,
-    },
+  ];
+
+  const campusServiceItems = [
+    { id: 'events', label: t('Events & Activities', 'Events & Activities'), desc: t('Discover campus events and activities', 'Discover campus events and activities'), Icon: CalendarDays },
+    { id: 'surveys', label: t('Forms & Surveys', 'Forms & Surveys'), desc: t('University forms, polls and surveys', 'University forms, polls and surveys'), Icon: ClipboardList },
+    { id: 'careers', label: t('Internships & Certificates', 'Internships & Certificates'), desc: t('Internships, training and certificates', 'Internships, training and certificates'), Icon: BriefcaseBusiness },
+    { id: 'lost-found', label: t('Lost & Found', 'Lost & Found'), desc: t('Report or claim a lost item', 'Report or claim a lost item'), Icon: PackageSearch },
+    { id: 'map', label: t('Campus Map', 'Campus Map'), desc: t('Find campus buildings, rooms and facilities', 'Find campus buildings, rooms and facilities'), Icon: MapPin },
+    { id: 'support', label: t('Complaints & Support', 'Complaints & Support'), desc: t('Submit a complaint or support request', 'Submit a complaint or support request'), Icon: HelpCircle },
   ];
 
   return (
@@ -324,6 +325,30 @@ export function Header() {
                       </button>
                     );
                   })}
+                </div>
+
+                <div className="mt-2 border-t border-[#E8E3D9] pt-2">
+                  <p className="px-3 pb-1.5 text-[10px] font-extrabold uppercase tracking-widest text-[#9A180E]">
+                    {t('Campus & Services', 'Campus & Services')}
+                  </p>
+                  <div className="space-y-1">
+                    {campusServiceItems.map((item) => {
+                      const Icon = item.Icon;
+                      const active = page === item.id;
+                      return (
+                        <button key={item.id} type="button" role="menuitem" onClick={() => { setMenuOpen(false); navigate(item.id); }}
+                          className={`flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-start transition ${active ? 'bg-[#FFFACD] text-[#B81104]' : 'text-[#302521] hover:bg-[#FCFBF6]'}`}>
+                          <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg ${active ? 'bg-[#B81104] text-[#FFFACD]' : 'border border-[#E8E3D9] bg-[#FCFBF6] text-[#B81104]'}`}>
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-xs font-bold">{item.label}</span>
+                            <span className="mt-0.5 block truncate text-[11px] text-[#6E645D]">{item.desc}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="mt-1.5 border-t border-[#E8E3D9] pt-1.5">
