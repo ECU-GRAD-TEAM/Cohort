@@ -480,7 +480,7 @@ class StudentRecordRetriever:
                     "order": "academic_year_code.asc,term_sequence.asc,gpa_computed_at.asc",
                     "limit": "100",
                 })
-                return ("Student GPA and cumulative GPA by academic year and term: " + _json(rows), ["student_gpa", "gpa_snapshots", "terms", "academic_years"])
+                return (_format_gpa_records(rows), ["student_gpa", "gpa_snapshots", "terms", "academic_years"])
 
             if intent == "attendance":
                 rows = await self._get(client, access_token, "student_attendance_summary", {
@@ -1108,6 +1108,37 @@ class StudentRecordRetriever:
                 )
 
         return ("No personal record lookup was required for this prompt.", [])
+
+
+def _format_gpa_records(rows: list[dict[str, Any]]) -> str:
+    """Render every official GPA term explicitly, without exposing internal source names."""
+    if not rows:
+        return "No official GPA records were returned for the authenticated student."
+
+    def value_or_missing(value: Any) -> str:
+        return "not recorded" if value is None else str(value)
+
+    lines = [
+        "Official student GPA history, ordered from oldest to newest.",
+        "Include every term below; do not omit terms or leave out supplied GPA values.",
+    ]
+    for row in rows:
+        term = str(row.get("term_name") or row.get("term_code") or "Unnamed term")
+        academic_year = row.get("academic_year_name")
+        label = f"{academic_year} - {term}" if academic_year else term
+        lines.append(
+            f"- {label}: Term GPA {value_or_missing(row.get('term_gpa'))}; "
+            f"Cumulative GPA {value_or_missing(row.get('cumulative_gpa'))}."
+        )
+
+    latest = rows[-1]
+    latest_term = latest.get("term_name") or latest.get("term_code") or "the latest recorded term"
+    lines.append(
+        f"Latest recorded cumulative GPA: {value_or_missing(latest.get('cumulative_gpa'))} "
+        f"({latest_term})."
+    )
+    lines.append("These are official recorded GPA values; do not calculate or infer replacements.")
+    return "\n".join(lines)
 
 
 def _json(value: Any) -> str:

@@ -97,6 +97,16 @@ select r.id, r.tenant_id, m.permission_key
 from (values ('audit.read'), ('retention.manage')) as m (permission_key)
 join public.roles r on r.tenant_id = '0a000000-0000-4000-8000-00000000000a' and r.key = 'data_protection_officer';
 
+-- A separate, scoped grade-publisher role demonstrates that instructors cannot release their own drafts.
+insert into public.roles (tenant_id, key, name, is_system)
+values ('0a000000-0000-4000-8000-00000000000a', 'grade_publisher', 'Grade Publisher', false);
+insert into public.role_permissions (role_id, tenant_id, permission_key)
+select id, tenant_id, 'grades.manage' from public.roles
+where tenant_id = '0a000000-0000-4000-8000-00000000000a' and key = 'grade_publisher';
+insert into public.user_roles (user_id, role_id, tenant_id)
+select 'a0000000-0000-4000-8000-000000000001', id, tenant_id from public.roles
+where tenant_id = '0a000000-0000-4000-8000-00000000000a' and key = 'grade_publisher';
+
 insert into public.faculties (id, tenant_id, code, name) values
   ('10000000-0000-4000-8000-000000000001', '0a000000-0000-4000-8000-00000000000a', 'ENG', 'Engineering'),
   ('1b000000-0000-4000-8000-000000000001', '0b000000-0000-4000-8000-00000000000b', 'ENG', 'Engineering');
@@ -513,9 +523,10 @@ insert into public.question_answer_keys (question_id, tenant_id, answer) values
   ('30000000-0000-4000-8000-000000000001', '0a000000-0000-4000-8000-00000000000a', '"b"');
 insert into public.assessments (id, tenant_id, offering_id, kind, delivery, title, opens_at, due_at, time_limit_minutes, status) values
   ('30000000-0000-4000-8000-000000000002', '0a000000-0000-4000-8000-00000000000a', '20000000-0000-4000-8000-000000000011',
-   'quiz', 'online', 'Quiz 1', now() - interval '1 hour', now() + interval '1 hour', 20, 'published');
+   'quiz', 'online', 'Quiz 1', now() - interval '1 hour', now() + interval '1 hour', 20, 'draft');
 insert into public.assessment_questions (tenant_id, assessment_id, question_id, points) values
   ('0a000000-0000-4000-8000-00000000000a', '30000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000001', 5);
+update public.assessments set status = 'published' where id = '30000000-0000-4000-8000-000000000002';
 reset role;
 
 select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
@@ -533,6 +544,23 @@ begin
   assert (select count(*) from public.questions) = 1, 'the dealt question is visible';
   assert (select count(*) from public.question_answer_keys) = 0, 'answer keys are hidden';
 
+  update public.assessments set title = 'Tampered after publication'
+  where id = '30000000-0000-4000-8000-000000000002';
+  assert (select title from public.assessments where id = '30000000-0000-4000-8000-000000000002') = 'Quiz 1',
+    'published assessment content cannot be edited';
+  update public.questions set stem = 'Tampered question'
+  where id = '30000000-0000-4000-8000-000000000001';
+  assert (select stem from public.questions where id = '30000000-0000-4000-8000-000000000001') = 'What is 2 + 2?',
+    'a question used by a published assessment is immutable';
+  update public.question_answer_keys set answer = '"a"'
+  where question_id = '30000000-0000-4000-8000-000000000001';
+  assert (select answer from public.question_answer_keys where question_id = '30000000-0000-4000-8000-000000000001') = '"b"'::jsonb,
+    'an answer key used by a published assessment is immutable';
+  update public.assessment_questions set points = 99
+  where assessment_id = '30000000-0000-4000-8000-000000000002';
+  assert (select points from public.assessment_questions where assessment_id = '30000000-0000-4000-8000-000000000002') = 5,
+    'published assessment question allocations are immutable';
+
   update public.submission_answers set response = '"b"', saved_at = now() where submission_id = v_sub.id;
   get diagnostics v_rows = row_count;
   assert v_rows = 1, 'autosave works before the deadline';
@@ -547,6 +575,59 @@ begin
   v_sub := public.submit_attempt(v_sub.id);
   assert v_sub.status = 'submitted', 'the attempt is submitted';
   assert (select count(*) from public.answer_scores) = 0, 'scores stay hidden until release';
+
+  insert into public.grade_entries (tenant_id, enrollment_id, student_id, offering_id, assessment_id, score, max_score, status, source)
+  values ('0a000000-0000-4000-8000-00000000000a', current_setting('smoke.enrollment_id')::uuid,
+    'a0000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000011',
+    '30000000-0000-4000-8000-000000000002', 5, 5, 'draft', 'manual');
+  update public.submissions set status = 'graded' where id = v_sub.id;
+  failed := false;
+  begin
+    update public.grade_entries set status = 'published'
+    where assessment_id = '30000000-0000-4000-8000-000000000002';
+  exception when insufficient_privilege then
+    failed := true;
+  end;
+  assert failed, 'instructors cannot publish their own draft grades';
+
+  update public.assessments set model_answers_release_at = now()
+  where id = '30000000-0000-4000-8000-000000000002';
+  failed := false;
+  begin
+    update public.assessments set grades_released_at = now()
+    where id = '30000000-0000-4000-8000-000000000002';
+  exception when insufficient_privilege then
+    failed := true;
+  end;
+  assert failed, 'instructors cannot release assessment grades';
+  assert (select count(*) from private.assessment_draft_grades('30000000-0000-4000-8000-000000000002')) = 0,
+    'instructors without grade-management permission cannot inspect the approval queue';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  failed boolean := false;
+begin
+  assert (select count(*) from private.assessment_draft_grades('30000000-0000-4000-8000-000000000002')) = 1,
+    'a scoped grade manager can inspect the limited draft-grade review fields';
+  update public.grade_entries set status = 'published'
+  where assessment_id = '30000000-0000-4000-8000-000000000002';
+  assert (select count(*) from public.grade_entries where assessment_id = '30000000-0000-4000-8000-000000000002' and status = 'published') = 1,
+    'a scoped grade manager can publish an unchanged draft grade';
+  update public.assessments set grades_released_at = now()
+  where id = '30000000-0000-4000-8000-000000000002';
+  failed := false;
+  begin
+    update public.assessments set title = 'Manager must not edit teaching content'
+    where id = '30000000-0000-4000-8000-000000000002';
+  exception when insufficient_privilege then
+    failed := true;
+  end;
+  assert failed, 'grade managers cannot change assessment teaching content';
 end;
 $$;
 reset role;
@@ -554,11 +635,16 @@ reset role;
 select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000002", "role": "authenticated"}', true);
 set local role authenticated;
 do $$
+declare
+  failed boolean := false;
 begin
-  assert (select points from public.answer_scores) = 5 and (select is_correct from public.answer_scores),
-    'multiple choice is scored on submission';
-  update public.assessments set grades_released_at = now(), model_answers_release_at = now()
-  where id = '30000000-0000-4000-8000-000000000002';
+  begin
+    update public.assessments set status = 'published'
+    where id = '30000000-0000-4000-8000-000000000002';
+  exception when check_violation then
+    failed := true;
+  end;
+  assert failed, 'a closed assessment cannot be reopened after grade release';
 end;
 $$;
 reset role;
@@ -568,6 +654,7 @@ set local role authenticated;
 do $$
 begin
   assert (select count(*) from public.answer_scores) = 1, 'scores are visible after release';
+  assert (select count(*) from public.grade_entries where assessment_id = '30000000-0000-4000-8000-000000000002' and status = 'published') = 1, 'published assessment grades are visible to the student';
   assert (select count(*) from public.question_answer_keys) = 1, 'answer keys are visible after release';
 end;
 $$;
@@ -895,6 +982,265 @@ begin
     failed := true;
   end;
   assert failed, 'a staff member cannot be double-booked';
+end;
+$$;
+reset role;
+
+-- Registrar drop/withdrawal is scoped and removes the student's future meeting assignments.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_enrollment uuid;
+  v_deleted integer;
+begin
+  select id into v_enrollment from public.enrollments
+  where student_id = 'a0000000-0000-4000-8000-000000000005'
+    and offering_id = '20000000-0000-4000-8000-000000000011' and status = 'enrolled';
+  assert v_enrollment is not null, 'the registrar can find the student's active enrolment';
+  update public.enrollments set status = 'dropped', status_changed_at = now() where id = v_enrollment;
+  assert (select status from public.enrollments where id = v_enrollment) = 'dropped',
+    'the registrar can drop an active enrolment';
+  delete from public.student_meetings where enrollment_id = v_enrollment;
+  get diagnostics v_deleted = row_count;
+  assert v_deleted = 1, 'the registrar clears assigned future meetings when dropping a course';
+end;
+$$;
+reset role;
+
+-- A user at University B cannot read or mutate University A's enrolments, even with a known id.
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_affected integer;
+begin
+  assert (select count(*) from public.enrollments) = 0,
+    'a student at another university cannot read enrolments from this university';
+  update public.enrollments set status = 'withdrawn'
+    where id = current_setting('smoke.enrollment_id')::uuid;
+  get diagnostics v_affected = row_count;
+  assert v_affected = 0, 'a student at another university cannot mutate a known enrolment id';
+end;
+$$;
+reset role;
+
+-- Requesters can create and read their tickets; handlers can add private and public comments.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid;
+begin
+  insert into public.tickets (tenant_id,kind,subject,description,requester_id,status,priority,escalation_level)
+  values (private.tenant_id(),'academic','Smoke test request','A scoped request for RLS verification',auth.uid(),'open','normal',0)
+  returning id into v_ticket;
+  perform set_config('smoke.ticket_id',v_ticket::text,true);
+  assert (select count(*) from public.tickets where id=v_ticket)=1,
+    'the requester can read their own ticket';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid := current_setting('smoke.ticket_id')::uuid;
+begin
+  assert (select count(*) from public.tickets where id=v_ticket)=1,
+    'the support manager can read a ticket in their university';
+  update public.tickets set status='in_progress' where id=v_ticket;
+  assert (select status from public.tickets where id=v_ticket)='in_progress',
+    'the support manager can update ticket workflow status';
+  insert into public.ticket_comments(tenant_id,ticket_id,author_id,body,is_internal,attachments)
+  values (private.tenant_id(),v_ticket,auth.uid(),'Private registrar note',true,'[]'::jsonb),
+         (private.tenant_id(),v_ticket,auth.uid(),'Public response to requester',false,'[]'::jsonb);
+  assert (select count(*) from public.ticket_comments where ticket_id=v_ticket)=2,
+    'the support manager can read internal and public ticket comments';
+end;
+$$;
+reset role;
+
+-- The DPO can verify ticket and comment changes in the immutable audit log.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000007", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.audit_log where table_name='tickets'
+    and record_id=current_setting('smoke.ticket_id') and action in ('insert','update')) >= 2,
+    'ticket creation and status updates are audited';
+  assert (select count(*) from public.audit_log where table_name='ticket_comments' and action='insert') = 2,
+    'internal and public ticket comments are audited';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid := current_setting('smoke.ticket_id')::uuid;
+begin
+  assert (select count(*) from public.ticket_comments where ticket_id=v_ticket)=1,
+    'the requester can see public responses but cannot read internal staff notes';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_ticket uuid := current_setting('smoke.ticket_id')::uuid;
+  v_affected integer;
+begin
+  assert (select count(*) from public.tickets)=0,
+    'a user at another university cannot read this university support tickets';
+  update public.tickets set status='closed' where id=v_ticket;
+  get diagnostics v_affected = row_count;
+  assert v_affected=0, 'a user at another university cannot mutate a known ticket id';
+end;
+$$;
+reset role;
+
+-- Academic petitions are tenant-scoped; students see decisions but never private staff notes.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid;
+begin
+  insert into public.academic_petitions(tenant_id,student_id,petition_type,detail)
+  values (private.tenant_id(),auth.uid(),'grade_review','Please review the published assessment result.')
+  returning id into v_petition;
+  perform set_config('smoke.petition_id',v_petition::text,true);
+  assert (select count(*) from public.academic_petitions where id=v_petition)=1,
+    'a student can create and read their own academic petition';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid := current_setting('smoke.petition_id')::uuid;
+begin
+  assert (select count(*) from public.academic_petitions where id=v_petition)=1,
+    'an academic manager can read a petition in their university';
+  update public.academic_petitions set status='approved',resolution_note='The grade review was approved.',resolved_at=now(),updated_at=now()
+    where id=v_petition;
+  insert into public.academic_petition_notes(tenant_id,petition_id,author_id,body)
+    values (private.tenant_id(),v_petition,auth.uid(),'Verified the assessment evidence before approval.');
+  assert (select count(*) from public.academic_petition_notes where petition_id=v_petition)=1,
+    'an academic manager can add and read private review notes';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid := current_setting('smoke.petition_id')::uuid;
+begin
+  assert (select status from public.academic_petitions where id=v_petition)='approved',
+    'the requester can see the published petition decision';
+  assert (select count(*) from public.academic_petition_notes where petition_id=v_petition)=0,
+    'the requester cannot read private academic staff notes';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_petition uuid := current_setting('smoke.petition_id')::uuid;
+  v_affected integer;
+begin
+  assert (select count(*) from public.academic_petitions)=0,
+    'a user at another university cannot read academic petitions';
+  update public.academic_petitions set status='rejected' where id=v_petition;
+  get diagnostics v_affected = row_count;
+  assert v_affected=0, 'a user at another university cannot mutate a known petition id';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000007", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.audit_log where table_name='academic_petitions'
+    and record_id=current_setting('smoke.petition_id') and action in ('insert','update')) >= 2,
+    'academic petition submission and review are audited';
+  assert (select count(*) from public.audit_log where table_name='academic_petition_notes' and action='insert') >= 1,
+    'private academic petition notes are audited';
+end;
+$$;
+reset role;
+
+-- Teaching preparation drafts are private to the instructor assigned to the section.
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000002", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_draft uuid;
+begin
+  insert into public.teaching_preparation_drafts(tenant_id,instructor_id,section_id,topic,duration_minutes,language,content)
+  values (private.tenant_id(),auth.uid(),'20000000-0000-4000-8000-000000000021','Cell transport',60,'en',
+    '{"session_title":"Cell transport","objectives":["Explain membrane transport"],"agenda":[{"minutes":30,"activity":"Concept introduction"},{"minutes":30,"activity":"Group activity"}],"activities":["Think pair share"],"understanding_checks":["Exit ticket"],"preparation_notes":[],"limitations":[]}'::jsonb)
+  returning id into v_draft;
+  perform set_config('smoke.teaching_draft_id',v_draft::text,true);
+  update public.teaching_preparation_drafts set content=jsonb_set(content,'{session_title}','"Revised cell transport"'::jsonb)
+    where id=v_draft;
+  update public.teaching_preparation_drafts set status='archived' where id=v_draft;
+  update public.teaching_preparation_drafts set status='draft' where id=v_draft;
+  assert (select status from public.teaching_preparation_drafts where id=v_draft)='archived',
+    'an instructor can save and archive their assigned-section preparation draft, but cannot reopen it';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000004", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.teaching_preparation_drafts)=0,
+    'students cannot read instructor preparation drafts';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.teaching_preparation_drafts)=0,
+    'an unassigned administrator cannot read another instructor private preparation draft';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "b0000000-0000-4000-8000-000000000001", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.teaching_preparation_drafts)=0,
+    'a user at another university cannot read instructor preparation drafts';
+end;
+$$;
+reset role;
+
+select set_config('request.jwt.claims', '{"sub": "a0000000-0000-4000-8000-000000000007", "role": "authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  assert (select count(*) from public.audit_log where table_name='teaching_preparation_drafts'
+    and record_id=current_setting('smoke.teaching_draft_id') and action in ('insert','update')) >= 3,
+    'teaching preparation draft creation, edits and archiving are audited';
 end;
 $$;
 reset role;

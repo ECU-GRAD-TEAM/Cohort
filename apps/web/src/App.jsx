@@ -7,6 +7,12 @@ import { FloatingDock } from './components/layout/FloatingDock';
 import { GlobalSearchModal } from './components/search/GlobalSearchModal';
 import { PageNotice } from './components/layout/PageNotice';
 import { DashboardPage } from './components/pages/DashboardPage';
+import { EventsPage } from './components/pages/EventsPage';
+import { CareersPage } from './components/pages/CareersPage';
+import { AttendancePage } from './components/pages/AttendancePage';
+import { StaffAttendancePage } from './components/pages/StaffAttendancePage';
+import { SurveysPage } from './components/pages/SurveysPage';
+import { LostFoundPage } from './components/pages/LostFoundPage';
 import { CoursesPage } from './components/pages/CoursesPage';
 import { SchedulePage } from './components/pages/SchedulePage';
 import { MapPage } from './components/pages/MapPage';
@@ -24,6 +30,12 @@ import { AdminGovernancePage } from './components/pages/AdminGovernancePage';
 
 const PAGE_MAP = {
   dashboard: DashboardPage,
+  events: EventsPage,
+  careers: CareersPage,
+  attendance: AttendancePage,
+  'staff-attendance': StaffAttendancePage,
+  surveys: SurveysPage,
+  'lost-found': LostFoundPage,
   courses: CoursesPage,
   schedule: SchedulePage,
   map: MapPage,
@@ -40,9 +52,15 @@ const PAGE_MAP = {
   'admin-governance': AdminGovernancePage,
 };
 
+function AdminCoursesPage() {
+  return <AdminDirectoryPage initialTab="courses" />;
+}
+
 function CohortShell() {
-  const { page, toastMessage, prefs } = useCohort();
-  const ActivePage = PAGE_MAP[page] || DashboardPage;
+  const { page, role, toastMessage, prefs } = useCohort();
+  const ActivePage = role === 'Administrator' && page === 'courses'
+    ? AdminCoursesPage
+    : PAGE_MAP[page] || DashboardPage;
 
   return (
     <div

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Building2,
@@ -17,15 +17,88 @@ import { parseCSV, validateRecord } from '../../utils/validation';
 import { downloadSafeCsv } from '../../utils/exportCsv';
 
 const ROLE_FILTER_OPTIONS = ['All', 'Student', 'Academic Staff', 'Administrator'];
-const LIFECYCLE_OPTIONS = ['All', 'Active', 'Admitted', 'Graduated', 'Archived'];
+const LIFECYCLE_OPTIONS = ['All', 'Active', 'Invited', 'Suspended', 'Graduated', 'Archived'];
 
 const SAMPLE_CSV = `name,email,category,department,room
 Dr. Nadia Farouk,n.farouk@cohort.edu,Academic Staff,Computer Science,Eng Bldg · Room B-225
 Youssef Adel,y.adel@cohort.edu,Student,Information Systems,Student Cohort · Level 4`;
 
-export function AdminDirectoryPage() {
-  const { lang, t, data, setData, showToast, logAudit, navigate } = useCohort();
-  const [activeTab, setActiveTab] = useState('users');
+export function AdminDirectoryPage({ initialTab = 'users' } = {}) {
+  const { lang, t, data, setData, showToast, logAudit, navigate, api } = useCohort();
+  const [directoryStatus, setDirectoryStatus] = useState('loading');
+  const [directoryError, setDirectoryError] = useState('');
+  const [availableRoles, setAvailableRoles] = useState([]);
+  const [faculties, setFaculties] = useState([]);
+  const [academicCourses, setAcademicCourses] = useState([]);
+  const [courseDepartmentId, setCourseDepartmentId] = useState('');
+  const [courseFacultyId, setCourseFacultyId] = useState('');
+  const [structureStatus, setStructureStatus] = useState('loading');
+  const [structureError, setStructureError] = useState('');
+  const [selectedRoleId, setSelectedRoleId] = useState('');
+  const [roleActionError, setRoleActionError] = useState('');
+  const [roleActionBusy, setRoleActionBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.adminDirectory().then((result) => {
+      if (!active) return;
+      setData((previous) => ({ ...previous, directoryUsers: result.users }));
+      setDirectoryStatus('ready');
+      setDirectoryError('');
+    }).catch((error) => {
+      if (!active) return;
+      setDirectoryStatus('error');
+      setDirectoryError(error?.message || 'Could not load the live account directory.');
+    });
+    return () => { active = false; };
+  }, [api, setData]);
+  useEffect(() => {
+    let active = true;
+    api.adminAcademicStructure().then((result) => {
+      if (!active) return;
+      setFaculties(result.faculties || []);
+      setAcademicCourses(result.courses || []);
+      setData((previous) => ({ ...previous, departments: result.departments || [] }));
+      setStructureStatus('ready'); setStructureError('');
+    }).catch((error) => {
+      if (!active) return;
+      setStructureStatus('error'); setStructureError(error?.message || 'Could not load the academic catalogue.');
+    });
+    return () => { active = false; };
+  }, [api, setData]);
+  useEffect(() => {
+    let active = true;
+    api.adminRoles().then((result) => { if (active) setAvailableRoles(result); })
+      .catch((error) => { if (active) setRoleActionError(error?.message || 'Could not load assignable roles.'); });
+    return () => { active = false; };
+  }, [api]);
+
+  const refreshDirectory = async () => {
+    const result = await api.adminDirectory();
+    setData((previous) => ({ ...previous, directoryUsers: result.users }));
+  };
+  const assignRole = async (userId) => {
+    if (!selectedRoleId || roleActionBusy) return;
+    setRoleActionBusy(true); setRoleActionError('');
+    try {
+      await api.assignAdminRole(userId, selectedRoleId);
+      await refreshDirectory(); setSelectedRoleId('');
+      showToast(t('Role assigned and recorded in the audit log.', 'Role assigned.'));
+    } catch (error) { setRoleActionError(error?.message || 'Could not assign this role.'); }
+    finally { setRoleActionBusy(false); }
+  };
+  const revokeRole = async (userId, assignmentId) => {
+    if (roleActionBusy) return;
+    setRoleActionBusy(true); setRoleActionError('');
+    try {
+      await api.revokeAdminRole(userId, assignmentId);
+      await refreshDirectory();
+      showToast(t('Role revoked and recorded in the audit log.', 'Role revoked.'));
+    } catch (error) { setRoleActionError(error?.message || 'Could not revoke this role.'); }
+    finally { setRoleActionBusy(false); }
+  };
+
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   // Users & Roles state
   const [userQuery, setUserQuery] = useState('');
@@ -46,7 +119,12 @@ export function AdminDirectoryPage() {
   const [newUserLifecycle, setNewUserLifecycle] = useState('Active');
   const [userFormError, setUserFormError] = useState('');
 
-  // Department Drawer state
+  // Faculty and department editors
+  const [facultyDrawerOpen, setFacultyDrawerOpen] = useState(false);
+  const [editingFacultyId, setEditingFacultyId] = useState(null);
+  const [facultyCode, setFacultyCode] = useState('');
+  const [facultyName, setFacultyName] = useState('');
+  const [facultyError, setFacultyError] = useState('');
   const [deptDrawerOpen, setDeptDrawerOpen] = useState(false);
   const [editingDeptId, setEditingDeptId] = useState(null);
   const [deptCode, setDeptCode] = useState('');
@@ -70,7 +148,7 @@ export function AdminDirectoryPage() {
   const [courseCapacity, setCourseCapacity] = useState(45);
   const [courseError, setCourseError] = useState('');
 
-  const users = useMemo(() => data.directoryUsers || [], [data.directoryUsers]);
+  const users = useMemo(() => directoryStatus === 'ready' ? data.directoryUsers || [] : [], [data.directoryUsers, directoryStatus]);
   const departments = useMemo(() => data.departments || [], [data.departments]);
   const courses = useMemo(() => data.courses || [], [data.courses]);
 
@@ -151,22 +229,18 @@ export function AdminDirectoryPage() {
     );
   };
 
-  const handleBulkLifecycle = (nextLifecycle) => {
+  const handleBulkLifecycle = async (nextLifecycle) => {
     if (!selectedUserIds.length) return;
-    setData((prev) => ({
-      ...prev,
-      directoryUsers: prev.directoryUsers.map((u) =>
-        selectedUserIds.includes(u.id) ? { ...u, lifecycle: nextLifecycle } : u
-      ),
-    }));
-    logAudit('Bulk Lifecycle Update', `${selectedUserIds.length} accounts`, `Updated lifecycle to ${nextLifecycle}.`);
-    showToast(
-      t(
-        `Updated ${selectedUserIds.length} account(s) to ${nextLifecycle}.`,
-        `تم تحديث ${selectedUserIds.length} حسابات إلى ${nextLifecycle}.`
-      )
-    );
-    setSelectedUserIds([]);
+    const status = ({ Active: 'active', Invited: 'invited', Suspended: 'suspended', Graduated: 'graduated', Archived: 'archived' })[nextLifecycle];
+    if (!status) return;
+    try {
+      await api.updateAdminUserStatuses(selectedUserIds, status);
+      await refreshDirectory();
+      showToast(t(`Updated ${selectedUserIds.length} account(s) to ${nextLifecycle}.`, `تم تحديث ${selectedUserIds.length} حسابات إلى ${nextLifecycle}.`));
+      setSelectedUserIds([]);
+    } catch (error) {
+      showToast(error?.message || t('Account lifecycle could not be updated.', 'تعذر تحديث حالة الحسابات.'));
+    }
   };
 
   const handleCreateUser = (e) => {
@@ -240,14 +314,45 @@ export function AdminDirectoryPage() {
     );
   };
 
-  const updateSingleUser = (id, patch, auditAction) => {
-    setData((prev) => ({
-      ...prev,
-      directoryUsers: prev.directoryUsers.map((u) => (u.id === id ? { ...u, ...patch } : u)),
-    }));
-    const target = users.find((u) => u.id === id);
-    logAudit(auditAction, target?.name || id, JSON.stringify(patch));
-    showToast(t('Account governance updated.', 'تم تحديث صلاحيات وحالة الحساب.'));
+  const updateSingleUser = async (id, patch, auditAction) => {
+    if (!Object.prototype.hasOwnProperty.call(patch, 'lifecycle')) return;
+    const status = ({ Active: 'active', Invited: 'invited', Suspended: 'suspended', Graduated: 'graduated', Archived: 'archived' })[patch.lifecycle];
+    if (!status) return;
+    try {
+      await api.updateAdminUserStatuses([id], status);
+      await refreshDirectory();
+      const target = users.find((u) => u.id === id);
+      showToast(t(`Updated ${target?.name || 'account'} to ${patch.lifecycle}.`, `تم تحديث حالة الحساب إلى ${patch.lifecycle}.`));
+    } catch (error) {
+      showToast(error?.message || t('Account governance could not be updated.', 'تعذر تحديث حالة الحساب.'));
+    }
+  };
+
+  const openFacultyEditor = (faculty = null) => {
+    setFacultyError('');
+    setEditingFacultyId(faculty?.id || null);
+    setFacultyCode(faculty?.code || '');
+    setFacultyName(faculty?.name || '');
+    setFacultyDrawerOpen(true);
+  };
+
+  const handleSaveFaculty = async (e) => {
+    e.preventDefault();
+    if (!facultyCode.trim() || !facultyName.trim()) return;
+    try {
+      const input = { code: facultyCode.trim().toUpperCase(), name: facultyName.trim() };
+      if (editingFacultyId) await api.updateAdminFaculty(editingFacultyId, input);
+      else await api.createAdminFaculty(input);
+      const refreshed = await api.adminAcademicStructure();
+      setFaculties(refreshed.faculties || []);
+      setAcademicCourses(refreshed.courses || []);
+      setData((previous) => ({ ...previous, departments: refreshed.departments || [] }));
+      logAudit(editingFacultyId ? 'Faculty Updated' : 'Faculty Created', input.code, input.name);
+      setFacultyDrawerOpen(false);
+      showToast(t(`Saved faculty ${input.code}.`, `تم حفظ الكلية ${input.code}.`));
+    } catch (error) {
+      setFacultyError(error?.message || t('Faculty could not be saved.', 'تعذر حفظ الكلية.'));
+    }
   };
 
   const openDepartmentEditor = (dept = null) => {
@@ -256,7 +361,7 @@ export function AdminDirectoryPage() {
       setDeptCode(dept.code);
       setDeptName(dept.name);
       setDeptNameAr(dept.nameAr || dept.name);
-      setDeptFaculty(dept.faculty);
+      setDeptFaculty(dept.facultyId || '');
       setDeptHead(dept.head);
       setDeptStatus(dept.status);
     } else {
@@ -264,75 +369,54 @@ export function AdminDirectoryPage() {
       setDeptCode('');
       setDeptName('');
       setDeptNameAr('');
-      setDeptFaculty('Faculty of Computing & AI');
+      setDeptFaculty(faculties[0]?.id || '');
       setDeptHead('Dr. Leila Hassan');
       setDeptStatus('Active');
     }
     setDeptDrawerOpen(true);
   };
 
-  const handleSaveDepartment = (e) => {
+  const handleSaveDepartment = async (e) => {
     e.preventDefault();
-    if (!deptCode.trim() || !deptName.trim() || !deptHead.trim()) return;
-    const nextObj = {
-      id: editingDeptId || `dept-${Date.now()}`,
-      code: deptCode.trim().toUpperCase(),
-      name: deptName.trim(),
-      nameAr: deptNameAr.trim() || deptName.trim(),
-      faculty: deptFaculty.trim(),
-      facultyAr: deptFaculty.trim(),
-      head: deptHead.trim(),
-      headAr: deptHead.trim(),
-      activeCourses:
-        departments.find((d) => d.id === editingDeptId)?.activeCourses ?? 1,
-      studentCount:
-        departments.find((d) => d.id === editingDeptId)?.studentCount ?? 90,
-      status: deptStatus,
-    };
-    setData((prev) => ({
-      ...prev,
-      departments: editingDeptId
-        ? prev.departments.map((d) => (d.id === editingDeptId ? nextObj : d))
-        : [nextObj, ...(prev.departments || [])],
-    }));
-    logAudit(
-      editingDeptId ? 'Department Updated' : 'Department Created',
-      nextObj.code,
-      `${nextObj.name} · Head: ${nextObj.head}`
-    );
-    setDeptDrawerOpen(false);
-    showToast(t(`Saved department ${nextObj.code}.`, `تم حفظ بيانات قسم ${nextObj.code}.`));
+    if (!deptCode.trim() || !deptName.trim() || !deptFaculty) return;
+    try {
+      const input = { code: deptCode.trim().toUpperCase(), name: deptName.trim(), facultyId: deptFaculty };
+      if (editingDeptId) await api.updateAdminDepartment(editingDeptId, input);
+      else await api.createAdminDepartment(input);
+      const refreshed = await api.adminAcademicStructure();
+      setFaculties(refreshed.faculties || []);
+      setData((previous) => ({ ...previous, departments: refreshed.departments || [] }));
+      logAudit(editingDeptId ? 'Department Updated' : 'Department Created', input.code, input.name);
+      setDeptDrawerOpen(false);
+      showToast(t(`Saved department ${input.code}.`, `تم حفظ بيانات قسم ${input.code}.`));
+    } catch (error) {
+      setStructureError(error?.message || t('Department could not be saved.', 'تعذر حفظ القسم.'));
+    }
   };
 
   const openCourseEditor = (c = null) => {
     setCourseError('');
     if (c) {
       setEditingCourseId(c.id);
-      setCourseCode(c.id);
-      setCourseName(c.name);
-      setCourseNameAr(c.nameAr || c.name);
-      setCourseCredits(c.credits || 3);
-      setCoursePrereq(c.prerequisite || '');
-      setCourseTeacher(c.teacher || 'Dr. Michael Tan');
-      setCourseTa(c.ta || 'Eng. Kareem Adel');
-      setCourseEnrolled(c.enrolled || 0);
-      setCourseCapacity(c.capacity || 45);
+      setCourseCode(c.code);
+      setCourseName(c.title);
+      setCourseNameAr(c.title);
+      setCourseCredits(c.creditHours || 3);
+      setCourseDepartmentId(c.departmentId || '');
+      setCourseFacultyId(c.facultyId || '');
     } else {
       setEditingCourseId(null);
       setCourseCode('');
       setCourseName('');
       setCourseNameAr('');
       setCourseCredits(3);
-      setCoursePrereq('CS201');
-      setCourseTeacher('Dr. Michael Tan');
-      setCourseTa('Eng. Kareem Adel');
-      setCourseEnrolled(0);
-      setCourseCapacity(45);
+      setCourseDepartmentId(departments[0]?.id || '');
+      setCourseFacultyId('');
     }
     setCourseDrawerOpen(true);
   };
 
-  const handleSaveCourse = (e) => {
+  const handleSaveCourseLegacy = (e) => {
     e.preventDefault();
     const cleanCode = courseCode.trim().toUpperCase();
     if (!cleanCode || !courseName.trim()) {
@@ -430,6 +514,29 @@ export function AdminDirectoryPage() {
     showToast(t(`Saved course ${cleanCode}.`, `تم حفظ المقرر ${cleanCode}.`));
   };
 
+  const handleSaveCourse = async (e) => {
+    e.preventDefault();
+    const cleanCode = courseCode.trim().toUpperCase();
+    if (!cleanCode || !courseName.trim() || (Boolean(courseDepartmentId) === Boolean(courseFacultyId))) {
+      setCourseError(t('Course code, title and exactly one academic owner are required.', 'رمز المقرر واسمه وتحديد جهة أكاديمية واحدة مطلوبة.'));
+      return;
+    }
+    try {
+      const input = { code: cleanCode, title: courseName.trim(), creditHours: Number(courseCredits), departmentId: courseDepartmentId || null, facultyId: courseFacultyId || null };
+      if (editingCourseId) await api.updateAdminCourse(editingCourseId, input);
+      else await api.createAdminCourse(input);
+      const refreshed = await api.adminAcademicStructure();
+      setFaculties(refreshed.faculties || []);
+      setAcademicCourses(refreshed.courses || []);
+      setData((previous) => ({ ...previous, departments: refreshed.departments || [] }));
+      logAudit(editingCourseId ? 'Academic Course Updated' : 'Academic Course Created', cleanCode, input.title);
+      setCourseDrawerOpen(false);
+      showToast(t(`Saved course ${cleanCode}.`, `تم حفظ المقرر ${cleanCode}.`));
+    } catch (error) {
+      setCourseError(error?.message || t('Course could not be saved.', 'تعذر حفظ المقرر.'));
+    }
+  };
+
   return (
     <section className="page-enter space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -438,7 +545,7 @@ export function AdminDirectoryPage() {
             {t('USERS, FACULTIES & COURSE CATALOG', 'الدليل والأقسام وهيكل المقررات')}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#302521] sm:text-3xl">
-            {t('Institutional Directory & Academic Structure', 'الدليل الجامعي والهيكل الأكاديمي')}
+            {activeTab === 'courses' ? t('University Course Catalogue', 'University Course Catalogue') : t('Institutional Directory & Academic Structure', 'الدليل الجامعي والهيكل الأكاديمي')}
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#6E645D]">
             {t(
@@ -466,6 +573,8 @@ export function AdminDirectoryPage() {
           <button
             type="button"
             onClick={() => setCsvImportOpen(true)}
+            disabled
+            title={t('Bulk provisioning is not connected to an authorized identity invitation workflow yet.', 'لم يتم ربط إنشاء الحسابات الجماعي بتدفق دعوات الهوية المعتمد بعد.')}
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E9DBA9] bg-[#FFFACD] px-3.5 py-2 text-xs font-bold text-[#960D03] hover:bg-[#FFF2B5]"
           >
             <Upload className="h-4 w-4" aria-hidden="true" />
@@ -474,12 +583,20 @@ export function AdminDirectoryPage() {
           <button
             type="button"
             onClick={() => setAddUserOpen(true)}
+            disabled
+            title={t('Account provisioning requires the identity invitation service.', 'إنشاء الحساب يتطلب خدمة دعوات الهوية.')}
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
           >
             <UserPlus className="h-4 w-4" aria-hidden="true" />
             <span>{t('+ Add User', '+ إضافة مستخدم')}</span>
           </button>
         </div>
+      </div>
+
+      <div className={`rounded-xl border px-4 py-3 text-xs ${directoryStatus === 'error' ? 'border-[#C93636]/40 bg-[#FFF1EF] text-[#9E1C0E]' : 'border-[#E8E3D9] bg-white text-[#6E645D]'}`} role="status">
+        {directoryStatus === 'loading' ? t('Loading the live university account directory…', 'جارٍ تحميل دليل حسابات الجامعة المباشر…') : null}
+        {directoryStatus === 'ready' ? t(`Live directory · ${users.length} accounts · tenant-scoped`, `الدليل المباشر · ${users.length} حساب · ضمن نطاق الجامعة`) : null}
+        {directoryStatus === 'error' ? directoryError : null}
       </div>
 
       {/* Tabs */}
@@ -590,6 +707,13 @@ export function AdminDirectoryPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleBulkLifecycle('Suspended')}
+                    className="rounded-lg border border-[#E9DBA9] bg-white px-2.5 py-1 text-[11px] font-bold text-[#80540D]"
+                  >
+                    {t('Suspend', 'إيقاف')}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleBulkLifecycle('Archived')}
                     className="rounded-lg border border-[#C93636]/40 bg-white px-2.5 py-1 text-[11px] font-bold text-[#C93636]"
                   >
@@ -668,7 +792,13 @@ export function AdminDirectoryPage() {
       {/* TAB 2: FACULTIES & DEPARTMENTS */}
       {activeTab === 'departments' ? (
         <div className="space-y-4">
-          <div className="flex justify-end">
+          {structureStatus === 'loading' && <p className="text-xs text-[#6E645D]">{t('Loading university academic structure…', 'جارٍ تحميل الهيكل الأكاديمي للجامعة…')}</p>}
+          {structureError && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{structureError}</p>}
+          {structureStatus === 'ready' && faculties.length === 0 && <p className="rounded-xl bg-[#FFFACD] px-4 py-3 text-xs text-[#6E645D]">{t('No faculties are configured yet. Create a faculty before adding departments.', 'لا توجد كليات مهيأة بعد. أنشئ كلية قبل إضافة الأقسام.')}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => openFacultyEditor(null)} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E8E3D9] bg-white px-4 py-2 text-xs font-bold text-[#B81104]">
+              <Plus className="h-4 w-4" aria-hidden="true" />{t('Add Faculty', 'إضافة كلية')}
+            </button>
             <button
               type="button"
               onClick={() => openDepartmentEditor(null)}
@@ -678,6 +808,9 @@ export function AdminDirectoryPage() {
               <span>{t('Add Department', 'إضافة قسم علمي')}</span>
             </button>
           </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {faculties.map((faculty) => <div key={faculty.id} className="cohort-card flex items-center justify-between gap-2 rounded-xl p-3"><div><p className="text-xs font-extrabold text-[#302521]">{faculty.code}</p><p className="text-xs text-[#6E645D]">{faculty.name}</p></div><button type="button" onClick={() => openFacultyEditor(faculty)} className="rounded-lg border border-[#E8E3D9] bg-white px-2.5 py-1 text-xs font-bold text-[#B81104]">{t('Edit', 'تعديل')}</button></div>)}
+          </div>
           <div className="cohort-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-start text-xs sm:text-sm">
@@ -685,7 +818,6 @@ export function AdminDirectoryPage() {
                   <tr className="h-[44px] border-b border-[#E8E3D9] bg-[#FCFBF6] text-[11px] font-bold text-[#6E645D]">
                     <th className="px-4 text-start">{t('Department', 'القسم')}</th>
                     <th className="px-3 text-start">{t('Faculty', 'الكلية')}</th>
-                    <th className="px-3 text-start">{t('Department Head', 'رئيس القسم')}</th>
                     <th className="px-3 text-end">{t('Courses / Students', 'المقررات / الطلاب')}</th>
                     <th className="px-3 text-start">{t('Status', 'الحالة')}</th>
                     <th className="px-4 text-end">{t('Manage', 'إدارة')}</th>
@@ -699,9 +831,6 @@ export function AdminDirectoryPage() {
                       </td>
                       <td className="px-3 py-2.5 text-xs text-[#6E645D]">
                         {lang === 'ar' ? d.facultyAr || d.faculty : d.faculty}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs font-semibold text-[#302521]">
-                        {lang === 'ar' ? d.headAr || d.head : d.head}
                       </td>
                       <td className="px-3 py-2.5 text-end text-xs tabular-nums text-[#302521]">
                         {d.activeCourses} · {d.studentCount}
@@ -733,8 +862,8 @@ export function AdminDirectoryPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[#6E645D]">
               {t(
-                'Capacity changes and new offerings sync live with Student Course Registration and Faculty workspaces.',
-                'تنعكس تعديلات السعة والمقررات الجديدة فوراً في بوابة التسجيل ومساحات التدريس.'
+                'Course catalogue records are stored in the university database and scoped to the owning department or faculty.',
+                'تُحفظ بيانات المقررات في قاعدة الجامعة وترتبط بالقسم أو الكلية المالكة.'
               )}
             </p>
             <button
@@ -743,7 +872,7 @@ export function AdminDirectoryPage() {
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>{t('Add Course Offering', 'إضافة مقرر دراسي')}</span>
+              <span>{t('Add Academic Course', 'إضافة مقرر أكاديمي')}</span>
             </button>
           </div>
           <div className="cohort-card overflow-hidden">
@@ -752,54 +881,26 @@ export function AdminDirectoryPage() {
                 <thead>
                   <tr className="h-[44px] border-b border-[#E8E3D9] bg-[#FCFBF6] text-[11px] font-bold text-[#6E645D]">
                     <th className="px-4 text-start">{t('Course', 'المقرر')}</th>
-                    <th className="px-3 text-start">{t('Lecturer & TA', 'المحاضر والمعيد')}</th>
+                    <th className="px-3 text-start">{t('Academic Owner', 'الجهة الأكاديمية')}</th>
                     <th className="px-3 text-center">{t('Credits', 'الساعات')}</th>
-                    <th className="px-3 text-start">{t('Prerequisite', 'المتطلب')}</th>
-                    <th className="px-3 text-end">{t('Seats (Enrolled / Cap)', 'المقاعد')}</th>
+                    <th className="px-3 text-start">{t('Level', 'المستوى')}</th>
+                    <th className="px-3 text-end">{t('Status', 'الحالة')}</th>
                     <th className="px-4 text-end">{t('Actions', 'إجراءات')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E3D9]">
-                  {courses.map((c) => {
-                    const fillPct = c.capacity ? Math.round((c.enrolled / c.capacity) * 100) : 0;
-                    return (
-                      <tr key={c.id} className="h-[52px] hover:bg-[#FCFBF6]">
-                        <td className="px-4 py-2.5 font-bold text-[#302521]">
-                          {c.id} · {lang === 'ar' ? c.nameAr : c.name}
-                        </td>
-                        <td className="px-3 py-2.5 text-xs text-[#6E645D]">
-                          {c.teacher} · {c.ta}
-                        </td>
-                        <td className="px-3 py-2.5 text-center tabular-nums font-semibold">
-                          {c.credits}
-                        </td>
-                        <td className="px-3 py-2.5 text-xs font-semibold text-[#960D03]">
-                          {c.prerequisite || t('None', 'لا يوجد')}
-                        </td>
-                        <td className="px-3 py-2.5 text-end tabular-nums text-xs font-bold text-[#302521]">
-                          {c.enrolled} / {c.capacity} ({fillPct}%)
-                        </td>
-                        <td className="px-4 py-2.5 text-end">
-                          <div className="inline-flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openCourseEditor(c)}
-                              className="rounded-lg border border-[#E8E3D9] bg-white px-2.5 py-1 text-xs font-bold text-[#B81104] hover:border-[#B81104]"
-                            >
-                              {t('Edit Cap', 'تعديل')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('registration')}
-                              className="rounded-lg bg-[#FFFACD] px-2.5 py-1 text-xs font-bold text-[#960D03]"
-                            >
-                              {t('Enrolments', 'التسجيل')}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {academicCourses.map((c) => (
+                    <tr key={c.id} className="h-[52px] hover:bg-[#FCFBF6]">
+                      <td className="px-4 py-2.5 font-bold text-[#302521]">{c.code} · {c.title}</td>
+                      <td className="px-3 py-2.5 text-xs text-[#6E645D]">{c.owner}</td>
+                      <td className="px-3 py-2.5 text-center tabular-nums font-semibold">{c.creditHours}</td>
+                      <td className="px-3 py-2.5 text-xs font-semibold text-[#960D03]">{c.level ? t('Level', 'المستوى') + ' ' + c.level : t('Not set', 'غير محدد')}</td>
+                      <td className="px-3 py-2.5 text-end text-xs font-bold text-[#302521]">{c.active ? t('Active', 'نشط') : t('Inactive', 'غير نشط')}</td>
+                      <td className="px-4 py-2.5 text-end">
+                        <button type="button" onClick={() => openCourseEditor(c)} className="rounded-lg border border-[#E8E3D9] bg-white px-2.5 py-1 text-xs font-bold text-[#B81104] hover:border-[#B81104]">{t('Edit course', 'تعديل المقرر')}</button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -821,46 +922,25 @@ export function AdminDirectoryPage() {
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#6E645D]">
                 {t('Role & Secondary Responsibility', 'الدور والصلاحيات')}
               </h3>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="insp-role" className="block text-xs font-bold text-[#6E645D] mb-1">
-                    {t('Primary Role', 'الدور الأساسي')}
-                  </label>
-                  <select
-                    id="insp-role"
-                    value={inspectedUser.category}
-                    onChange={(e) =>
-                      updateSingleUser(inspectedUser.id, { category: e.target.value }, 'Role Reassigned')
-                    }
-                    className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold"
-                  >
-                    <option value="Student">Student</option>
-                    <option value="Academic Staff">Academic Staff</option>
-                    <option value="Administrator">Administrator</option>
-                  </select>
+              <div className="space-y-3">
+                <p className="text-xs text-[#6E645D]">{t('Account category', 'Account category')}: <strong>{inspectedUser.category}</strong></p>
+                <div className="flex flex-wrap gap-2">
+                  {(inspectedUser.roleAssignments || []).map((assignment) => (
+                    <span key={assignment.assignmentId} className="inline-flex items-center gap-2 rounded-full border border-[#E8E3D9] bg-white px-3 py-1 text-xs font-semibold">
+                      {assignment.key}
+                      <button type="button" disabled={roleActionBusy} onClick={() => revokeRole(inspectedUser.id, assignment.assignmentId)} className="font-bold text-[#B81104] disabled:opacity-40" aria-label={t('Revoke role', 'Revoke role')}>?</button>
+                    </span>
+                  ))}
+                  {!(inspectedUser.roleAssignments || []).length ? <span className="text-xs text-[#8A8178]">{t('No active university roles.', 'No active university roles.')}</span> : null}
                 </div>
-                <div>
-                  <label htmlFor="insp-sec-role" className="block text-xs font-bold text-[#6E645D] mb-1">
-                    {t('Secondary Scope', 'الدور الإضافي')}
-                  </label>
-                  <select
-                    id="insp-sec-role"
-                    value={inspectedUser.secondaryRole || ''}
-                    onChange={(e) =>
-                      updateSingleUser(
-                        inspectedUser.id,
-                        { secondaryRole: e.target.value },
-                        'Secondary Role Updated'
-                      )
-                    }
-                    className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold"
-                  >
-                    <option value="">{t('None', 'بدون')}</option>
-                    <option value="Academic Advisor">Academic Advisor</option>
-                    <option value="Lab Supervisor">Lab Supervisor</option>
-                    <option value="Exam Committee">Exam Committee</option>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <select value={selectedRoleId} onChange={(e) => setSelectedRoleId(e.target.value)} className="min-h-[40px] flex-1 rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs font-bold">
+                    <option value="">{t('Select a role to assign', 'Select a role to assign')}</option>
+                    {availableRoles.filter((role) => !(inspectedUser.roleAssignments || []).some((item) => item.roleId === role.id)).map((role) => <option key={role.id} value={role.id}>{role.name} ({role.key})</option>)}
                   </select>
+                  <button type="button" disabled={!selectedRoleId || roleActionBusy} onClick={() => assignRole(inspectedUser.id)} className="min-h-[40px] rounded-xl bg-[#B81104] px-4 text-xs font-bold text-white disabled:opacity-40">{roleActionBusy ? t('Saving?', 'Saving?') : t('Assign role', 'Assign role')}</button>
                 </div>
+                {roleActionError ? <p role="alert" className="text-xs font-semibold text-[#9E1C0E]">{roleActionError}</p> : null}
               </div>
             </div>
 
@@ -869,7 +949,7 @@ export function AdminDirectoryPage() {
                 {t('Account Lifecycle State', 'حالة الحساب في النظام')}
               </h3>
               <div className="flex flex-wrap gap-2">
-                {['Active', 'Admitted', 'Graduated', 'Archived'].map((state) => (
+                {['Active', 'Invited', 'Suspended', 'Graduated', 'Archived'].map((state) => (
                   <button
                     key={state}
                     type="button"
@@ -1035,6 +1115,16 @@ export function AdminDirectoryPage() {
         </div>
       </AdminSlideOver>
 
+      {/* FACULTY EDITOR */}
+      <AdminSlideOver open={facultyDrawerOpen} onClose={() => setFacultyDrawerOpen(false)} title={editingFacultyId ? t('Edit Faculty', 'تعديل الكلية') : t('Add Faculty', 'إضافة كلية')}>
+        <form onSubmit={handleSaveFaculty} className="space-y-3">
+          <input type="text" value={facultyCode} onChange={(e) => setFacultyCode(e.target.value)} required maxLength={20} placeholder={t('Faculty code', 'رمز الكلية')} className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs" />
+          <input type="text" value={facultyName} onChange={(e) => setFacultyName(e.target.value)} required maxLength={120} placeholder={t('Faculty name', 'اسم الكلية')} className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs" />
+          {facultyError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{facultyError}</p>}
+          <button type="submit" className="w-full min-h-[44px] rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD]">{t('Save Faculty', 'حفظ الكلية')}</button>
+        </form>
+      </AdminSlideOver>
+
       {/* SLIDE-OVER 4: DEPARTMENT EDITOR */}
       <AdminSlideOver
         open={deptDrawerOpen}
@@ -1050,13 +1140,15 @@ export function AdminDirectoryPage() {
               placeholder={t('Code (e.g. CS)', 'الرمز')}
               className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
             />
-            <input
-              type="text"
+            <select
               value={deptFaculty}
               onChange={(e) => setDeptFaculty(e.target.value)}
-              placeholder={t('Faculty name', 'الكلية')}
+              required
               className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-            />
+            >
+              <option value="">{t('Select faculty', 'اختر الكلية')}</option>
+              {faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{faculty.code} · {faculty.name}</option>)}
+            </select>
           </div>
           <input
             type="text"
@@ -1072,21 +1164,7 @@ export function AdminDirectoryPage() {
             placeholder={t('Department Name (AR)', 'اسم القسم (عربي)')}
             className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
           />
-          <input
-            type="text"
-            value={deptHead}
-            onChange={(e) => setDeptHead(e.target.value)}
-            placeholder={t('Department Head', 'رئيس القسم')}
-            className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-          />
-          <select
-            value={deptStatus}
-            onChange={(e) => setDeptStatus(e.target.value)}
-            className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs font-bold"
-          >
-            <option value="Active">Active</option>
-            <option value="Archived">Archived</option>
-          </select>
+          {structureError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{structureError}</p>}
           <button
             type="submit"
             className="w-full min-h-[44px] rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD]"
@@ -1100,8 +1178,8 @@ export function AdminDirectoryPage() {
       <AdminSlideOver
         open={courseDrawerOpen}
         onClose={() => setCourseDrawerOpen(false)}
-        title={editingCourseId ? t(`Edit ${courseCode}`, `تعديل ${courseCode}`) : t('Add Course Offering', 'إضافة مقرر دراسي')}
-        subtitle={t('Validates seat capacity and prerequisite cycles.', 'يتحقق من سعة القاعات وعدم وجود تعارض في المتطلب السابق.')}
+        title={editingCourseId ? t(`Edit ${courseCode}`, `تعديل ${courseCode}`) : t('Add Academic Course', 'إضافة مقرر أكاديمي')}
+        subtitle={t('Create or update a persistent course catalogue record.', 'إنشاء أو تحديث سجل مقرر أكاديمي دائم.')}
       >
         <form onSubmit={handleSaveCourse} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1130,55 +1208,16 @@ export function AdminDirectoryPage() {
             placeholder={t('Course Name (EN)', 'اسم المقرر (إنجليزي)')}
             className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
           />
-          <input
-            type="text"
-            value={courseNameAr}
-            onChange={(e) => setCourseNameAr(e.target.value)}
-            placeholder={t('Course Name (AR)', 'اسم المقرر (عربي)')}
-            className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-          />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <input
-              type="text"
-              value={courseTeacher}
-              onChange={(e) => setCourseTeacher(e.target.value)}
-              placeholder={t('Lecturer', 'المحاضر')}
-              className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-            />
-            <input
-              type="text"
-              value={coursePrereq}
-              onChange={(e) => setCoursePrereq(e.target.value)}
-              placeholder={t('Prerequisite Code', 'المتطلب السابق')}
-              className="min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-bold text-[#6E645D] mb-1">
-                {t('Enrolled', 'المسجلون')}
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={courseEnrolled}
-                onChange={(e) => setCourseEnrolled(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-[#6E645D] mb-1">
-                {t('Seat Capacity', 'السعة القصوى')}
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={courseCapacity}
-                onChange={(e) => setCourseCapacity(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs tabular-nums"
-              />
-            </div>
-          </div>
+          <select value={courseDepartmentId} onChange={(e) => { setCourseDepartmentId(e.target.value); if (e.target.value) setCourseFacultyId(''); }} required className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs">
+            <option value="">{t('Select owning department', 'اختر القسم الأكاديمي')}</option>
+            {departments.map((department) => <option key={department.id} value={department.id}>{department.code} · {department.name}</option>)}
+          </select>
+          <select value={courseFacultyId} onChange={(e) => { setCourseFacultyId(e.target.value); if (e.target.value) setCourseDepartmentId(''); }} className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-white px-3 text-xs">
+            <option value="">{t('Or select a faculty owner', 'أو اختر كلية مالكة')}</option>
+            {faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{faculty.code} · {faculty.name}</option>)}
+          </select>
+
+
           {courseError ? (
             <p role="alert" className="rounded-xl bg-[#FFE9E5] px-3 py-2 text-xs font-semibold text-[#9E1C0E]">
               {courseError}

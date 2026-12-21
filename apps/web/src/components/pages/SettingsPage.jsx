@@ -179,6 +179,13 @@ export function SettingsPage() {
             })}
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              { key: 'events', title: t('Campus events', '??????? ???????'), desc: t('New event publications and registration updates.', '????????? ??????? ???????? ???????.') },
+              { key: 'surveys', title: t('University surveys', '????????? ???????'), desc: t('New surveys and feedback forms.', '??????????? ?????? ????? ???????.') },
+            ].map((item) => <label key={item.key} className="flex items-start justify-between gap-3 rounded-xl border border-[#E8E3D9] bg-white p-3"><span><span className="block text-sm font-semibold">{item.title}</span><span className="mt-1 block text-xs text-[#6E645D]">{item.desc}</span></span><input type="checkbox" checked={prefs[item.key] !== false} onChange={e=>updatePrefs({[item.key]:e.target.checked})} className="mt-1 h-5 w-5 accent-[#B81104]"/></label>)}
+          </div>
+
           <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 sm:grid-cols-3">
             <label className="flex items-center gap-2.5 text-xs font-semibold text-[#302521] cursor-pointer">
               <input
@@ -283,7 +290,7 @@ export function SettingsPage() {
             </div>
             <p className="text-xs leading-relaxed text-[#6E645D]">
               {t(
-                'All profile updates, course registrations, and preferences are currently stored locally in your browser during UI development.',
+                'Notification and display preferences are saved to your university account. Some profile details and other workspace-only settings are still stored locally on this device.',
                 'جميع التعديلات والتسجيلات والتفضيلات محفوظة محليًا في المتصفح حاليًا أثناء تصميم الواجهات.'
               )}
             </p>

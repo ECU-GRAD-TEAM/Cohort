@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BarChart3,
@@ -37,18 +37,31 @@ const STAFF_APPOINTMENT_TARGETS = [
   { name: 'Eng. Kareem Adel', roleLabel: 'CS201 Teaching Assistant', location: 'TA Wing · Room C-108' },
 ];
 
+function AnnouncementFeedLoader() {
+  const { api, setData } = useCohort();
+  useEffect(() => {
+    let active = true;
+    api.announcements().then((rows) => {
+      if (!active) return;
+      setData((prev) => ({ ...prev, announcements: rows.map((row) => ({ id: row.id, title: row.title, titleAr: row.title, body: row.body, audience: row.audience, course: row.audience === 'tenant' ? 'All Campus' : (row.role_key === 'student' ? 'Students' : row.role_key === 'instructor' ? 'Instructor role' : row.role_key), date: new Date(row.publish_at).toISOString().slice(0, 10) })) }));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [api, setData]);
+  return null;
+}
+
 function AdminDashboardView() {
-  const { lang, t, profile, data, setData, navigate, showToast, logAudit, updatePetitionStatus } =
+  const { lang, t, profile, data, setData, navigate, showToast, logAudit, updatePetitionStatus, api } =
     useCohort();
-  const firstName = (lang === 'ar' && profile?.nameAr ? profile.nameAr : profile?.name || 'Elena').split(
-    ' '
-  )[0];
+  const firstName = (lang === 'ar' && profile?.nameAr ? profile.nameAr : profile?.name || 'Elena').split(' ')[0];
 
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeAudience, setNoticeAudience] = useState('All Campus');
   const [noticeBody, setNoticeBody] = useState('');
   const [isEmergency, setIsEmergency] = useState(false);
+  const [liveDashboardLoading, setLiveDashboardLoading] = useState(true);
+  const [liveDashboardError, setLiveDashboardError] = useState('');
 
   const directoryUsers = useMemo(() => data.directoryUsers || [], [data.directoryUsers]);
   const seatSummary = useMemo(() => {
@@ -67,91 +80,116 @@ function AdminDashboardView() {
     [data.registrations]
   );
   const openTickets = useMemo(
-    () => (data.supportTickets || []).filter((tk) => tk.status !== 'Resolved'),
+    () => (data.supportTickets || []).filter((tk) => !['Resolved', 'Closed'].includes(tk.status)),
     [data.supportTickets]
   );
 
   const pendingTotal = pendingPetitions.length + pendingRegistrations.length + openTickets.length;
 
-  const aiBudget = data.aiGovernance || { monthlySpendUsd: 742, monthlyBudgetUsd: 1200 };
-  const aiPct =
-    aiBudget.monthlyBudgetUsd > 0
-      ? Math.min(100, Math.round((aiBudget.monthlySpendUsd / aiBudget.monthlyBudgetUsd) * 100))
-      : 0;
-
-  const handleQuickApproveReg = (reg) => {
-    setData((prev) => ({
-      ...prev,
-      registrations: prev.registrations.map((r) =>
-        r.id === reg.id ? { ...r, status: 'Approved' } : r
-      ),
+  useEffect(() => {
+    let active = true;
+    setLiveDashboardLoading(true);
+    setLiveDashboardError('');
+    setData((previous) => ({
+      ...previous, directoryUsers: [], departments: [], courses: [], petitions: [],
+      registrations: [], supportTickets: [], regulations: [], aiGovernance: {},
+      academicCalendar: { milestones: [], registrationWindowOpen: null },
     }));
-    logAudit('Registration Approved', `${reg.courseCode} · ${reg.studentId}`, `Quick approved ${reg.studentName} from Command Center.`);
-    showToast(
-      t(
-        `Approved ${reg.studentName} in ${reg.courseCode}.`,
-        `تم اعتماد تسجيل ${reg.studentNameAr || reg.studentName} في ${reg.courseCode}.`
-      )
-    );
-  };
+    const load = async () => {
+      const results = await Promise.allSettled([
+        api.adminDirectory(), api.adminAcademicStructure(), api.adminSupportTickets(),
+        api.adminPetitions(), api.adminEnrollments(), api.adminGovernance(),
+      ]);
+      if (!active) return;
+      const next = {};
+      const failures = [];
+      const [directory, structure, tickets, petitions, enrollments, governance] = results;
+      if (directory.status === 'fulfilled') next.directoryUsers = directory.value.users || [];
+      else failures.push('directory');
+      if (structure.status === 'fulfilled') {
+        next.departments = structure.value.departments || [];
+        next.courses = (structure.value.courses || []).map((course) => ({
+          ...course, status: course.active ? 'Active' : 'Inactive',
+          capacity: Number(course.capacity) || 0, enrolled: Number(course.enrolled) || 0,
+        }));
+      } else failures.push('academic structure');
+      if (tickets.status === 'fulfilled') {
+        const statusLabels = { open: 'Open', in_progress: 'In Progress', waiting_on_requester: 'Waiting on Requester', escalated: 'Escalated', resolved: 'Resolved', closed: 'Closed' };
+        next.supportTickets = (tickets.value.tickets || []).map((ticket) => ({
+          ...ticket, status: statusLabels[ticket.status] || ticket.status,
+        }));
+      } else failures.push('support tickets');
+      if (petitions.status === 'fulfilled') {
+        const statusLabels = { submitted: 'Submitted', under_review: 'Under Review', needs_information: 'Needs Information', approved: 'Approved', rejected: 'Rejected', resolved: 'Resolved' };
+        next.petitions = (petitions.value.petitions || []).map((petition) => ({
+          ...petition, status: statusLabels[petition.status] || petition.status,
+        }));
+      } else failures.push('petitions');
+      if (enrollments.status === 'fulfilled') {
+        const statusLabels = { enrolled: 'Enrolled', waitlisted: 'Waitlisted', pending: 'Pending Advisor', completed: 'Completed', dropped: 'Dropped', withdrawn: 'Withdrawn' };
+        next.registrations = (enrollments.value.enrollments || []).map((enrollment) => ({
+          ...enrollment, studentName: enrollment.studentName, status: statusLabels[enrollment.status] || enrollment.status,
+        }));
+      } else failures.push('enrolments');
+      if (governance.status === 'fulfilled') {
+        const saved = governance.value.governance || {};
+        next.regulations = Array.isArray(saved.regulations) ? saved.regulations : [];
+        next.aiGovernance = saved.aiGovernance || {};
+      } else failures.push('governance settings');
+      setData((previous) => ({ ...previous, ...next }));
+      setLiveDashboardError(failures.length ? `Some live administrator data is unavailable: ${failures.join(', ')}.` : '');
+      setLiveDashboardLoading(false);
+    };
+    load().catch((error) => {
+      if (active) {
+        setLiveDashboardError(error?.message || 'Administrator data could not be loaded.');
+        setLiveDashboardLoading(false);
+      }
+    });
+    return () => { active = false; };
+  }, [api, setData]);
 
-  const handleQuickBroadcast = (e) => {
+  const aiBudget = data.aiGovernance || {};
+  const publishedPolicyCount = (data.regulations || []).filter((item) => item.status === 'Published').length;
+
+  const openEnrollmentManagement = () => navigate('admin-directory');
+
+  const handleQuickBroadcast = async (e) => {
     e.preventDefault();
     if (!noticeTitle.trim() || !noticeBody.trim()) {
-      showToast(t('Enter broadcast title and message.', 'أدخل عنوان الإعلان ونصه.'));
+      showToast(t('Enter broadcast title and message.', 'Enter broadcast title and message.'));
       return;
     }
-    const nowDate = new Date().toISOString().slice(0, 10);
-    const annItem = {
-      id: `ann-${Date.now()}`,
-      title: isEmergency ? `[PRIORITY] ${noticeTitle.trim()}` : noticeTitle.trim(),
-      titleAr: isEmergency ? `[عاجل] ${noticeTitle.trim()}` : noticeTitle.trim(),
-      audience: noticeAudience,
-      course: noticeAudience === 'All Campus' ? 'Academic Affairs & Registrar' : noticeAudience,
-      date: nowDate,
-      body: noticeBody.trim(),
-    };
-    const forRole =
-      noticeAudience === 'Student'
-        ? 'Student'
-        : noticeAudience === 'Academic Staff'
-          ? 'Academic Staff'
-          : 'All';
-    const notifItem = {
-      id: `not-${Date.now()}`,
-      forRole,
-      prefKey: 'announcements',
-      category: 'announcements',
-      title: annItem.title,
-      titleAr: annItem.titleAr,
-      detail: `${noticeAudience} · ${noticeBody.trim().slice(0, 90)}`,
-      detailAr: `${noticeAudience} · ${noticeBody.trim().slice(0, 90)}`,
-      page: 'dashboard',
-      read: false,
-      time: 'Just now',
-      timeAr: 'الآن',
-    };
-    setData((prev) => ({
-      ...prev,
-      announcements: [annItem, ...(prev.announcements || [])],
-      notifications: [notifItem, ...(prev.notifications || [])],
-    }));
-    logAudit(
-      isEmergency ? 'Emergency Broadcast' : 'Campus Announcement',
-      noticeAudience,
-      noticeTitle.trim()
-    );
-    setNoticeTitle('');
-    setNoticeBody('');
-    setIsEmergency(false);
-    setBroadcastOpen(false);
-    showToast(t('Institutional notice published across Cohort.', 'تم نشر التعميم الجامعي لجميع الفئات المستهدفة.'));
+    try {
+      const published = isEmergency
+        ? await api.issueEmergencyAlert({ title: noticeTitle.trim(), body: noticeBody.trim(), severity: 'emergency' })
+        : await api.publishAnnouncement({ title: noticeTitle.trim(), body: noticeBody.trim(), audience: noticeAudience === 'All Campus' ? 'tenant' : 'role', ...(noticeAudience === 'All Campus' ? {} : { roleKey: noticeAudience === 'Student' ? 'student' : 'instructor' }), priority: 'normal' });
+      if (!isEmergency) {
+        const annItem = { id: published.id, title: published.title, titleAr: published.title, audience: noticeAudience, course: 'All Campus', date: new Date(published.publish_at).toISOString().slice(0, 10), body: published.body };
+        setData((prev) => ({ ...prev, announcements: [annItem, ...(prev.announcements || [])] }));
+      }
+      logAudit(isEmergency ? 'Emergency Alert Issued' : 'Campus Announcement', noticeAudience, noticeTitle.trim());
+      setNoticeTitle(''); setNoticeBody(''); setIsEmergency(false); setBroadcastOpen(false);
+      showToast(isEmergency ? t('Emergency alert delivered to active university accounts.', '?? ????? ????? ??????? ??? ?????? ??????? ??????.') : t('Institutional notice published across Cohort.', 'Institutional notice published across Cohort.'));
+    } catch (error) {
+      showToast(error?.message || t('Announcement could not be published.', 'Announcement could not be published.'));
+    }
   };
 
   const milestones = data.academicCalendar?.milestones || [];
 
+  if (liveDashboardLoading) {
+    return (
+      <section className="page-enter space-y-4">
+        <AnnouncementFeedLoader />
+        <p role="status" className="text-sm text-[#6E645D]">{t('Loading live university records…', 'جارٍ تحميل سجلات الجامعة المباشرة…')}</p>
+      </section>
+    );
+  }
+
   return (
     <section className="page-enter space-y-6">
+      <AnnouncementFeedLoader />
       {/* Header Banner */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
@@ -170,15 +208,18 @@ function AdminDashboardView() {
         </div>
         <div className="inline-flex items-center gap-2 rounded-xl border border-[#E8E3D9] bg-white px-3.5 py-2 text-xs font-semibold text-[#302521]">
           <Calendar className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
-          <span>{t('Week 8 · Fall Semester 2026', 'الأسبوع ٨ · فصل خريف ٢٠٢٦')}</span>
+          <span>{t('Live academic records', 'Live academic records')}</span>
         </div>
       </div>
+
+      {liveDashboardError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{liveDashboardError}</p> : null}
+      {liveDashboardLoading ? <p role="status" className="text-xs text-[#6E645D]">Loading live university records...</p> : null}
 
       {/* Hero Callout */}
       <div className="cohort-hero rounded-2xl p-6 sm:p-8 flex flex-col justify-between gap-6 md:flex-row md:items-center">
         <div className="space-y-3 max-w-xl">
           <span className="inline-block rounded-md bg-white/15 px-2.5 py-1 text-[10px] font-bold tracking-widest uppercase text-[#FFFACD]">
-            {t('REGISTRAR & GOVERNANCE · FALL 2026', 'مكتب المسجل والحوكمة · خريف ٢٠٢٦')}
+            {t('UNIVERSITY OPERATIONS · LIVE', 'UNIVERSITY OPERATIONS · LIVE')}
           </span>
           <h2 className="text-2xl font-bold leading-snug sm:text-3xl">
             {t(
@@ -188,12 +229,8 @@ function AdminDashboardView() {
           </h2>
           <p className="text-xs leading-relaxed text-[#FFFACD]/90 sm:text-sm">
             {t(
-              `${pendingTotal} queue items awaiting review · Registration window is ${
-                data.academicCalendar?.registrationWindowOpen ? 'Open' : 'Closed'
-              } · ${data.regulations?.filter((r) => r.ragIndexed).length || 0} regulations indexed for AI.`,
-              `${pendingTotal} طلبات بانتظار المراجعة · نافذة التسجيل ${
-                data.academicCalendar?.registrationWindowOpen ? 'مفتوحة' : 'مغلقة'
-              } · ${data.regulations?.filter((r) => r.ragIndexed).length || 0} لوائح مفهرسة للمساعد الذكي.`
+              `${pendingTotal} queue items awaiting review - ${publishedPolicyCount} published university policy entries.`,
+              `${pendingTotal} queue items await review - ${publishedPolicyCount} published policy entries.`
             )}
           </p>
           <div className="flex flex-wrap gap-2.5 pt-1">
@@ -240,10 +277,10 @@ function AdminDashboardView() {
           </button>
           <button
             type="button"
-            onClick={() => navigate('assistant')}
+            onClick={() => navigate('admin-governance')}
             className="flex w-full items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-start font-semibold text-white hover:bg-white/20"
           >
-            <span>{t('Executive AI Assistant', 'المساعد التنفيذي الذكي')}</span>
+            <span>{t('AI Governance Controls', 'AI Governance Controls')}</span>
             <Sparkles className="h-4 w-4 text-[#FFFACD]" aria-hidden="true" />
           </button>
         </div>
@@ -260,7 +297,7 @@ function AdminDashboardView() {
               <input
                 type="checkbox"
                 checked={isEmergency}
-                onChange={(e) => setIsEmergency(e.target.checked)}
+                onChange={(e) => { setIsEmergency(e.target.checked); if (e.target.checked) setNoticeAudience('All Campus'); }}
                 className="h-4 w-4 accent-[#B81104]"
               />
               <span>{t('Priority Alert Banner', 'تنبيه عاجل')}</span>
@@ -278,13 +315,14 @@ function AdminDashboardView() {
             />
             <select
               value={noticeAudience}
+              disabled={isEmergency}
               onChange={(e) => setNoticeAudience(e.target.value)}
               aria-label={t('Target audience', 'الجمهور المستهدف')}
               className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-2 text-xs font-semibold text-[#302521]"
             >
               <option value="All Campus">{t('All Campus', 'الجميع')}</option>
               <option value="Student">{t('Students Only', 'الطلاب فقط')}</option>
-              <option value="Academic Staff">{t('Academic Staff Only', 'هيئة التدريس فقط')}</option>
+              <option value="Academic Staff">{t('Instructor role only', 'هيئة التدريس فقط')}</option>
             </select>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -366,13 +404,13 @@ function AdminDashboardView() {
           className="cohort-card p-5 text-start transition hover:border-[#B81104]/50"
         >
           <span className="text-xs font-semibold text-[#6E645D]">
-            {t('Monthly AI Quota Spend', 'استهلاك ميزانية الذكاء الاصطناعي')}
+            {t('Monthly AI Budget Cap', 'استهلاك ميزانية الذكاء الاصطناعي')}
           </span>
           <p className="mt-2 text-3xl font-extrabold text-[#16845B] tabular-nums">
-            {aiPct}%
+            {aiBudget.monthlyBudgetUsd ? `$${aiBudget.monthlyBudgetUsd}` : 'Not set'}
           </p>
           <span className="mt-1 block text-xs font-semibold text-[#6E645D] tabular-nums">
-            ${aiBudget.monthlySpendUsd} / ${aiBudget.monthlyBudgetUsd} USD
+            {t('Configured cap - usage not metered', 'Configured cap - usage not metered')}
           </span>
         </button>
       </div>
@@ -464,7 +502,7 @@ function AdminDashboardView() {
                   <div className="flex shrink-0 flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => handleQuickApproveReg(reg)}
+                      onClick={openEnrollmentManagement}
                       className="min-h-[36px] rounded-lg bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90"
                     >
                       {t('Approve Enrolment', 'اعتماد التسجيل')}
@@ -826,6 +864,7 @@ export function DashboardPage() {
 
   return (
     <section className="page-enter space-y-6">
+      <AnnouncementFeedLoader />
       {/* Header Banner */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
@@ -853,7 +892,7 @@ export function DashboardPage() {
         </div>
         <div className="inline-flex items-center gap-2 rounded-xl border border-[#E8E3D9] bg-white px-3.5 py-2 text-xs font-semibold text-[#302521]">
           <Calendar className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
-          <span>{t('Week 8 · Fall Semester 2026', 'الأسبوع ٨ · فصل خريف ٢٠٢٦')}</span>
+          <span>{t('Live academic records', 'Live academic records')}</span>
         </div>
       </div>
 

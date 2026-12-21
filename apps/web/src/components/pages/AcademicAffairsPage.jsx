@@ -28,6 +28,14 @@ const PETITION_TYPES_AR = {
   'Attendance Excuse (Medical)': 'عذر غياب طبي',
   'Profile Record Correction': 'تصحيح بيانات السجل الأكاديمي',
 };
+const PETITION_TYPE_KEYS = {
+  'Course Overload / Schedule Adjustment': 'course_overload',
+  'Grade Review Request': 'grade_review',
+  'Attendance Excuse (Medical)': 'attendance_excuse',
+  'Profile Record Correction': 'profile_correction',
+};
+const PETITION_TYPE_LABELS = Object.fromEntries(Object.entries(PETITION_TYPE_KEYS).map(([label, key]) => [key, label]));
+const PETITION_STATUS_LABELS = { submitted: 'Submitted', under_review: 'Under Review', needs_information: 'Needs Information', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' };
 
 export function AcademicAffairsPage() {
   const {
@@ -37,8 +45,7 @@ export function AcademicAffairsPage() {
     profile,
     data,
     navigate,
-    addPetition,
-    updatePetitionStatus,
+    api,
     showToast,
   } = useCohort();
 
@@ -49,6 +56,9 @@ export function AcademicAffairsPage() {
   // Petition modal / inline form state (Student)
   const [petitionType, setPetitionType] = useState('Course Overload / Schedule Adjustment');
   const [petitionDetail, setPetitionDetail] = useState('');
+  const [livePetitions, setLivePetitions] = useState([]);
+  const [petitionsLoading, setPetitionsLoading] = useState(false);
+  const [petitionsError, setPetitionsError] = useState('');
 
   const projectedScore = useMemo(
     () => (Number(courseworkScore) * 0.6 + Number(expectedFinal) * 0.4).toFixed(1),
@@ -69,23 +79,49 @@ export function AcademicAffairsPage() {
     return '1.50';
   }, [projectedScore]);
 
-  const studentPetitions = useMemo(
-    () =>
-      data.petitions.filter(
-        (pet) => !pet.studentId || pet.studentId === profile.id || pet.student === profile.name
-      ),
-    [data.petitions, profile.id, profile.name]
-  );
+  const loadPetitions = useCallback(async () => {
+    if (!['Student', 'Administrator', 'Academic Staff'].includes(role)) return;
+    setPetitionsLoading(true); setPetitionsError('');
+    try {
+      const result = role === 'Student' ? await api.myPetitions() : await api.adminPetitions();
+      const rows = result.petitions || [];
+      setLivePetitions(rows.map((petition) => {
+        const typeKey = petition.type || petition.petition_type;
+        const type = PETITION_TYPE_LABELS[typeKey] || typeKey;
+        const rawStatus = petition.status;
+        return {
+          ...petition, type, typeAr: PETITION_TYPES_AR[type] || type,
+          status: PETITION_STATUS_LABELS[rawStatus] || rawStatus,
+          student: petition.student || profile.name, studentId: petition.studentReference || (role === 'Student' ? profile.id : null),
+          date: petition.date || petition.created_at?.slice(0, 10) || '',
+          detail: petition.detail, resolutionNote: petition.resolutionNote || petition.resolution_note || null,
+        };
+      }));
+    } catch (cause) {
+      setPetitionsError(cause?.message || t('Academic petitions could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u062a\u0645\u0627\u0633\u0627\u062a.'));
+    } finally { setPetitionsLoading(false); }
+  }, [api, role, profile.id, profile.name, t]);
+  useEffect(() => { loadPetitions(); }, [loadPetitions]);
 
-  const handlePetitionSubmit = (e) => {
+  const studentPetitions = useMemo(() => livePetitions, [livePetitions]);
+
+  const handlePetitionSubmit = async (e) => {
     e.preventDefault();
     if (!petitionDetail.trim()) return;
-    addPetition({
-      type: petitionType,
-      typeAr: PETITION_TYPES_AR[petitionType] || petitionType,
-      detail: petitionDetail.trim(),
-    });
-    setPetitionDetail('');
+    try {
+      await api.createPetition({ type: PETITION_TYPE_KEYS[petitionType], detail: petitionDetail.trim() });
+      setPetitionDetail('');
+      await loadPetitions();
+      showToast(t('Your academic petition has been submitted.', '\u062a\u0645 \u062a\u0642\u062f\u064a\u0645 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633 \u0627\u0644\u0623\u0643\u0627\u062f\u064a\u0645\u064a.'));
+    } catch (cause) { showToast(cause?.message || t('Your petition could not be submitted.', '\u062a\u0639\u0630\u0631 \u062a\u0642\u062f\u064a\u0645 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.')); }
+  };
+
+  const handleReviewPetition = async (id, status) => {
+    try {
+      await api.updateAcademicPetition(id, { status });
+      await loadPetitions();
+      showToast(t('Academic petition updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.'));
+    } catch (cause) { showToast(cause?.message || t('The petition could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.')); }
   };
 
   const advisor = DIRECTORY_PEOPLE.find((p) => p.isAdvisor);
@@ -334,7 +370,7 @@ export function AcademicAffairsPage() {
               {t('Advisee Petitions', 'التماسات الإرشاد الأكاديمي')}
             </span>
             <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">
-              {data.petitions.length}
+              {livePetitions.length}
             </p>
             <p className="mt-1 text-xs text-[#B81104] font-semibold">
               {t('Advisor review required', 'يتطلب قرار المرشد الأكاديمي')}
@@ -468,8 +504,10 @@ export function AcademicAffairsPage() {
           <h2 className="text-base font-bold text-[#302521]">
             {t('Student Petitions Requiring Academic Staff Decision', 'الالتماسات الطلابية بانتظار قرار هيئة التدريس')}
           </h2>
+          {petitionsError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{petitionsError}</p>}
+          {petitionsLoading && <p role="status" className="text-xs text-[#6E645D]">{t('Loading academic petitions...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633\u0627\u062a...')}</p>}
           <div className="divide-y divide-[#E8E3D9]">
-            {data.petitions.map((pet) => (
+            {livePetitions.map((pet) => (
               <div
                 key={pet.id}
                 className="flex flex-col justify-between gap-3 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center"
@@ -477,26 +515,27 @@ export function AcademicAffairsPage() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-bold text-[#302521]">{pet.student}</span>
-                    <span className="text-xs text-[#6E645D]">({pet.studentId})</span>
+                    {pet.studentId ? <span className="text-xs text-[#6E645D]">({pet.studentId})</span> : null}
                     <StatusBadge status={pet.status} />
                   </div>
                   <p className="mt-1 text-xs font-semibold text-[#B81104]">
                     {lang === 'ar' ? pet.typeAr : pet.type} · {pet.date}
                   </p>
                   <p className="mt-1 text-xs text-[#6E645D]">{pet.detail}</p>
+                  {pet.resolutionNote ? <p className="mt-1 text-xs font-semibold text-[#16845B]">{t('Decision', '\u0627\u0644\u0642\u0631\u0627\u0631')}: {pet.resolutionNote}</p> : null}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => updatePetitionStatus(pet.id, 'Approved')}
+                    onClick={() => handleReviewPetition(pet.id, 'approved')}
                     className="min-h-[38px] rounded-lg bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90"
                   >
                     {t('Approve', 'اعتماد')}
                   </button>
                   <button
                     type="button"
-                    onClick={() => updatePetitionStatus(pet.id, 'Rejected')}
+                    onClick={() => handleReviewPetition(pet.id, 'rejected')}
                     className="min-h-[38px] rounded-lg border border-[#C93636]/40 bg-white px-3 py-1.5 text-xs font-bold text-[#C93636] hover:bg-[#FFE9E5]"
                   >
                     {t('Decline', 'رفض')}
@@ -828,12 +867,15 @@ export function AcademicAffairsPage() {
             </div>
           </form>
 
+          {petitionsError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{petitionsError}</p>}
+          {petitionsLoading && <p role="status" className="text-xs text-[#6E645D]">{t('Loading your petitions...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u062a\u0645\u0627\u0633\u0627\u062a\u0643...')}</p>}
           <div className="divide-y divide-[#E8E3D9] border-t border-[#E8E3D9] pt-2">
             {studentPetitions.map((pet) => (
               <div key={pet.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div>
                   <p className="font-bold text-[#302521]">{lang === 'ar' ? pet.typeAr : pet.type}</p>
                   <p className="text-[#6E645D]">{pet.detail}</p>
+                  {pet.resolutionNote ? <p className="mt-1 text-[11px] font-semibold text-[#16845B]">{t('Decision', '\u0627\u0644\u0642\u0631\u0627\u0631')}: {pet.resolutionNote}</p> : null}
                 </div>
                 <StatusBadge status={pet.status} />
               </div>

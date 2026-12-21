@@ -17,8 +17,25 @@ import { gpaRoutes } from "./routes/gpa.ts";
 import { meRoutes } from "./routes/me.ts";
 import { scheduleRoutes } from "./routes/schedule.ts";
 import { studentAiRoutes } from "./routes/student-ai.ts";
+import { studentStudyRoutes } from "./routes/student-study.ts";
 import { teachingStaffAiRoutes } from "./routes/teaching-staff-ai.ts";
+import { teachingStaffGradingRoutes } from "./routes/teaching-staff-grading.ts";
+import { teachingSubmissionRoutes } from "./routes/teaching-submissions.ts";
+import { teachingAssessmentRoutes } from "./routes/teaching-assessments.ts";
+import { studentAssessmentRoutes } from "./routes/student-assessments.ts";
 import { studentOverviewRoutes } from "./routes/student-overview.ts";
+import { announcementRoutes } from "./routes/announcements.ts";
+import { communicationRoutes } from "./routes/communication.ts";
+import { campusRoutes } from "./routes/campus.ts";
+import { emergencyRoutes } from "./routes/emergency.ts";
+import { campusMapRoutes } from "./routes/campus-map.ts";
+import { careerRoutes } from "./routes/careers.ts";
+import { adminDirectoryRoutes } from "./routes/admin-directory.ts";
+import { adminAcademicStructureRoutes } from "./routes/admin-academic-structure.ts";
+import { adminEnrollmentRoutes } from "./routes/admin-enrollments.ts";
+import { tenantSettingsRoutes } from "./routes/tenant-settings.ts";
+import { adminSupportTicketRoutes } from "./routes/admin-support-tickets.ts";
+import { academicPetitionRoutes } from "./routes/academic-petitions.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -61,7 +78,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
-  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "PUT", "DELETE"] });
+  await app.register(cors, { origin: deps.corsOrigin, methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] });
 
   app.setNotFoundHandler((_request, reply) => sendError(reply, new ApiError(404, "not_found", "Not found.")));
 
@@ -93,6 +110,18 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     });
 
     await scope.register(meRoutes);
+    await scope.register(announcementRoutes);
+    await scope.register(communicationRoutes);
+    await scope.register(campusRoutes);
+    await scope.register(emergencyRoutes);
+    await scope.register(campusMapRoutes);
+    await scope.register(careerRoutes);
+    await scope.register(adminDirectoryRoutes);
+    await scope.register(adminAcademicStructureRoutes);
+    await scope.register(adminEnrollmentRoutes);
+    await scope.register(tenantSettingsRoutes);
+    await scope.register(adminSupportTicketRoutes);
+    await scope.register(academicPetitionRoutes);
     await scope.register(catalogueRoutes);
     await scope.register(enrollmentRoutes);
     await scope.register(gradeRoutes);
@@ -100,7 +129,12 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     await scope.register(gpaRoutes);
     await scope.register(studentOverviewRoutes);
     await scope.register(studentAiRoutes);
+    await scope.register(studentStudyRoutes);
     await scope.register(teachingStaffAiRoutes);
+    await scope.register(teachingStaffGradingRoutes);
+    await scope.register(teachingSubmissionRoutes);
+    await scope.register(teachingAssessmentRoutes);
+    await scope.register(studentAssessmentRoutes);
   });
 
   return app;

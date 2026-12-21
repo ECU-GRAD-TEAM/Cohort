@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -17,17 +17,47 @@ import { StatusBadge } from '../common/StatusBadge';
 import { AdminSlideOver } from '../admin/AdminSlideOver';
 import { downloadSafeCsv } from '../../utils/exportCsv';
 
-const ADMIN_ASSIGNEES = ['Dr. Elena Vance', 'Mr. Tarek Mansour', 'Dr. Leila Hassan'];
+const DEFAULT_GOVERNANCE = {
+  aiGovernance: {
+    studentAssistantEnabled: true,
+    examWindowLock: true,
+    staffGradingHitl: true,
+    adminExecutiveAiEnabled: false,
+    monthlyBudgetUsd: 1200,
+    disclosureText: '',
+  },
+  regulations: [],
+};
 
 export function AdminGovernancePage() {
-  const { lang, t, data, setData, showToast, logAudit, updatePetitionStatus } = useCohort();
+  const { lang, t, data, setData, showToast, logAudit, api } = useCohort();
   const [activeTab, setActiveTab] = useState('requests');
+  const [tenantForm, setTenantForm] = useState(null);
+  const [tenantLoading, setTenantLoading] = useState(false);
+  const [tenantSaving, setTenantSaving] = useState(false);
+  const [tenantError, setTenantError] = useState('');
+  const [governanceState, setGovernanceState] = useState(DEFAULT_GOVERNANCE);
+  const [governanceLoading, setGovernanceLoading] = useState(false);
+  const [governanceError, setGovernanceError] = useState('');
+  const [auditEntries, setAuditEntries] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
 
   // Tab 1: Requests & Petitions Queue
   const [queueFilter, setQueueFilter] = useState('All');
   const [selectedCase, setSelectedCase] = useState(null); // { kind: 'petition'|'ticket', id }
   const [internalNoteInput, setInternalNoteInput] = useState('');
+  const [publicReplyInput, setPublicReplyInput] = useState('');
   const [pendingAction, setPendingAction] = useState(null); // { status, label }
+  const [liveTickets, setLiveTickets] = useState([]);
+  const [livePetitions, setLivePetitions] = useState([]);
+  const [petitionAssignees, setPetitionAssignees] = useState([]);
+  const [canAssignPetitions, setCanAssignPetitions] = useState(false);
+  const [petitionLoading, setPetitionLoading] = useState(false);
+  const [petitionError, setPetitionError] = useState('');
+  const [ticketAssignees, setTicketAssignees] = useState([]);
+  const [canAssignTickets, setCanAssignTickets] = useState(false);
+  const [ticketLoading, setTicketLoading] = useState(false);
+  const [ticketError, setTicketError] = useState('');
 
   // Tab 2: Announcements & Regulations
   const [annTitle, setAnnTitle] = useState('');
@@ -47,17 +77,92 @@ export function AdminGovernancePage() {
   // Tab 4: Audit Log filter
   const [auditQuery, setAuditQuery] = useState('');
 
-  const petitions = useMemo(() => data.petitions || [], [data.petitions]);
-  const tickets = useMemo(() => data.supportTickets || [], [data.supportTickets]);
-  const regulations = useMemo(() => data.regulations || [], [data.regulations]);
-  const aiGov = useMemo(() => data.aiGovernance || {}, [data.aiGovernance]);
-  const auditLog = useMemo(() => data.auditLog || [], [data.auditLog]);
+  const petitions = useMemo(() => livePetitions, [livePetitions]);
+  const tickets = useMemo(() => liveTickets, [liveTickets]);
+
+  const loadAdminPetitions = useCallback(async () => {
+    setPetitionLoading(true); setPetitionError('');
+    try {
+      const result = await api.adminPetitions();
+      const typeLabels = { course_overload: 'Course Overload / Schedule Adjustment', grade_review: 'Grade Review Request', attendance_excuse: 'Attendance Excuse (Medical)', profile_correction: 'Profile Record Correction' };
+      const typeLabelsAr = { course_overload: '\u062a\u0639\u062f\u064a\u0644 \u062c\u062f\u0648\u0644 / \u062a\u0633\u062c\u064a\u0644 \u0645\u0642\u0631\u0631', grade_review: '\u0637\u0644\u0628 \u0645\u0631\u0627\u062c\u0639\u0629 \u062f\u0631\u062c\u0629', attendance_excuse: '\u0639\u0630\u0631 \u063a\u064a\u0627\u0628 \u0637\u0628\u064a', profile_correction: '\u062a\u0635\u062d\u064a\u062d \u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u0633\u062c\u0644 \u0627\u0644\u0623\u0643\u0627\u062f\u064a\u0645\u064a' };
+      const statusLabels = { submitted: 'Submitted', under_review: 'Under Review', needs_information: 'Needs Information', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' };
+      setLivePetitions((result.petitions || []).map((petition) => ({
+        ...petition, type: typeLabels[petition.type] || petition.type, typeAr: typeLabelsAr[petition.type] || petition.type,
+        status: statusLabels[petition.status] || petition.status, assignedTo: petition.assigneeName || 'Unassigned',
+        assigneeId: petition.assignedTo, internalNotes: (petition.notes || []).map((note) => `${note.authorName} \u00b7 ${new Date(note.createdAt).toLocaleString()} \u00b7 ${note.body}`),
+      })));
+      setPetitionAssignees(result.assignees || []);
+      setCanAssignPetitions(Boolean(result.canAssign));
+    } catch (cause) { setPetitionError(cause?.message || t('Academic petitions could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u062a\u0645\u0627\u0633\u0627\u062a.')); }
+    finally { setPetitionLoading(false); }
+  }, [api, t]);
+
+  const loadSupportTickets = useCallback(async () => {
+    setTicketLoading(true); setTicketError('');
+    try {
+      const result = await api.adminSupportTickets();
+      const statusLabels = { open: 'Open', in_progress: 'In Progress', waiting_on_requester: 'Waiting on Requester', escalated: 'Escalated', resolved: 'Resolved', closed: 'Closed' };
+      setLiveTickets((result.tickets || []).map((ticket) => ({
+        id: ticket.id, kind: 'ticket', subject: ticket.subject, requesterName: ticket.requesterName,
+        requesterRole: 'Campus User', details: ticket.description, category: ticket.category,
+        status: statusLabels[ticket.status] || ticket.status, date: ticket.createdAt?.slice(0, 10),
+        priority: ticket.priority, assignedTo: ticket.assigneeName || 'Unassigned', assigneeId: ticket.assigneeId,
+        departmentName: ticket.departmentName, slaDueAt: ticket.slaDueAt, escalationLevel: ticket.escalationLevel,
+        publicComments: (ticket.comments || []).filter((comment) => !comment.isInternal),
+        internalNotes: (ticket.comments || []).filter((comment) => comment.isInternal)
+          .map((comment) => `${comment.authorName} \u00b7 ${new Date(comment.createdAt).toLocaleString()} \u00b7 ${comment.body}`),
+      })));
+      setTicketAssignees(result.assignees || []);
+      setCanAssignTickets(Boolean(result.canAssign));
+    } catch (cause) {
+      setTicketError(cause?.message || t('Support tickets could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u062a\u0630\u0627\u0643\u0631 \u0627\u0644\u062f\u0639\u0645.'));
+    } finally { setTicketLoading(false); }
+  }, [api, t]);
+  const loadGovernance = useCallback(async () => {
+    setGovernanceLoading(true);
+    setGovernanceError('');
+    try {
+      const result = await api.adminGovernance();
+      const saved = result.governance || {};
+      setGovernanceState({
+        aiGovernance: { ...DEFAULT_GOVERNANCE.aiGovernance, ...(saved.aiGovernance || {}), adminExecutiveAiEnabled: false, staffGradingHitl: true },
+        regulations: Array.isArray(saved.regulations) ? saved.regulations : [],
+      });
+    } catch (cause) {
+      setGovernanceError(cause?.message || t('Governance settings could not be loaded.', 'تعذر تحميل إعدادات الحوكمة.'));
+    } finally {
+      setGovernanceLoading(false);
+    }
+  }, [api, t]);
+
+  const loadAuditLog = useCallback(async () => {
+    setAuditLoading(true);
+    setGovernanceError('');
+    try {
+      const result = await api.adminAuditLog();
+      setAuditEntries(result.entries || []);
+    } catch (cause) {
+      setGovernanceError(cause?.message || t('The institutional audit log could not be loaded.', 'تعذر تحميل سجل التدقيق المؤسسي.'));
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [api, t]);
+
+  useEffect(() => {
+    if (activeTab === 'requests') { loadSupportTickets(); loadAdminPetitions(); }
+    if (activeTab === 'regulations' || activeTab === 'ai') loadGovernance();
+    if (activeTab === 'audit') loadAuditLog();
+  }, [activeTab, loadSupportTickets, loadAdminPetitions, loadGovernance, loadAuditLog]);
+  const regulations = governanceState.regulations || [];
+  const aiGov = governanceState.aiGovernance || DEFAULT_GOVERNANCE.aiGovernance;
+  const auditLog = auditEntries;
 
   const unifiedQueue = useMemo(() => {
     const petRows = petitions.map((p) => ({
       id: p.id,
       kind: 'petition',
-      code: p.id.toUpperCase(),
+      code: `P-${p.id.slice(0, 8).toUpperCase()}`,
       title: lang === 'ar' ? p.typeAr || p.type : p.type,
       requester: lang === 'ar' ? p.studentAr || p.student : p.student,
       requesterRole: 'Student',
@@ -65,7 +170,9 @@ export function AdminGovernancePage() {
       status: p.status,
       date: p.date || '2026-11-14',
       priority: p.type?.includes('Medical') ? 'High' : 'Normal',
-      assignedTo: p.assignedTo || 'Dr. Leila Hassan',
+      assignedTo: p.assignedTo || 'Unassigned',
+      assigneeId: p.assigneeId || null,
+      resolutionNote: p.resolutionNote || null,
       internalNotes: p.internalNotes || [],
     }));
     const tkRows = tickets.map((tk) => ({
@@ -79,16 +186,21 @@ export function AdminGovernancePage() {
       status: tk.status,
       date: tk.date || '2026-11-14',
       priority: tk.priority || 'Normal',
-      assignedTo: tk.assignedTo || 'Mr. Tarek Mansour',
+      assignedTo: tk.assignedTo || 'Unassigned',
+      assigneeId: tk.assigneeId || null,
+      publicComments: tk.publicComments || [],
+      slaDueAt: tk.slaDueAt || null,
+      departmentName: tk.departmentName || null,
+      escalationLevel: tk.escalationLevel || 0,
       internalNotes: tk.internalNotes || [],
     }));
     const all = [...petRows, ...tkRows];
     if (queueFilter === 'All') return all;
     if (queueFilter === 'Pending') {
-      return all.filter((item) => !['Approved', 'Rejected', 'Resolved'].includes(item.status));
+      return all.filter((item) => !['Approved', 'Rejected', 'Resolved', 'Closed', 'Withdrawn'].includes(item.status));
     }
     if (queueFilter === 'Completed') {
-      return all.filter((item) => ['Approved', 'Rejected', 'Resolved'].includes(item.status));
+      return all.filter((item) => ['Approved', 'Rejected', 'Resolved', 'Closed', 'Withdrawn'].includes(item.status));
     }
     return all.filter((item) => item.kind === queueFilter);
   }, [lang, petitions, queueFilter, tickets]);
@@ -101,156 +213,150 @@ export function AdminGovernancePage() {
   const openCaseDrawer = (item) => {
     setSelectedCase({ kind: item.kind, id: item.id });
     setInternalNoteInput('');
+    setPublicReplyInput('');
     setPendingAction(null);
   };
 
-  const handleSaveInternalNote = (e) => {
+  const handleSaveInternalNote = async (e) => {
     e.preventDefault();
     if (!activeCase || !internalNoteInput.trim()) return;
-    const noteText = `${internalNoteInput.trim()} (${new Date().toISOString().slice(0, 10)})`;
     if (activeCase.kind === 'petition') {
-      setData((prev) => ({
-        ...prev,
-        petitions: prev.petitions.map((p) =>
-          p.id === activeCase.id
-            ? { ...p, internalNotes: [...(p.internalNotes || []), noteText] }
-            : p
-        ),
-      }));
-    } else {
-      setData((prev) => ({
-        ...prev,
-        supportTickets: prev.supportTickets.map((tk) =>
-          tk.id === activeCase.id
-            ? { ...tk, internalNotes: [...(tk.internalNotes || []), noteText] }
-            : tk
-        ),
-      }));
+      try {
+        await api.addAcademicPetitionNote(activeCase.id, internalNoteInput.trim());
+        await loadAdminPetitions();
+        setInternalNoteInput('');
+        showToast(t('Private academic review note saved.', '\u062a\u0645 \u062d\u0641\u0638 \u0645\u0644\u0627\u062d\u0638\u0629 \u0627\u0644\u0645\u0631\u0627\u062c\u0639\u0629 \u0627\u0644\u0623\u0643\u0627\u062f\u064a\u0645\u064a\u0629.'));
+      } catch (cause) { showToast(cause?.message || t('The review note could not be saved.', '\u062a\u0639\u0630\u0631 \u062d\u0641\u0638 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629.')); }
+      return;
     }
+    if (activeCase.kind === 'ticket') {
+      try {
+        await api.addSupportTicketComment(activeCase.id, internalNoteInput.trim(), true);
+        await loadSupportTickets();
+        setInternalNoteInput('');
+        showToast(t('Private staff note saved to the ticket.', '\u062a\u0645 \u062d\u0641\u0638 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629 \u0627\u0644\u062f\u0627\u062e\u0644\u064a\u0629 \u0641\u064a \u0627\u0644\u062a\u0630\u0643\u0631\u0629.'));
+      } catch (cause) { showToast(cause?.message || t('The internal note could not be saved.', '\u062a\u0639\u0630\u0631 \u062d\u0641\u0638 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0629.')); }
+      return;
+    }
+    const noteText = `${internalNoteInput.trim()} (${new Date().toISOString().slice(0, 10)})`;
+    setData((prev) => ({ ...prev, petitions: prev.petitions.map((petition) => petition.id === activeCase.id
+      ? { ...petition, internalNotes: [...(petition.internalNotes || []), noteText] } : petition) }));
     logAudit('Internal Note Added', activeCase.code, internalNoteInput.trim());
     setInternalNoteInput('');
-    showToast(t('Private staff note added to dossier.', 'تمت إضافة الملاحظة الداخلية الخاصة بالملف.'));
+    showToast(t('Private staff note added to dossier.', '\u062a\u0645\u062a \u0625\u0636\u0627\u0641\u0629 \u0645\u0644\u0627\u062d\u0638\u0629 \u062f\u0627\u062e\u0644\u064a\u0629.'));
   };
 
-  const handleAssignOwner = (nextOwner) => {
+  const handleSavePublicReply = async (event) => {
+    event.preventDefault();
+    if (!activeCase || activeCase.kind !== 'ticket' || !publicReplyInput.trim()) return;
+    try {
+      await api.addSupportTicketComment(activeCase.id, publicReplyInput.trim(), false);
+      await loadSupportTickets();
+      setPublicReplyInput('');
+      showToast(t('Reply sent to the requester.', '\u062a\u0645 \u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0631\u062f \u0625\u0644\u0649 \u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628.'));
+    } catch (cause) { showToast(cause?.message || t('The reply could not be sent.', '\u062a\u0639\u0630\u0631 \u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0631\u062f.')); }
+  };
+
+  const handleAssignOwner = async (nextOwner) => {
     if (!activeCase) return;
     if (activeCase.kind === 'petition') {
-      setData((prev) => ({
-        ...prev,
-        petitions: prev.petitions.map((p) =>
-          p.id === activeCase.id ? { ...p, assignedTo: nextOwner } : p
-        ),
-      }));
-    } else {
-      setData((prev) => ({
-        ...prev,
-        supportTickets: prev.supportTickets.map((tk) =>
-          tk.id === activeCase.id ? { ...tk, assignedTo: nextOwner } : tk
-        ),
-      }));
+      if (!canAssignPetitions) return;
+      try {
+        await api.updateAcademicPetition(activeCase.id, { assignedTo: nextOwner || null });
+        await loadAdminPetitions();
+        showToast(t('Petition owner updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.'));
+      } catch (cause) { showToast(cause?.message || t('Petition owner could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.')); }
+      return;
     }
+    if (activeCase.kind === 'ticket') {
+      if (!canAssignTickets) return;
+      try {
+        await api.updateSupportTicket(activeCase.id, { assigneeId: nextOwner || null });
+        await loadSupportTickets();
+        showToast(t('Ticket owner updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0645\u0633\u0624\u0648\u0644.'));
+      } catch (cause) { showToast(cause?.message || t('Ticket owner could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0645\u0633\u0624\u0648\u0644.')); }
+      return;
+    }
+    setData((prev) => ({ ...prev, petitions: prev.petitions.map((petition) => petition.id === activeCase.id
+      ? { ...petition, assignedTo: nextOwner } : petition) }));
     logAudit('Case Assigned', activeCase.code, `Assigned owner to ${nextOwner}.`);
-    showToast(t(`Assigned to ${nextOwner}.`, `تم إسناد الطلب إلى ${nextOwner}.`));
+    showToast(t(`Assigned to ${nextOwner}.`, `\u062a\u0645 \u0625\u0633\u0646\u0627\u062f \u0627\u0644\u0637\u0644\u0628 \u0625\u0644\u0649 ${nextOwner}.`));
   };
 
-  const handleConfirmDecision = () => {
+  const handleConfirmDecision = async () => {
     if (!activeCase || !pendingAction) return;
     const nextStatus = pendingAction.status;
-    if (activeCase.kind === 'petition') {
-      updatePetitionStatus(activeCase.id, nextStatus, {
-        resolutionNote: `Registrar decision: ${nextStatus}`,
-      });
-    } else {
-      setData((prev) => ({
-        ...prev,
-        supportTickets: prev.supportTickets.map((tk) =>
-          tk.id === activeCase.id ? { ...tk, status: nextStatus } : tk
-        ),
-      }));
-      logAudit(`Ticket ${nextStatus}`, activeCase.code, `Updated support ticket status to ${nextStatus}.`);
-      showToast(t(`Support ticket marked as ${nextStatus}.`, `تم تحديث التذكرة إلى ${nextStatus}.`));
-    }
-    setPendingAction(null);
+    try {
+      if (activeCase.kind === 'petition') {
+        const petitionStatus = { Approved: 'approved', 'Under Review': 'under_review', Rejected: 'rejected' }[nextStatus];
+        await api.updateAcademicPetition(activeCase.id, { status: petitionStatus, resolutionNote: `Academic Affairs decision: ${nextStatus}` });
+        await loadAdminPetitions();
+        showToast(t('Academic petition status updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u062d\u0627\u0644\u0629 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.'));
+      } else {
+        await api.updateSupportTicket(activeCase.id, { status: nextStatus });
+        await loadSupportTickets();
+        showToast(t('Support ticket status updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u062d\u0627\u0644\u0629 \u0627\u0644\u062a\u0630\u0643\u0631\u0629.'));
+      }
+      setPendingAction(null);
+    } catch (cause) { showToast(cause?.message || t('The case could not be updated.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0637\u0644\u0628.')); }
   };
 
-  const handlePublishAnnouncement = (e) => {
+  const handlePublishAnnouncement = async (e) => {
     e.preventDefault();
     if (!annTitle.trim() || !annBody.trim()) {
-      showToast(t('Enter headline and message body.', 'أدخل عنوان التعميم ونص الرسالة.'));
+      showToast(t('Enter headline and message body.', 'Enter headline and message body.'));
       return;
     }
     const headline = annEmergency ? `[EMERGENCY] ${annTitle.trim()}` : annTitle.trim();
-    const headlineAr = annEmergency
-      ? `[عاجل] ${annTitleAr.trim() || annTitle.trim()}`
-      : annTitleAr.trim() || annTitle.trim();
-    const annItem = {
-      id: `ann-${Date.now()}`,
-      title: headline,
-      titleAr: headlineAr,
-      audience: annAudience,
-      course: annAudience === 'All Campus' ? 'Academic Affairs & Registrar' : annAudience,
-      date: new Date().toISOString().slice(0, 10),
-      body: annBody.trim(),
-    };
-    const forRole =
-      annAudience === 'Student'
-        ? 'Student'
-        : annAudience === 'Academic Staff'
-          ? 'Academic Staff'
-          : 'All';
-    const notifItem = {
-      id: `not-${Date.now()}`,
-      forRole,
-      prefKey: 'announcements',
-      category: 'announcements',
-      title: headline,
-      titleAr: headlineAr,
-      detail: `${annAudience} · ${annBody.trim().slice(0, 100)}`,
-      detailAr: `${annAudience} · ${annBody.trim().slice(0, 100)}`,
-      page: 'dashboard',
-      read: false,
-      time: 'Just now',
-      timeAr: 'الآن',
-    };
-    setData((prev) => ({
-      ...prev,
-      announcements: [annItem, ...(prev.announcements || [])],
-      notifications: [notifItem, ...(prev.notifications || [])],
-    }));
-    logAudit(annEmergency ? 'Emergency Alert Issued' : 'Broadcast Published', annAudience, headline);
-    setAnnTitle('');
-    setAnnTitleAr('');
-    setAnnBody('');
-    setAnnEmergency(false);
-    showToast(t('Announcement published to targeted feeds.', 'تم نشر التعميم للإشعارات المستهدفة.'));
+    const audience = annAudience === 'All Campus' ? 'tenant' : 'role';
+    const roleKey = annAudience === 'Student' ? 'student' : annAudience === 'Academic Staff' ? 'instructor' : undefined;
+    try {
+      const published = await api.publishAnnouncement({ title: headline, body: annBody.trim(), audience, ...(roleKey ? { roleKey } : {}), priority: annEmergency ? 'important' : 'normal' });
+      const annItem = { id: published.id, title: published.title, titleAr: published.title, audience: annAudience, course: annAudience === 'All Campus' ? 'Academic Affairs & Registrar' : annAudience, date: new Date(published.publish_at).toISOString().slice(0, 10), body: published.body };
+      setData((prev) => ({ ...prev, announcements: [annItem, ...(prev.announcements || [])] }));
+      logAudit(annEmergency ? 'Emergency Alert Issued' : 'Broadcast Published', annAudience, headline);
+      setAnnTitle(''); setAnnTitleAr(''); setAnnBody(''); setAnnEmergency(false);
+      showToast(t('Announcement published to the university feed.', 'Announcement published to the university feed.'));
+    } catch (error) {
+      showToast(error?.message || t('Announcement could not be published.', 'Announcement could not be published.'));
+    }
   };
 
-  const handleToggleRagIndex = (regId) => {
-    const reg = regulations.find((r) => r.id === regId);
-    const nextIndexed = !reg?.ragIndexed;
-    setData((prev) => ({
-      ...prev,
-      regulations: prev.regulations.map((r) =>
-        r.id === regId ? { ...r, ragIndexed: nextIndexed } : r
-      ),
-    }));
-    logAudit(
-      nextIndexed ? 'Regulation Indexed for AI' : 'Regulation Removed from AI Index',
-      reg?.code || regId,
-      reg?.title || ''
-    );
-    showToast(
-      nextIndexed
-        ? t(`${reg?.code} synced into AI Assistant corpus.`, `تمت فهرسة ${reg?.code} في قاعدة المساعد الذكي.`)
-        : t(`${reg?.code} paused from AI Assistant citations.`, `تم إيقاف استشهاد المساعد الذكي بـ ${reg?.code}.`)
-    );
+  const saveGovernance = async (nextState, successMessage) => {
+    setGovernanceLoading(true);
+    setGovernanceError('');
+    try {
+      const result = await api.updateAdminGovernance(nextState);
+      const saved = result.governance || nextState;
+      setGovernanceState({
+        aiGovernance: { ...DEFAULT_GOVERNANCE.aiGovernance, ...(saved.aiGovernance || {}), adminExecutiveAiEnabled: false, staffGradingHitl: true },
+        regulations: Array.isArray(saved.regulations) ? saved.regulations : [],
+      });
+      showToast(successMessage);
+      return true;
+    } catch (cause) {
+      setGovernanceError(cause?.message || t('Governance changes could not be saved.', 'تعذر حفظ تغييرات الحوكمة.'));
+      return false;
+    } finally {
+      setGovernanceLoading(false);
+    }
   };
 
-  const handleAddRegulation = (e) => {
+  const handleToggleRegulationStatus = (regId) => {
+    const reg = regulations.find((item) => item.id === regId);
+    if (!reg) return;
+    const nextRegulations = regulations.map((item) => item.id === regId
+      ? { ...item, status: item.status === 'Published' ? 'Archived' : 'Published' }
+      : item);
+    void saveGovernance({ ...governanceState, regulations: nextRegulations },
+      t('Regulation register status saved.', 'تم حفظ حالة اللائحة في السجل.'));
+  };
+
+  const handleAddRegulation = async (e) => {
     e.preventDefault();
     if (!regTitle.trim() || !regSummary.trim()) return;
     const item = {
-      id: `regu-${Date.now()}`,
+      id: `reg-${Date.now()}`,
       code: regCode.trim().toUpperCase(),
       title: regTitle.trim(),
       titleAr: regTitleAr.trim() || regTitle.trim(),
@@ -258,32 +364,25 @@ export function AdminGovernancePage() {
       version: regVersion.trim() || 'v1.0',
       effectiveDate: new Date().toISOString().slice(0, 10),
       status: 'Published',
-      ragIndexed: true,
       summary: regSummary.trim(),
       summaryAr: regSummary.trim(),
     };
-    setData((prev) => ({
-      ...prev,
-      regulations: [item, ...(prev.regulations || [])],
-    }));
-    logAudit('Regulation Published', `${item.code} (${item.version})`, item.title);
+    const saved = await saveGovernance({ ...governanceState, regulations: [item, ...regulations] },
+      t(`Published ${item.code} to the university policy register.`, `تم نشر ${item.code} في سجل سياسات الجامعة.`));
+    if (!saved) return;
     setRegDrawerOpen(false);
     setRegTitle('');
     setRegTitleAr('');
     setRegSummary('');
-    showToast(t(`Published ${item.code} and indexed for AI.`, `تم نشر ${item.code} وفهرسته للمساعد الذكي.`));
   };
 
   const updateAiGov = (patch, auditAction) => {
-    setData((prev) => ({
-      ...prev,
-      aiGovernance: {
-        ...(prev.aiGovernance || {}),
-        ...patch,
-      },
-    }));
-    logAudit(auditAction, 'Cohort AI Policy', JSON.stringify(patch));
-    showToast(t('AI governance policy updated live.', 'تم تحديث سياسة الذكاء الاصطناعي وتطبيقها فوراً.'));
+    const nextState = {
+      ...governanceState,
+      aiGovernance: { ...aiGov, ...patch },
+      regulations,
+    };
+    void saveGovernance(nextState, t('AI governance policy saved.', 'تم حفظ سياسة حوكمة الذكاء الاصطناعي.'));
   };
 
   const filteredAudit = useMemo(() => {
@@ -294,9 +393,35 @@ export function AdminGovernancePage() {
     );
   }, [auditLog, auditQuery]);
 
-  const budgetPct = aiGov.monthlyBudgetUsd
-    ? Math.min(100, Math.round(((Number(aiGov.monthlySpendUsd) || 0) / Number(aiGov.monthlyBudgetUsd)) * 100))
-    : 0;
+  const loadTenantSettings = useCallback(async () => {
+    setTenantLoading(true); setTenantError('');
+    try {
+      const result = await api.tenantSettings();
+      setTenantForm(result.settings);
+    } catch (cause) {
+      setTenantError(cause?.message || t('University settings could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629.'));
+    } finally { setTenantLoading(false); }
+  }, [api, t]);
+
+  useEffect(() => { if (activeTab === 'university') loadTenantSettings(); }, [activeTab, loadTenantSettings]);
+
+  const handleSaveTenantSettings = async (event) => {
+    event.preventDefault();
+    if (!tenantForm || tenantSaving) return;
+    setTenantSaving(true); setTenantError('');
+    try {
+      const result = await api.updateTenantSettings({
+        name: tenantForm.name.trim(), countryCode: tenantForm.countryCode?.trim() ? tenantForm.countryCode.trim().toUpperCase() : null,
+        defaultLocale: tenantForm.defaultLocale.trim(), timezone: tenantForm.timezone.trim(),
+        minGroupSize: Number(tenantForm.minGroupSize), maxCreditsPerTerm: Number(tenantForm.maxCreditsPerTerm),
+      });
+      setTenantForm(result.settings);
+      logAudit('University Settings Updated', result.settings.slug, 'Updated locale, time zone, privacy aggregation threshold, and academic credit limit.');
+      showToast(t('University settings saved.', '\u062a\u0645 \u062d\u0641\u0638 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629.'));
+    } catch (cause) {
+      setTenantError(cause?.message || t('University settings could not be saved.', '\u062a\u0639\u0630\u0631 \u062d\u0641\u0638 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629.'));
+    } finally { setTenantSaving(false); }
+  };
 
   return (
     <section className="page-enter space-y-6">
@@ -310,6 +435,9 @@ export function AdminGovernancePage() {
           </h1>
         </div>
       </div>
+
+      {governanceError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{governanceError}</p> : null}
+      {governanceLoading || auditLoading ? <p role="status" className="text-xs text-[#6E645D]">{t('Loading saved governance records?', 'جارٍ تحميل سجلات الحوكمة المحفوظة')}</p> : null}
 
       {/* Navigation Tabs */}
       <div
@@ -357,7 +485,8 @@ export function AdminGovernancePage() {
       {/* TAB 1: REQUESTS & PETITIONS QUEUE */}
       {activeTab === 'requests' ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
             {[
               { id: 'All', label: t('All Queue', 'الكل') },
               { id: 'Pending', label: t('Pending Review', 'قيد الانتظار') },
@@ -379,7 +508,12 @@ export function AdminGovernancePage() {
                 {f.label}
               </button>
             ))}
+            </div>
+            <button type="button" onClick={() => { loadSupportTickets(); loadAdminPetitions(); }} disabled={ticketLoading} className="rounded-xl border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold disabled:opacity-50">{ticketLoading ? t('Refreshing...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u062d\u062f\u064a\u062b...') : t('Refresh tickets', '\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u062a\u0630\u0627\u0643\u0631')}</button>
           </div>
+          {ticketError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{ticketError}</p>}
+          {petitionError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{petitionError}</p>}
+          {(ticketLoading || petitionLoading) && <p role="status" className="text-center text-xs text-[#6E645D]">{t('Refreshing request queues...', '\u062c\u0627\u0631\u064d \u062a\u062d\u062f\u064a\u062b \u0642\u0648\u0627\u0626\u0645 \u0627\u0644\u0637\u0644\u0628\u0627\u062a...')}</p>}
 
           <div className="cohort-card overflow-hidden">
             <div className="overflow-x-auto">
@@ -462,7 +596,7 @@ export function AdminGovernancePage() {
               >
                 <option value="All Campus">{t('All Campus (Students & Staff)', 'جميع منسوبي الجامعة')}</option>
                 <option value="Student">{t('Students Only', 'الطلاب فقط')}</option>
-                <option value="Academic Staff">{t('Academic Staff Only', 'هيئة التدريس فقط')}</option>
+                <option value="Academic Staff">{t('Instructor role only', 'هيئة التدريس فقط')}</option>
               </select>
             </div>
             <input
@@ -495,11 +629,14 @@ export function AdminGovernancePage() {
           </form>
 
           <div className="cohort-card p-5 space-y-4 lg:col-span-7">
+            <p className="rounded-lg border border-[#E8E3D9] bg-[#FCFBF6] px-3 py-2 text-xs text-[#6E645D]">
+              {t('Policy-register records and AI governance settings are saved to this university. Publishing a register entry does not automatically ingest its full text into AI document retrieval.', 'تُحفظ اللوائح وإعدادات حوكمة الذكاء الاصطناعي في قاعدة بيانات الجامعة. نشر لائحة في السجل لا يعني فهرسة نصها تلقائيًا ضمن مستندات المساعد الذكي.')}
+            </p>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <BookOpenCheck className="h-5 w-5 text-[#B81104]" aria-hidden="true" />
                 <h2 className="text-base font-extrabold text-[#302521]">
-                  {t('Versioned University Regulations & AI Corpus', 'اللوائح الجامعية وفهرس المساعد الذكي')}
+                  {t('University Policy Register', 'اللوائح الجامعية وفهرس المساعد الذكي')}
                 </h2>
               </div>
               <button
@@ -529,17 +666,17 @@ export function AdminGovernancePage() {
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={Boolean(reg.ragIndexed)}
-                      onClick={() => handleToggleRagIndex(reg.id)}
+                      aria-checked={reg.status === 'Published'}
+                      onClick={() => handleToggleRegulationStatus(reg.id)}
                       className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
-                        reg.ragIndexed
+                        reg.status === 'Published'
                           ? 'border-[#16845B]/40 bg-[#E8F5EC] text-[#16845B]'
                           : 'border-[#E8E3D9] bg-white text-[#6E645D]'
                       }`}
                     >
-                      {reg.ragIndexed
-                        ? t('✓ Indexed for AI Assistant', '✓ مفهرسة للمساعد الذكي')
-                        : t('Paused from AI', 'موقوفة عن الذكاء')}
+                      {reg.status === 'Published'
+                        ? t('✓ Published', '✓ مفهرسة للمساعد الذكي')
+                        : t('Archived', 'موقوفة عن الذكاء')}
                     </button>
                   </div>
                   <p className="text-xs text-[#6E645D]">
@@ -583,11 +720,6 @@ export function AdminGovernancePage() {
                   title: t('Mandatory Human Review for Staff Grading', 'إلزام المراجعة البشرية لتصحيح هيئة التدريس'),
                   desc: t('Ensures all written assessment scores require instructor confirmation before publication.', 'يُلزم اعتماد عضو هيئة التدريس لجميع الدرجات المقالية قبل النشر.'),
                 },
-                {
-                  key: 'adminExecutiveAiEnabled',
-                  title: t('Admin Executive AI Insights', 'المساعد التنفيذي للإدارة الجامعية'),
-                  desc: t('Enables aggregate-only capacity, petition, and quota Q&A in Executive AI.', 'يفعل الاستعلامات التحليلية المجمعة للإدارة دون كشف محادثات خاصة.'),
-                },
               ].map((item) => {
                 const checked = Boolean(aiGov[item.key]);
                 const inputId = `aigov-${item.key}`;
@@ -609,6 +741,7 @@ export function AdminGovernancePage() {
                       aria-checked={checked}
                       aria-describedby={descId}
                       checked={checked}
+                      disabled={item.key === 'staffGradingHitl'}
                       onChange={(e) =>
                         updateAiGov({ [item.key]: e.target.checked }, `AI Toggle: ${item.key}`)
                       }
@@ -625,19 +758,9 @@ export function AdminGovernancePage() {
               <h2 className="text-base font-extrabold text-[#302521]">
                 {t('Monthly Budget & Disclosure Banner', 'الميزانية الشهرية ونص الإفصاح')}
               </h2>
-              <p className="text-xs text-[#6E645D] mt-1 tabular-nums">
-                ${aiGov.monthlySpendUsd || 0} / ${aiGov.monthlyBudgetUsd || 1200} USD ({budgetPct}%){' '}
-                · {aiGov.tokenUsedMillions || 14.8}M / {aiGov.tokenLimitMillions || 25}M tokens
+              <p className="text-xs text-[#6E645D] mt-1">
+                {t('The monthly budget threshold is saved as policy. Actual cost and token metering are not connected yet.', 'تم حفظ حد الميزانية الشهرية كسياسة. قياس التكلفة والرموز الفعلي غير متصل حتى الآن.')}
               </p>
-              <div
-                role="progressbar"
-                aria-valuenow={budgetPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#EFECE5]"
-              >
-                <div className="h-full rounded-full bg-[#16845B]" style={{ width: `${budgetPct}%` }} />
-              </div>
             </div>
 
             <div>
@@ -650,9 +773,11 @@ export function AdminGovernancePage() {
                 min={200}
                 max={10000}
                 value={aiGov.monthlyBudgetUsd || 1200}
-                onChange={(e) =>
-                  updateAiGov({ monthlyBudgetUsd: Math.max(200, Number(e.target.value) || 1200) }, 'Budget Cap Adjusted')
-                }
+                onChange={(e) => setGovernanceState((current) => ({
+                  ...current,
+                  aiGovernance: { ...(current.aiGovernance || DEFAULT_GOVERNANCE.aiGovernance), monthlyBudgetUsd: Number(e.target.value) || 200 },
+                }))}
+                onBlur={(e) => updateAiGov({ monthlyBudgetUsd: Math.max(200, Number(e.target.value) || 1200) }, 'Budget Cap Adjusted')}
                 className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold tabular-nums"
               />
             </div>
@@ -674,6 +799,49 @@ export function AdminGovernancePage() {
       ) : null}
 
       {/* TAB 4: AUDIT LOG */}
+      {activeTab === 'university' ? (
+        <form onSubmit={handleSaveTenantSettings} className="cohort-card space-y-5 rounded-2xl p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-extrabold text-[#302521]">{t('University configuration', '\u0625\u0639\u062f\u0627\u062f \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</h2>
+              <p className="mt-1 max-w-3xl text-sm text-[#6E645D]">{t('Configure this university?s locale, time zone, privacy aggregation threshold and academic credit limit. Changes apply only to your tenant.', '\u062d\u062f\u062f \u0627\u0644\u0644\u063a\u0629 \u0648\u0627\u0644\u062a\u0648\u0642\u064a\u062a \u0627\u0644\u0645\u062d\u0644\u064a \u0648\u062d\u062f \u062a\u062c\u0645\u064a\u0639 \u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u062e\u0635\u0648\u0635\u064a\u0629 \u0648\u0627\u0644\u062d\u062f \u0627\u0644\u0623\u0642\u0635\u0649 \u0644\u0644\u0633\u0627\u0639\u0627\u062a \u0627\u0644\u0645\u0639\u062a\u0645\u062f\u0629. \u062a\u0637\u0628\u0642 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a \u0639\u0644\u0649 \u062c\u0627\u0645\u0639\u062a\u0643 \u0641\u0642\u0637.')}</p>
+            </div>
+            <button type="button" onClick={loadTenantSettings} disabled={tenantLoading || tenantSaving} className="rounded-xl border border-[#E5DCCF] px-3 py-2 text-xs font-bold disabled:opacity-50">{t('Refresh', '\u062a\u062d\u062f\u064a\u062b')}</button>
+          </div>
+          {tenantError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{tenantError}</p>}
+          {tenantLoading && <p role="status" className="py-5 text-sm text-[#6E645D]">{t('Loading university configuration...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629...')}</p>}
+          {!tenantLoading && tenantForm && <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="text-xs font-bold text-[#514740]">{t('University name', '\u0627\u0633\u0645 \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}
+                <input required minLength={2} maxLength={160} value={tenantForm.name} onChange={(event) => setTenantForm((current) => ({ ...current, name: event.target.value }))} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Country code (ISO 3166-1 alpha-2)', '\u0631\u0645\u0632 \u0627\u0644\u062f\u0648\u0644\u0629')}
+                <input maxLength={2} value={tenantForm.countryCode || ''} onChange={(event) => setTenantForm((current) => ({ ...current, countryCode: event.target.value.toUpperCase() }))} placeholder="EG" className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm uppercase" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Default locale', '\u0627\u0644\u0644\u063a\u0629 \u0627\u0644\u0627\u0641\u062a\u0631\u0627\u0636\u064a\u0629')}
+                <input required maxLength={35} value={tenantForm.defaultLocale} onChange={(event) => setTenantForm((current) => ({ ...current, defaultLocale: event.target.value }))} placeholder="en or ar-EG" className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('IANA time zone', '\u0627\u0644\u0645\u0646\u0637\u0642\u0629 \u0627\u0644\u0632\u0645\u0646\u064a\u0629')}
+                <input required maxLength={80} value={tenantForm.timezone} onChange={(event) => setTenantForm((current) => ({ ...current, timezone: event.target.value }))} placeholder="Africa/Cairo" className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Minimum group size for analytics', '\u0627\u0644\u062d\u062f \u0627\u0644\u0623\u062f\u0646\u0649 \u0644\u062d\u062c\u0645 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629 \u0641\u064a \u0627\u0644\u062a\u062d\u0644\u064a\u0644\u0627\u062a')}
+                <input required type="number" min={3} max={1000} step={1} value={tenantForm.minGroupSize} onChange={(event) => setTenantForm((current) => ({ ...current, minGroupSize: Number(event.target.value) }))} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-[#514740]">{t('Maximum credits per term', '\u0627\u0644\u062d\u062f \u0627\u0644\u0623\u0642\u0635\u0649 \u0644\u0644\u0633\u0627\u0639\u0627\u062a \u0641\u064a \u0627\u0644\u0641\u0635\u0644')}
+                <input required type="number" min={1} max={99} step="0.5" value={tenantForm.maxCreditsPerTerm} onChange={(event) => setTenantForm((current) => ({ ...current, maxCreditsPerTerm: Number(event.target.value) }))} className="mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2.5 text-sm" />
+              </label>
+            </div>
+            <div className="grid gap-3 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 text-xs sm:grid-cols-3">
+              <div><p className="font-bold text-[#6E645D]">{t('Tenant slug', '\u0645\u0639\u0631\u0641 \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</p><p className="mt-1 font-semibold text-[#302521]">{tenantForm.slug}</p></div>
+              <div><p className="font-bold text-[#6E645D]">{t('Data residency region', '\u0645\u0646\u0637\u0642\u0629 \u0627\u0642\u0627\u0645\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a')}</p><p className="mt-1 font-semibold text-[#302521]">{tenantForm.dataRegion}</p></div>
+              <div><p className="font-bold text-[#6E645D]">{t('Tenant status', '\u062d\u0627\u0644\u0629 \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</p><p className="mt-1 font-semibold capitalize text-[#302521]">{tenantForm.status}</p></div>
+            </div>
+            <p className="text-[11px] leading-5 text-[#8A8178]">{t('The tenant slug and data-residency region are read-only here. Changing either requires a separately reviewed platform operation.', '\u0645\u0639\u0631\u0641 \u0627\u0644\u062c\u0627\u0645\u0639\u0629 \u0648\u0645\u0646\u0637\u0642\u0629 \u0625\u0642\u0627\u0645\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0644\u0627 \u064a\u0645\u0643\u0646 \u062a\u0639\u062f\u064a\u0644\u0647\u0645\u0627 \u0645\u0646 \u0647\u0646\u0627. \u064a\u062a\u0637\u0644\u0628 \u062a\u063a\u064a\u064a\u0631\u0647\u0645\u0627 \u0645\u0631\u0627\u062c\u0639\u0629 \u0645\u0646\u0641\u0635\u0644\u0629 \u0644\u0639\u0645\u0644\u064a\u0629 \u0627\u0644\u0645\u0646\u0635\u0629.')}</p>
+            <button type="submit" disabled={tenantSaving || !tenantForm.name.trim() || tenantForm.minGroupSize < 3 || tenantForm.maxCreditsPerTerm < 1} className="rounded-xl bg-[#B81104] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{tenantSaving ? t('Saving...', '\u062c\u0627\u0631\u064d \u0627\u0644\u062d\u0641\u0638...') : t('Save university settings', '\u062d\u0641\u0638 \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062c\u0627\u0645\u0639\u0629')}</button>
+          </>}
+        </form>
+      ) : null}
+
       {activeTab === 'audit' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -753,7 +921,22 @@ export function AdminGovernancePage() {
                 {t('Submission Details', 'تفاصيل الطلب')}
               </p>
               <p className="text-xs leading-relaxed text-[#302521]">{activeCase.detail}</p>
+              {activeCase.kind === 'petition' && activeCase.resolutionNote ? <p className="rounded-lg border border-[#E8E3D9] bg-[#FCFBF6] p-3 text-xs text-[#514740]"><strong>{t('Decision note', '\u0645\u0644\u0627\u062d\u0638\u0629 \u0627\u0644\u0642\u0631\u0627\u0631')}:</strong> {activeCase.resolutionNote}</p> : null}
+              {activeCase.kind === 'ticket' ? <div className="flex flex-wrap gap-3 border-t border-[#E8E3D9] pt-2 text-[11px] text-[#6E645D]">
+                {activeCase.departmentName ? <span>{t('Department', '\u0627\u0644\u0642\u0633\u0645')}: {activeCase.departmentName}</span> : null}
+                {activeCase.slaDueAt ? <span>{t('SLA due', '\u0645\u0648\u0639\u062f \u0627\u0644\u0627\u0633\u062a\u062d\u0642\u0627\u0642')}: {new Date(activeCase.slaDueAt).toLocaleString()}</span> : null}
+                {activeCase.escalationLevel > 0 ? <span>{t('Escalation level', '\u0645\u0633\u062a\u0648\u0649 \u0627\u0644\u062a\u0635\u0639\u064a\u062f')}: {activeCase.escalationLevel}</span> : null}
+              </div> : null}
             </div>
+            {activeCase.kind === 'ticket' ? <div className="cohort-card space-y-3 p-4">
+              <p className="text-[11px] font-bold uppercase text-[#6E645D]">{t('Requester-visible replies', '\u0627\u0644\u0631\u062f\u0648\u062f \u0627\u0644\u0638\u0627\u0647\u0631\u0629 \u0644\u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628')}</p>
+              {(activeCase.publicComments || []).map((comment) => <div key={comment.id} className="rounded-lg border border-[#E8E3D9] bg-[#FCFBF6] p-3 text-xs"><p className="font-bold text-[#302521]">{comment.authorName}</p><p className="mt-1 text-[#6E645D]">{comment.body}</p></div>)}
+              <form onSubmit={handleSavePublicReply} className="space-y-2 border-t border-[#E8E3D9] pt-3">
+                <label htmlFor="ticket-public-reply" className="block text-xs font-bold text-[#514740]">{t('Reply to requester', '\u0627\u0644\u0631\u062f \u0639\u0644\u0649 \u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628')}</label>
+                <textarea id="ticket-public-reply" value={publicReplyInput} onChange={(event) => setPublicReplyInput(event.target.value)} rows={3} maxLength={4000} placeholder={t('Write a response visible to the requester...', '\u0627\u0643\u062a\u0628 \u0631\u062f\u064b\u0627 \u064a\u0638\u0647\u0631 \u0644\u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628...')} className="w-full rounded-xl border border-[#E8E3D9] bg-white px-3 py-2 text-xs" />
+                <button type="submit" disabled={!publicReplyInput.trim()} className="rounded-xl bg-[#B81104] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50">{t('Send reply', '\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0631\u062f')}</button>
+              </form>
+            </div> : null}
 
             <div className="cohort-card p-4 space-y-2">
               <label htmlFor="case-owner" className="block text-xs font-bold text-[#6E645D]">
@@ -761,16 +944,18 @@ export function AdminGovernancePage() {
               </label>
               <select
                 id="case-owner"
-                value={activeCase.assignedTo}
+                value={activeCase.kind === 'ticket' || activeCase.kind === 'petition' ? (activeCase.assigneeId || '') : activeCase.assignedTo}
                 onChange={(e) => handleAssignOwner(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold"
+                disabled={(activeCase.kind === 'ticket' && !canAssignTickets) || (activeCase.kind === 'petition' && !canAssignPetitions)}
+                className="w-full min-h-[40px] rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] px-3 text-xs font-bold disabled:opacity-50"
               >
-                {ADMIN_ASSIGNEES.map((person) => (
-                  <option key={person} value={person}>
-                    {person}
-                  </option>
-                ))}
+                {activeCase.kind === 'ticket' || activeCase.kind === 'petition' ? <>
+                  <option value="">{t('Unassigned', '\u063a\u064a\u0631 \u0645\u0633\u0646\u062f')}</option>
+                  {activeCase.assigneeId && !(activeCase.kind === 'ticket' ? ticketAssignees : petitionAssignees).some((person) => person.id === activeCase.assigneeId) ? <option value={activeCase.assigneeId}>{activeCase.assignedTo}</option> : null}
+                  {(activeCase.kind === 'ticket' ? ticketAssignees : petitionAssignees).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+                </> : null}
               </select>
+              {((activeCase.kind === 'ticket' && !canAssignTickets) || (activeCase.kind === 'petition' && !canAssignPetitions)) ? <p className="text-[10px] text-[#8A8178]">{t('Account-management permission is required to reassign owners.', '\u064a\u062a\u0637\u0644\u0628 \u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u0645\u0633\u0624\u0648\u0644 \u0635\u0644\u0627\u062d\u064a\u0629 \u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u062d\u0633\u0627\u0628\u0627\u062a.')}</p> : null}
             </div>
 
             <div className="cohort-card p-4 space-y-3">
@@ -815,16 +1000,17 @@ export function AdminGovernancePage() {
               <div className="flex flex-wrap gap-2">
                 {(activeCase.kind === 'petition'
                   ? [
-                      { status: 'Approved', label: t('Approve', 'اعتماد'), tone: 'bg-[#16845B] text-white' },
-                      { status: 'Under Review', label: t('Request Info', 'طلب استيضاح'), tone: 'bg-[#FFFACD] text-[#960D03]' },
-                      { status: 'Rejected', label: t('Reject', 'رفض'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
+                      { status: 'Approved', label: t('Approve', '\u0627\u0639\u062a\u0645\u0627\u062f'), tone: 'bg-[#16845B] text-white' },
+                      { status: 'Under Review', label: t('Request Info', '\u0637\u0644\u0628 \u0627\u0633\u062a\u064a\u0636\u0627\u062d'), tone: 'bg-[#FFFACD] text-[#960D03]' },
+                      { status: 'Rejected', label: t('Reject', '\u0631\u0641\u0636'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
                     ]
                   : [
-                      { status: 'Resolved', label: t('Mark Resolved', 'تم الحل'), tone: 'bg-[#16845B] text-white' },
-                      { status: 'Escalated', label: t('Escalate', 'تصعيد'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
-                      { status: 'Under Review', label: t('In Progress', 'قيد المراجعة'), tone: 'bg-[#FFFACD] text-[#960D03]' },
+                      { status: 'resolved', label: t('Mark Resolved', '\u062a\u0645 \u0627\u0644\u062d\u0644'), tone: 'bg-[#16845B] text-white' },
+                      { status: 'escalated', label: t('Escalate', '\u062a\u0635\u0639\u064a\u062f'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
+                      { status: 'in_progress', label: t('In Progress', '\u0642\u064a\u062f \u0627\u0644\u0645\u0639\u0627\u0644\u062c\u0629'), tone: 'bg-[#FFFACD] text-[#960D03]' },
+                      { status: 'waiting_on_requester', label: t('Waiting on Requester', '\u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0631\u062f \u0645\u0642\u062f\u0645 \u0627\u0644\u0637\u0644\u0628'), tone: 'border border-[#E8E3D9] bg-white text-[#6E645D]' },
                     ]
-                ).map((btn) => (
+).map((btn) => (
                   <button
                     key={btn.status}
                     type="button"
@@ -873,7 +1059,7 @@ export function AdminGovernancePage() {
       <AdminSlideOver
         open={regDrawerOpen}
         onClose={() => setRegDrawerOpen(false)}
-        title={t('Publish & Index University Regulation', 'نشر وفهرسة لائحة جامعية')}
+        title={t('Add University Regulation to Policy Register', 'نشر وفهرسة لائحة جامعية')}
       >
         <form onSubmit={handleAddRegulation} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -924,7 +1110,7 @@ export function AdminGovernancePage() {
             type="submit"
             className="w-full min-h-[44px] rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD]"
           >
-            {t('Publish & Index in AI Corpus', 'نشر وفهرسة اللائحة')}
+            {t('Save to University Policy Register', 'نشر وفهرسة اللائحة')}
           </button>
         </form>
       </AdminSlideOver>
