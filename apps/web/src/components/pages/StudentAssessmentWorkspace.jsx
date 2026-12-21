@@ -86,6 +86,14 @@ export function StudentAssessmentWorkspace() {
               onChange={(event) => setAnswers((previous) => previous.map((item) => item.id === answer.id ? { ...item, responseText: event.target.value } : item))}
               onBlur={() => saveAnswer(answer)} className={fieldClass} placeholder={t('Write your answer…', 'اكتب إجابتك…')} />
             <p className="text-[11px] text-[#6E645D]">{savingId === answer.id ? t('Saving…', 'جارٍ الحفظ…') : attempt.status === 'in_progress' ? t('Your answer saves when you leave this field and again before submission.', 'يتم حفظ إجابتك عند مغادرة الحقل ومرة أخرى قبل التسليم.') : t('Submitted response', 'الإجابة المرسلة')}</p>
+            {attempt.status !== 'in_progress' && (answer.scorePoints !== null || answer.feedback || answer.explanation) && (
+              <div className="rounded-xl border border-[#E8E3D9] bg-[#FFFDF4] p-3 space-y-1">
+                <p className="text-xs font-extrabold text-[#1A1715]">{t('Released question feedback', 'ملاحظات السؤال المنشورة')}</p>
+                {answer.scorePoints !== null && <p className="text-xs font-bold text-[#146C43]">{t('Score', 'الدرجة')}: {answer.scorePoints}/{answer.points}{answer.isCorrect === null ? '' : answer.isCorrect ? ' · ' + t('Correct', 'صحيح') : ' · ' + t('Review this answer', 'راجع هذه الإجابة')}</p>}
+                {answer.feedback && <p className="text-sm text-[#6E645D] whitespace-pre-wrap">{answer.feedback}</p>}
+                {answer.explanation && <p className="text-sm text-[#6E645D] whitespace-pre-wrap">{answer.explanation}</p>}
+              </div>
+            )}
           </article>
         ))}
         {attempt.status === 'in_progress' ? <button type="button" disabled={busy || !answers.length} onClick={submit} className={buttonClass + ' bg-[#146C43] text-white'}>{busy ? t('Submitting…', 'جارٍ التسليم…') : t('Submit assessment', 'تسليم التقييم')}</button> :

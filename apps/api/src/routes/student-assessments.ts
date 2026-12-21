@@ -69,12 +69,18 @@ export const studentAssessmentRoutes: FastifyPluginAsync = async (app) => {
       const answers = await tx.$queryRaw<{
         id: string; question_id: string; position: number; response_text: string | null;
         stem: string; question_type: string; content: unknown; points: number;
+        score_points: number | null; score_feedback: string | null; is_correct: boolean | null;
+        explanation: string | null;
       }[]> `
         select sa.id, sa.question_id, sa.position, sa.response_text, q.stem,
-          q.type::text as question_type, q.content, aq.points::float8 as points
+          q.type::text as question_type, q.content, aq.points::float8 as points,
+          score.points::float8 as score_points, score.feedback as score_feedback,
+          score.is_correct, answer_key.explanation
         from public.submission_answers sa
         join public.questions q on q.id=sa.question_id and q.tenant_id=sa.tenant_id
         join public.assessment_questions aq on aq.id=sa.assessment_question_id and aq.tenant_id=sa.tenant_id
+        left join public.answer_scores score on score.submission_answer_id=sa.id and score.tenant_id=sa.tenant_id
+        left join public.question_answer_keys answer_key on answer_key.question_id=q.id and answer_key.tenant_id=q.tenant_id
         where sa.submission_id=${request.params.id}::uuid and sa.tenant_id=private.tenant_id()
         order by sa.position
       `;
@@ -90,6 +96,8 @@ export const studentAssessmentRoutes: FastifyPluginAsync = async (app) => {
       answers: result.answers.map((a) => ({
         id: a.id, questionId: a.question_id, position: a.position, responseText: a.response_text,
         stem: a.stem, type: a.question_type, content: a.content, points: a.points,
+        scorePoints: a.score_points, feedback: a.score_feedback, isCorrect: a.is_correct,
+        explanation: a.explanation,
       })),
     };
   });
