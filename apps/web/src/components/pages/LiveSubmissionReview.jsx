@@ -1,6 +1,5 @@
 ﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, RefreshCw, Send } from 'lucide-react';
-import { supabase } from '../../lib/supabase';
 import { useCohort } from '../../context/CohortContext';
 
 export function LiveSubmissionReview() {
@@ -20,36 +19,41 @@ export function LiveSubmissionReview() {
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    const { data, error: queryError } = await supabase.from('submissions')
-      .select('id,tenant_id,assessment_id,offering_id,student_id,attempt_no,status,started_at,submitted_at,is_late,assessments!inner(title,kind,max_score,rubric_id,instructions)')
-      .in('status', ['submitted', 'graded']).order('submitted_at', { ascending: false }).limit(150);
-    if (queryError) setError(queryError.message);
-    else {
-      setRows(data || []);
-      const ids = [...new Set((data || []).map((row) => row.student_id))];
-      if (ids.length) {
-        const { data: profiles, error: profileError } = await supabase.from('person_profiles').select('user_id,display_name').in('user_id', ids);
-        if (profileError) setError(profileError.message);
-        else setNames(Object.fromEntries((profiles || []).map((user) => [user.user_id, user.display_name || user.user_id])));
-      }
-      setSelectedId((current) => (data || []).some((row) => row.id === current) ? current : (data || []).find((row) => row.status === 'submitted')?.id || data?.[0]?.id || '');
+    try {
+      const result = await api.teachingSubmissions();
+      const mapped = (result.submissions || []).map((row) => ({
+        ...row,
+        student_id: row.studentId,
+        attempt_no: row.attemptNo,
+        submitted_at: row.submittedAt,
+        is_late: row.isLate,
+        assessment_id: row.assessmentId,
+        offering_id: row.offeringId,
+        assessments: { title: row.assessment.title, kind: row.assessment.kind, max_score: row.assessment.maxScore, instructions: row.assessment.instructions },
+        answers: (row.answers || []).map((answer) => ({
+          ...answer,
+          questions: { stem: answer.question, type: answer.question_type, content: answer.content },
+        })),
+      }));
+      setRows(mapped);
+      setNames(Object.fromEntries(mapped.map((row) => [row.student_id, row.studentName || row.student_id])));
+      setSelectedId((current) => mapped.some((row) => row.id === current) ? current : mapped.find((row) => row.status === 'submitted')?.id || mapped[0]?.id || '');
+    } catch (queryError) {
+      setError(queryError?.message || t('Could not load submissions.', 'تعذر تحميل التسليمات.'));
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  }, []);
+  }, [api, t]);
 
   const selected = useMemo(() => rows.find((row) => row.id === selectedId), [rows, selectedId]);
 
-  const loadAnswers = useCallback(async (submissionId) => {
-    setAnswers([]); setScore(''); setFeedback(''); setAiSuggestion(null);
-    if (!submissionId) return;
-    const { data, error: answerError } = await supabase.from('submission_answers')
-      .select('id,question_id,position,response,response_text,questions!inner(stem,type,content,default_points),assessment_questions!inner(points)')
-      .eq('submission_id', submissionId).order('position');
-    if (answerError) setError(answerError.message); else setAnswers(data || []);
-  }, []);
-
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { loadAnswers(selectedId); }, [selectedId, loadAnswers]);
+  useEffect(() => {
+    setAnswers(selected?.answers || []);
+    setScore('');
+    setFeedback('');
+    setAiSuggestion(null);
+  }, [selectedId, selected]);
 
   async function generateAiSuggestion() {
     if (!selected || selected.status !== 'submitted') return;
@@ -68,28 +72,19 @@ export function LiveSubmissionReview() {
     const numericScore = Number(score);
     const maximum = Number(selected.assessments?.max_score);
     if (!Number.isFinite(numericScore) || numericScore < 0 || !Number.isFinite(maximum) || maximum <= 0 || numericScore > maximum) {
-      setError(t('Enter a score between zero and the assessment maximum.', 'أدخل درجة بين صفر والدرجة القصوى للتقييم.')); return;
+      setError(t('Enter a score between zero and the assessment maximum.', 'أدخل درجة بين صفر والدرجة القصوى للتقييم.'));
+      return;
     }
     setBusy(true); setError(''); setNotice('');
-    const { data: authData, error: authError } = await supabase.auth.getUser();
-    if (authError || !authData.user) { setError(authError?.message || t('Please sign in again.', 'يرجى تسجيل الدخول مرة أخرى.')); setBusy(false); return; }
-    const { data: user, error: userError } = await supabase.from('users').select('tenant_id').eq('id', authData.user.id).single();
-    if (userError || !user?.tenant_id) { setError(userError?.message || t('Could not verify your university account.', 'تعذر التحقق من حسابك الجامعي.')); setBusy(false); return; }
-    const { data: enrollment, error: enrollmentError } = await supabase.from('enrollments').select('id').eq('student_id', selected.student_id).eq('offering_id', selected.offering_id).maybeSingle();
-    if (enrollmentError || !enrollment?.id) { setError(enrollmentError?.message || t('No matching enrolment was found; no grade was saved.', 'لم يتم العثور على تسجيل مطابق؛ لم تُحفظ الدرجة.')); setBusy(false); return; }
-    const { data: existing, error: existingError } = await supabase.from('grade_entries').select('id,status').eq('assessment_id', selected.assessment_id).eq('student_id', selected.student_id).eq('status', 'published').limit(1);
-    if (existingError) { setError(existingError.message); setBusy(false); return; }
-    if (existing?.length) { setError(t('A published grade already exists. Use the formal grade-review correction process instead.', 'توجد درجة منشورة بالفعل. استخدم إجراء مراجعة الدرجة الرسمي للتصحيح.')); setBusy(false); return; }
-    const { error: insertError } = await supabase.from('grade_entries').insert({
-      tenant_id: user.tenant_id, enrollment_id: enrollment.id, student_id: selected.student_id,
-      offering_id: selected.offering_id, assessment_id: selected.assessment_id,
-      score: numericScore, max_score: maximum, status: 'draft', source: 'teacher', feedback: feedback.trim() || null,
-    });
-    if (insertError) { setError(insertError.message); setBusy(false); return; }
-    const { error: updateError } = await supabase.from('submissions').update({ status: 'graded' }).eq('id', selected.id);
-    if (updateError) setError(t('Draft grade saved, but submission status could not be updated: ', 'تم حفظ الدرجة كمسودة، لكن تعذر تحديث حالة التسليم: ') + updateError.message);
-    else setNotice(t('Draft grade saved. It remains unpublished pending the university grade-release process.', 'تم حفظ الدرجة كمسودة. تظل غير منشورة لحين استكمال إجراء اعتماد الدرجات بالجامعة.'));
-    await load(); setBusy(false);
+    try {
+      await api.saveTeachingDraftGrade(selected.id, { score: numericScore, feedback: feedback.trim() });
+      setNotice(t('Draft grade saved. It remains unpublished pending the university grade-release process.', 'تم حفظ الدرجة كمسودة. تظل غير منشورة لحين استكمال إجراء اعتماد الدرجات بالجامعة.'));
+      await load();
+    } catch (saveError) {
+      setError(saveError?.message || t('Could not save the draft grade.', 'تعذر حفظ الدرجة كمسودة.'));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const fmt = (value) => value ? new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';

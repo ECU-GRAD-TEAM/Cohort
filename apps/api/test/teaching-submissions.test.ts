@@ -1,0 +1,32 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { createTestApp } from "./support/app.ts";
+
+let t: Awaited<ReturnType<typeof createTestApp>>;
+
+beforeAll(async () => { t = await createTestApp(); });
+afterAll(async () => { await t.close(); });
+
+it("requires authentication to list teaching submissions", async () => {
+  const response = await t.app.inject({ method: "GET", url: "/teaching/submissions" });
+  expect(response.statusCode).toBe(401);
+});
+
+it("requires authentication to save a draft grade", async () => {
+  const response = await t.app.inject({
+    method: "POST",
+    url: "/teaching/submissions/00000000-0000-4000-8000-000000000001/grade-draft",
+    payload: { score: 8, feedback: "Reviewed" },
+  });
+  expect(response.statusCode).toBe(401);
+});
+
+it("validates the grade-draft request before reaching the database", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({
+    method: "POST",
+    url: "/teaching/submissions/not-a-uuid/grade-draft",
+    headers: { authorization: `Bearer ${token}` },
+    payload: { score: -1, extra: "not allowed" },
+  });
+  expect(response.statusCode).toBe(400);
+});
