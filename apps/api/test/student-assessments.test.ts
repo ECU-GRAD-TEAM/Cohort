@@ -69,3 +69,15 @@ it("requires exactly one response format when saving an answer", async () => {
     headers: { authorization: `Bearer ${token}` }, payload: { responseText: "written", response: "a" } });
   expect(response.statusCode).toBe(400);
 });
+
+
+it("requires authentication for personalized assessment feedback", async () => {
+  const response = await t.app.inject({ method: "POST", url: "/me/assessment-feedback", payload: { courseId: "00000000-0000-4000-8000-000000000003", language: "en" } });
+  expect(response.statusCode).toBe(401);
+});
+
+it("validates the course and language for personalized assessment feedback before database access", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({ method: "POST", url: "/me/assessment-feedback", headers: { authorization: `Bearer ${token}` }, payload: { courseId: "bad", language: "fr" } });
+  expect(response.statusCode).toBe(400);
+});

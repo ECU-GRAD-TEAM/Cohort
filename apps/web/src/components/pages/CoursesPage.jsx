@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Bell,
@@ -52,7 +52,21 @@ function attendanceBadgeProps(val, t) {
   }
 }
 
-function StudentLearningFeedback({ grades, t }) {
+function StudentLearningFeedback({ grades, t, api, courseId, language, onOpenMaterial, onOpenStudyCompanion }) {
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!api || !courseId) return undefined;
+    let active = true;
+    setLoading(true); setError('');
+    api.studentAssessmentFeedback({ courseId, language: language === 'ar' ? 'ar' : 'en' })
+      .then((result) => { if (active) setDetail(result); })
+      .catch((cause) => { if (active) setError(cause?.message || t('Question-level feedback could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0627\u062a \u0639\u0644\u0649 \u0645\u0633\u062a\u0648\u0649 \u0627\u0644\u0623\u0633\u0626\u0644\u0629.')); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [api, courseId, language, t]);
+
   const scored = (grades || []).map((grade) => ({
     ...grade,
     percentage: grade.percentage !== null && grade.percentage !== undefined && Number.isFinite(Number(grade.percentage))
@@ -61,56 +75,79 @@ function StudentLearningFeedback({ grades, t }) {
   })).filter((grade) => grade.percentage !== null && Number.isFinite(grade.percentage));
   const groups = new Map();
   scored.forEach((grade) => {
-    const key = grade.componentType || grade.item || t('Other published work', 'أعمال منشورة أخرى');
+    const key = grade.componentType || grade.item || t('Other published work', '\u0623\u0639\u0645\u0627\u0644 \u0645\u0646\u0634\u0648\u0631\u0629 \u0623\u062e\u0631\u0649');
     const rows = groups.get(key) || [];
-    rows.push(grade);
-    groups.set(key, rows);
+    rows.push(grade); groups.set(key, rows);
   });
-  const patterns = [...groups.entries()].map(([label, rows]) => ({
-    label,
-    count: rows.length,
-    average: rows.reduce((sum, row) => sum + row.percentage, 0) / rows.length,
-  })).filter((group) => group.count >= 2 && group.average < 70).sort((a, b) => a.average - b.average);
+  const patterns = [...groups.entries()].map(([label, rows]) => ({ label, count: rows.length,
+    average: rows.reduce((sum, row) => sum + row.percentage, 0) / rows.length }))
+    .filter((group) => group.count >= 2 && group.average < 70).sort((a, b) => a.average - b.average);
   const latest = [...scored].sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt)).slice(0, 3);
+  const results = detail?.results || [];
+  const materials = detail?.materials || [];
+  const materialById = new Map(materials.map((material) => [material.id, material]));
+  const materialLinks = (ids) => (ids || []).map((id) => materialById.get(id)).filter(Boolean);
+  const openMaterials = (ids) => materialLinks(ids).map((material) => <button key={material.id} type="button" onClick={() => onOpenMaterial?.(material)} className="rounded-lg border border-[#E5DCCF] bg-white px-2.5 py-1.5 text-left text-xs font-semibold text-[#7A231A] hover:bg-[#FFF9F1]">{material.title} - {t('Open material', '\u0627\u0641\u062a\u062d \u0627\u0644\u0645\u0627\u062f\u0629')}</button>);
 
   return (
     <section className="rounded-2xl border border-[#E8E3D9] bg-[#FFFDF4] p-4 space-y-3" aria-labelledby="learning-feedback-title">
       <div className="flex items-center gap-2">
         <Sparkles className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
-        <h3 id="learning-feedback-title" className="text-xs font-extrabold uppercase tracking-wider text-[#B81104]">{t('Personal learning feedback', 'ملاحظات تعلم مخصصة')}</h3>
+        <h3 id="learning-feedback-title" className="text-xs font-extrabold uppercase tracking-wider text-[#B81104]">{t('Personal learning feedback', '\u062a\u0648\u062c\u064a\u0647\u0627\u062a \u062a\u0639\u0644\u0645\u064a\u0629 \u0634\u062e\u0635\u064a\u0629')}</h3>
       </div>
-      {!scored.length ? (
-        <p className="text-xs leading-relaxed text-[#6E645D]">{t('Feedback will appear when published grades with numeric scores are available. Drafts and unreleased results are not used.', 'ستظهر الملاحظات عند توفر درجات رقمية منشورة. لا تُستخدم المسودات أو النتائج غير المعلنة.')}</p>
-      ) : (
-        <>
-          <p className="text-xs leading-relaxed text-[#6E645D]">{t(`This review uses ${scored.length} published score(s) visible in your account. It does not infer mistakes that were not recorded.`, `تعتمد هذه المراجعة على ${scored.length} درجة منشورة ظاهرة في حسابك، ولا تستنتج أخطاء لم يتم تسجيلها.`)}</p>
-          {patterns.length ? (
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-[#302521]">{t('Repeated areas to revisit', 'مجالات متكررة تستحق المراجعة')}</p>
-              {patterns.map((group) => (
-                <div key={group.label} className="rounded-xl border border-[#E8E3D9] bg-white p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="text-xs text-[#302521]">{group.label}</strong>
-                    <span className="text-xs font-extrabold text-[#B81104] tabular-nums">{Math.round(group.average)}% · {group.count} {t('results', 'نتائج')}</span>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-[#6E645D]">{t('Action: revisit the matching course materials, compare your returned work with the published feedback, and bring one specific question to your instructor or study session.', 'الإجراء: راجع مواد المقرر المرتبطة، وقارن عملك المعاد بالملاحظات المنشورة، وجهّز سؤالًا محددًا لمناقشته مع المدرس أو جلسة المذاكرة.')}</p>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="rounded-xl border border-[#E8E3D9] bg-white p-3 text-xs leading-relaxed text-[#6E645D]">{t('No repeated low-scoring category is visible in the published results yet. Keep reviewing each returned item; more detailed explanations require question-level feedback to be released by your instructor.', 'لا يظهر حتى الآن مجال متكرر منخفض الدرجات في النتائج المنشورة. واصل مراجعة كل نتيجة؛ وتتطلب الشروحات التفصيلية إتاحة ملاحظات المدرس على مستوى السؤال.')}</p>
-          )}
-          <div className="border-t border-[#EFE7DA] pt-2">
-            <p className="mb-1 text-xs font-bold text-[#302521]">{t('Recent published results', 'أحدث النتائج المنشورة')}</p>
-            {latest.map((grade) => (
-              <div key={grade.id} className="flex items-center justify-between gap-2 py-1 text-xs">
-                <span className="min-w-0 truncate text-[#6E645D]">{grade.item || t('Course grade', 'درجة المقرر')}</span>
-                <span className="shrink-0 font-bold tabular-nums text-[#302521]">{Math.round(grade.percentage)}%</span>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
+      {!scored.length && !results.length ? <p className="text-xs leading-relaxed text-[#6E645D]">{t('Feedback from published numeric grades will appear here. Draft and unreleased results are not used.', '\u0633\u062a\u0638\u0647\u0631 \u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0627\u062a \u0628\u0639\u062f \u0646\u0634\u0631 \u0627\u0644\u062f\u0631\u062c\u0627\u062a \u0627\u0644\u0631\u0642\u0645\u064a\u0629. \u0644\u0627 \u062a\u064f\u0633\u062a\u062e\u062f\u0645 \u0627\u0644\u0645\u0633\u0648\u062f\u0627\u062a \u0623\u0648 \u0627\u0644\u0646\u062a\u0627\u0626\u062c \u063a\u064a\u0631 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629.')}</p> : <>
+        <p className="text-xs leading-relaxed text-[#6E645D]">{scored.length ? t(`This review uses ${scored.length} published score(s) visible in your account. It does not infer mistakes that were not recorded.`, `\u064a\u0633\u062a\u0646\u062f \u0647\u0630\u0627 \u0627\u0644\u0645\u0644\u062e\u0635 \u0625\u0644\u0649 ${scored.length} \u0646\u062a\u064a\u062c\u0629 \u0645\u0646\u0634\u0648\u0631\u0629 \u0645\u062a\u0627\u062d\u0629 \u0641\u064a \u062d\u0633\u0627\u0628\u0643. \u0644\u0627 \u064a\u0641\u062a\u0631\u0636 \u0623\u062e\u0637\u0627\u0621 \u063a\u064a\u0631 \u0645\u0633\u062c\u0644\u0629.`) : t('Released question-level scores are available below. No unpublished results are used.', '\u0627\u0644\u062f\u0631\u062c\u0627\u062a \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629 \u0639\u0644\u0649 \u0645\u0633\u062a\u0648\u0649 \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0645\u062a\u0627\u062d\u0629 \u0623\u062f\u0646\u0627\u0647. \u0644\u0627 \u062a\u064f\u0633\u062a\u062e\u062f\u0645 \u0623\u064a \u0646\u062a\u0627\u0626\u062c \u063a\u064a\u0631 \u0645\u0646\u0634\u0648\u0631\u0629.')}</p>
+        {patterns.length ? <div className="space-y-2">
+          <p className="text-xs font-bold text-[#302521]">{t('Repeated areas to revisit', '\u0645\u0648\u0627\u0636\u064a\u0639 \u0645\u062a\u0643\u0631\u0631\u0629 \u0644\u0644\u0645\u0631\u0627\u062c\u0639\u0629')}</p>
+          {patterns.map((group) => <div key={group.label} className="rounded-xl border border-[#E8E3D9] bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs text-[#302521]">{group.label}</strong><span className="text-xs font-extrabold text-[#B81104] tabular-nums">{Math.round(group.average)}% - {group.count} {t('results', '\u0646\u062a\u0627\u0626\u062c')}</span></div>
+            <p className="mt-1 text-xs leading-relaxed text-[#6E645D]">{t('Action: revisit the matching course materials, compare your returned work with published feedback, and bring one specific question to your instructor.', '\u0627\u0644\u062e\u0637\u0648\u0629 \u0627\u0644\u062a\u0627\u0644\u064a\u0629: \u0631\u0627\u062c\u0639 \u0645\u0648\u0627\u062f \u0627\u0644\u0645\u0642\u0631\u0631 \u0627\u0644\u0645\u0631\u062a\u0628\u0637\u0629\u060c \u0648\u0642\u0627\u0631\u0646 \u0625\u062c\u0627\u0628\u062a\u0643 \u0628\u0627\u0644\u0645\u0644\u0627\u062d\u0638\u0627\u062a \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629\u060c \u0648\u0627\u0633\u0623\u0644 \u0645\u062f\u0631\u0633\u0643 \u0639\u0646 \u0646\u0642\u0637\u0629 \u0645\u062d\u062f\u062f\u0629.')}</p>
+          </div>)}
+        </div> : <p className="rounded-xl border border-[#E8E3D9] bg-white p-3 text-xs leading-relaxed text-[#6E645D]">{t('No repeated low-scoring category is visible in the published results yet.', '\u0644\u0627 \u062a\u0638\u0647\u0631 \u062d\u062a\u0649 \u0627\u0644\u0622\u0646 \u0645\u062c\u0645\u0648\u0639\u0629 \u0645\u062a\u0643\u0631\u0631\u0629 \u0645\u0646 \u0627\u0644\u0646\u062a\u0627\u0626\u062c \u0627\u0644\u0645\u0646\u062e\u0641\u0636\u0629.')}</p>}
+      </>}
+
+      {loading && <p className="text-xs text-[#6E645D]">{t('Loading released question feedback...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0645\u0644\u0627\u062d\u0638\u0627\u062a \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629...')}</p>}
+      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      {detail?.analysis?.summary && <div className="rounded-xl border border-[#E8E3D9] bg-white p-3 space-y-2">
+        <p className="text-xs font-bold text-[#302521]">{t('AI study guidance grounded in released evidence', '\u062a\u0648\u062c\u064a\u0647 \u062f\u0631\u0627\u0633\u064a \u0645\u062f\u0639\u0648\u0645 \u0628\u0627\u0644\u0646\u062a\u0627\u0626\u062c \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629')}</p>
+        <p className="text-xs leading-relaxed text-[#6E645D]">{detail.analysis.summary}</p>
+        {detail.analysis.recurringWeaknesses?.map((weakness, index) => {
+          const evidence = results.filter((item) => weakness.evidenceIds.includes(item.evidenceId));
+          return <article key={`${weakness.topic}-${index}`} className="rounded-lg bg-[#FFF9F1] p-3 space-y-2">
+            <strong className="text-xs text-[#302521]">{weakness.topic}</strong>
+            <p className="text-xs text-[#6E645D]">{weakness.rationale}</p>
+            <p className="text-xs"><strong>{t('Next action:', '\u0627\u0644\u062e\u0637\u0648\u0629 \u0627\u0644\u062a\u0627\u0644\u064a\u0629:')}</strong> {weakness.action}</p>
+            <ul className="list-disc space-y-1 ps-5 text-[11px] text-[#6E645D]">{evidence.map((item) => <li key={item.evidenceId}>{item.question} ? {item.score}/{item.maxScore}</li>)}</ul>
+            <div className="flex flex-wrap gap-2">{openMaterials(weakness.materialIds)}</div>
+          </article>;
+        })}
+        {detail.analysis.nextSteps?.map((step, index) => <article key={index} className="rounded-lg border border-[#EEE9E1] p-3 space-y-1">
+          <p className="text-xs font-semibold">{step.action}</p><p className="text-[11px] text-[#6E645D]">{step.reason}</p>
+          <ul className="list-disc space-y-1 ps-5 text-[10px] text-[#8A8178]">{results.filter((item) => step.evidenceIds?.includes(item.evidenceId)).map((item) => <li key={item.evidenceId}>{item.question}</li>)}</ul>
+          <div className="flex flex-wrap gap-2">{openMaterials(step.materialIds)}</div>
+        </article>)}
+      </div>}
+
+      {results.length > 0 && <div className="border-t border-[#EFE7DA] pt-3 space-y-2">
+        <p className="text-xs font-bold text-[#302521]">{t('Released question-level feedback', '\u0645\u0644\u0627\u062d\u0638\u0627\u062a \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629')}</p>
+        {results.slice(0, 6).map((item) => <article key={item.evidenceId} className="rounded-xl border border-[#E8E3D9] bg-white p-3 space-y-1">
+          <div className="flex flex-wrap items-start justify-between gap-2"><strong className="min-w-0 flex-1 text-xs text-[#302521]">{item.question}</strong><span className="shrink-0 text-xs font-bold tabular-nums">{item.score}/{item.maxScore}</span></div>
+          <p className="text-[10px] text-[#8A8178]">{item.assessmentTitle} - {t('Attempt', '\u0645\u062d\u0627\u0648\u0644\u0629')} {item.attemptNo}</p>
+          {item.isCorrect !== null && <p className={`text-[11px] font-semibold ${item.isCorrect ? 'text-[#146C43]' : 'text-[#B81104]'}`}>{item.isCorrect ? t('Correct', '\u0635\u062d\u064a\u062d') : t('Needs review', '\u064a\u062d\u062a\u0627\u062c \u0645\u0631\u0627\u062c\u0639\u0629')}</p>}
+          {item.responseText && <p className="text-[11px] text-[#6E645D]">{t('Your response:', '\u0625\u062c\u0627\u0628\u062a\u0643:')} {item.responseText.slice(0, 260)}</p>}
+          {item.feedback && <p className="text-xs leading-relaxed">{item.feedback}</p>}
+          {item.explanation && <p className="rounded-lg bg-[#F7F4ED] p-2 text-xs leading-relaxed">{item.explanation}</p>}
+          {item.rubricFeedback?.map((criterion, index) => <p key={index} className="text-[11px] text-[#6E645D]">{criterion.criterion}: {criterion.points}/{criterion.maxPoints}{criterion.feedback ? ` ? ${criterion.feedback}` : ''}</p>)}
+        </article>)}
+        <button type="button" onClick={onOpenStudyCompanion} className="rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white">{t('Practice this topic in Study Companion', '\u062a\u062f\u0631\u0651\u0628 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0636\u0648\u0639 \u0641\u064a \u0645\u0631\u0627\u0641\u0642 \u0627\u0644\u062f\u0631\u0627\u0633\u0629')}</button>
+        {detail.truncated && <p className="text-[10px] text-[#8A8178]">{t('Only the most recent released question results are shown.', '\u062a\u0639\u0631\u0636 \u0623\u062d\u062f\u062b \u0646\u062a\u0627\u0626\u062c \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629 \u0641\u0642\u0637.')}</p>}
+      </div>}
+      {!loading && !results.length && detail && <p className="text-xs text-[#6E645D]">{t('Detailed explanations appear after question-level scores are released by your instructor.', '\u062a\u0638\u0647\u0631 \u0627\u0644\u0634\u0631\u0648\u062d\u0627\u062a \u0627\u0644\u062a\u0641\u0635\u064a\u0644\u064a\u0629 \u0628\u0639\u062f \u0646\u0634\u0631 \u062f\u0631\u062c\u0627\u062a \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0645\u0646 \u0642\u0628\u0644 \u0627\u0644\u0645\u062f\u0631\u0651\u0633.')}</p>}
+      {detail?.limitations?.length > 0 && <ul className="list-disc space-y-1 ps-5 text-[10px] text-[#8A8178]">{detail.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>}
+      {latest.length > 0 && <div className="border-t border-[#EFE7DA] pt-2">
+        <p className="mb-1 text-xs font-bold text-[#302521]">{t('Recent published results', '\u0623\u062d\u062f\u062b \u0627\u0644\u0646\u062a\u0627\u0626\u062c \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629')}</p>
+        {latest.map((grade) => <div key={grade.id} className="flex items-center justify-between gap-2 py-1 text-xs"><span className="min-w-0 truncate text-[#6E645D]">{grade.item || t('Course grade', '\u062f\u0631\u062c\u0629 \u0627\u0644\u0645\u0642\u0631\u0631')}</span><span className="shrink-0 font-bold tabular-nums text-[#302521]">{Math.round(grade.percentage)}%</span></div>)}
+      </div>}
     </section>
   );
 }
@@ -138,6 +175,7 @@ function CourseWorkspace() {
     role,
     lang,
     t,
+    api,
     profile,
     data,
     setData,
@@ -1033,7 +1071,9 @@ function CourseWorkspace() {
               </div>
             ) : null}
 
-            {!isStaff ? <StudentLearningFeedback grades={publishedForCourse} t={t} /> : null}
+            {!isStaff ? <StudentLearningFeedback grades={publishedForCourse} t={t} api={api} courseId={course.id} language={lang}
+              onOpenMaterial={(material) => { setCourseTab('Materials'); setMatQuery(material.title); }}
+              onOpenStudyCompanion={() => navigate('assistant')} /> : null}
 
             {/* Coursework & Interactive Assessment Breakdown */}
             <div className="rounded-2xl border border-[#E8E3D9] bg-[#FCFBF6] p-4 space-y-3">

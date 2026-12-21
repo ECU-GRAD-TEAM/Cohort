@@ -155,6 +155,7 @@ export function createApi(getToken, onUnauthorized) {
     studentAssessments: () => request('GET', '/me/assessments'),
     startStudentAssessment: (id) => request('POST', `/me/assessments/${encodeURIComponent(id)}/attempts`),
     studentAssessmentAttempt: (id) => request('GET', `/me/assessment-attempts/${encodeURIComponent(id)}`),
+    studentAssessmentFeedback: (input) => request('POST', '/me/assessment-feedback', null, input),
     saveStudentAssessmentAnswer: (id, answerId, input) => request('PATCH', `/me/assessment-attempts/${encodeURIComponent(id)}/answers/${encodeURIComponent(answerId)}`, null, input),
     submitStudentAssessment: (id) => request('POST', `/me/assessment-attempts/${encodeURIComponent(id)}/submit`),
     createTeachingAssessment: (input) => request('POST', '/teaching/assessments', null, input),
