@@ -117,7 +117,7 @@ function StudentLearningFeedback({ grades, t, api, courseId, language, onOpenMat
             <strong className="text-xs text-[#302521]">{weakness.topic}</strong>
             <p className="text-xs text-[#6E645D]">{weakness.rationale}</p>
             <p className="text-xs"><strong>{t('Next action:', '\u0627\u0644\u062e\u0637\u0648\u0629 \u0627\u0644\u062a\u0627\u0644\u064a\u0629:')}</strong> {weakness.action}</p>
-            <ul className="list-disc space-y-1 ps-5 text-[11px] text-[#6E645D]">{evidence.map((item) => <li key={item.evidenceId}>{item.question} ? {item.score}/{item.maxScore}</li>)}</ul>
+            <ul className="list-disc space-y-1 ps-5 text-[11px] text-[#6E645D]">{evidence.map((item) => <li key={item.evidenceId}>{item.question} · {item.score}/{item.maxScore}</li>)}</ul>
             <div className="flex flex-wrap gap-2">{openMaterials(weakness.materialIds)}</div>
           </article>;
         })}
@@ -137,7 +137,7 @@ function StudentLearningFeedback({ grades, t, api, courseId, language, onOpenMat
           {item.responseText && <p className="text-[11px] text-[#6E645D]">{t('Your response:', '\u0625\u062c\u0627\u0628\u062a\u0643:')} {item.responseText.slice(0, 260)}</p>}
           {item.feedback && <p className="text-xs leading-relaxed">{item.feedback}</p>}
           {item.explanation && <p className="rounded-lg bg-[#F7F4ED] p-2 text-xs leading-relaxed">{item.explanation}</p>}
-          {item.rubricFeedback?.map((criterion, index) => <p key={index} className="text-[11px] text-[#6E645D]">{criterion.criterion}: {criterion.points}/{criterion.maxPoints}{criterion.feedback ? ` ? ${criterion.feedback}` : ''}</p>)}
+          {item.rubricFeedback?.map((criterion, index) => <p key={index} className="text-[11px] text-[#6E645D]">{criterion.criterion}: {criterion.points}/{criterion.maxPoints}{criterion.feedback ? ` · ${criterion.feedback}` : ''}</p>)}
         </article>)}
         <button type="button" onClick={onOpenStudyCompanion} className="rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white">{t('Practice this topic in Study Companion', '\u062a\u062f\u0631\u0651\u0628 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0636\u0648\u0639 \u0641\u064a \u0645\u0631\u0627\u0641\u0642 \u0627\u0644\u062f\u0631\u0627\u0633\u0629')}</button>
         {detail.truncated && <p className="text-[10px] text-[#8A8178]">{t('Only the most recent released question results are shown.', '\u062a\u0639\u0631\u0636 \u0623\u062d\u062f\u062b \u0646\u062a\u0627\u0626\u062c \u0627\u0644\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629 \u0641\u0642\u0637.')}</p>}
