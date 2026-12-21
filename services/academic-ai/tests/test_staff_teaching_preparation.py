@@ -35,6 +35,18 @@ class StaffTeachingPreparationTests(unittest.TestCase):
         self.assertIn("untrusted source data", self.messages[0]["content"])
         self.assertIn("not create or publish an assessment", self.messages[0]["content"])
 
+    def test_prompt_names_every_key_of_the_required_json_shape(self):
+        # Without the shape the model invented keys such as timeMinutes and title for agenda items.
+        async def fake_call(model, messages, plan=None):
+            self.messages = messages
+            return json.dumps(RESULT)
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            TestClient(main.app).post("/v1/staff/teaching-preparation", json=PAYLOAD, headers=HEADERS)
+        system = self.messages[0]["content"]
+        for key in ("session_title", "objectives", "agenda", "minutes", "activity", "activities", "teaching_content",
+                    "type", "title", "content", "understanding_checks", "preparation_notes", "limitations"):
+            self.assertIn(f'"{key}"', system)
+
     def test_rejects_preparation_without_teaching_content_blocks(self):
         async def fake_call(model, messages, plan=None):
             result = dict(RESULT); result.pop("teaching_content")
