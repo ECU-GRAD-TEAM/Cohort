@@ -50,6 +50,23 @@ class FakeClient:
         pass
 
 
+class FlakyClient(FakeClient):
+    """Replays one event list per create() call; a list holding an exception raises it instead."""
+
+    def __init__(self, attempts):
+        super().__init__([])
+        self.attempts = list(attempts)
+        self.calls = 0
+
+    async def create(self, **kwargs):
+        self.calls += 1
+        events = self.attempts.pop(0)
+        if isinstance(events, Exception):
+            raise events
+        self.events = events
+        return await super().create(**kwargs)
+
+
 def sse_events(body):
     return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
 
@@ -130,6 +147,47 @@ class ChatStreamTests(unittest.TestCase):
 
         self.assertEqual(events[-1]["type"], "error")
         self.assertNotIn("done", [e["type"] for e in events])
+
+
+
+class StreamRetryTests(unittest.TestCase):
+    """A failed Gemini stream is retried while nothing has been sent; a partial answer is never repeated."""
+
+    def run_stream(self, client):
+        async def collect():
+            return [item async for item in main._stream_answer("test-model", [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}], {})]
+
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "test-gemini-key"}), mock.patch.object(main.genai, "Client", lambda **_kwargs: client):
+            return __import__("asyncio").run(collect())
+
+    def test_an_error_before_any_text_is_retried(self):
+        client = FlakyClient([
+            [ErrorEvent.model_validate({"event_type": "error", "error": {"message": "overloaded"}})],
+            [text_delta(0, "Your attendance "), text_delta(1, "is 90.9%.")],
+        ])
+        items = self.run_stream(client)
+        self.assertEqual("".join(i["text"] for i in items), "Your attendance is 90.9%.")
+        self.assertEqual(client.calls, 2)
+
+    def test_a_failed_request_is_retried(self):
+        client = FlakyClient([RuntimeError("503 UNAVAILABLE"), [text_delta(0, "Answer.")]])
+        self.assertEqual([i["text"] for i in self.run_stream(client)], ["Answer."])
+
+    def test_retries_stop_after_the_last_attempt(self):
+        error = ErrorEvent.model_validate({"event_type": "error", "error": {"message": "overloaded"}})
+        client = FlakyClient([[error]] * main.STREAM_ATTEMPTS)
+        with self.assertRaises(RuntimeError):
+            self.run_stream(client)
+        self.assertEqual(client.calls, main.STREAM_ATTEMPTS)
+
+    def test_an_error_after_text_is_not_retried(self):
+        client = FlakyClient([
+            [text_delta(0, "Partial"), ErrorEvent.model_validate({"event_type": "error", "error": {"message": "quota"}})],
+            [text_delta(0, "Should not be used")],
+        ])
+        with self.assertRaises(RuntimeError):
+            self.run_stream(client)
+        self.assertEqual(client.calls, 1)
 
 
 if __name__ == "__main__":
