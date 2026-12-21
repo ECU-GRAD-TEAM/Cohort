@@ -18,7 +18,6 @@ import { supabase } from '../../lib/supabase';
 import { CAMPUS_LOCATIONS, DIRECTORY_PEOPLE } from '../../data/seedData';
 import { MarkdownText } from '../common/MarkdownText';
 import { PreviewTag } from '../common/PreviewTag';
-import { StudyCompanion } from './StudyCompanion';
 import { TeachingPreparationWorkspace } from './TeachingPreparationWorkspace';
 
 const FILTER_MODES = [
@@ -54,7 +53,6 @@ export function AssistantPage() {
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [listening, setListening] = useState(false);
-  const [quizLength, setQuizLength] = useState(10);
   const recognitionRef = useRef(null);
   const fileInputRef = useRef(null);
   // Questions to the real assistant are saved to the person's account, one conversation at a time;
@@ -586,7 +584,7 @@ export function AssistantPage() {
           .slice(-20)
           .map((turn) => ({ role: turn.who, content: turn.text }));
         await api.teachingStaffChatStream(
-          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', context: [`FRONTEND_SCOPE: ${JSON.stringify(scope)}`], history: staffHistory, attachments: chatAttachments },
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', history: staffHistory, attachments: chatAttachments },
           (event) => {
             if (event.type === 'conversation' && event.conversationId) setConversationId(event.conversationId);
             if (event.type === 'delta' && event.text) {
@@ -607,7 +605,7 @@ export function AssistantPage() {
         loadConversations();
       } else {
         await api.chatStream(
-          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', context: [`FRONTEND_SCOPE: ${JSON.stringify(scope)}`], attachments: chatAttachments },
+          { ...(conversationId ? { conversationId } : {}), message, language: 'auto', attachments: chatAttachments },
           (event) => {
             if (event.type === 'conversation') setConversationId(event.conversationId);
             if (event.type === 'delta' && event.text) {
@@ -771,13 +769,7 @@ export function AssistantPage() {
           <p className="text-[11px] font-bold tracking-widest uppercase text-[#B81104]">
             {t('GROUNDED AI ACADEMIC ASSISTANT', 'المساعد الأكاديمي الذكي الموثق')}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1A1715] mt-1">
-            {isAdmin
-              ? t('Executive Institutional AI Assistant', 'المساعد التنفيذي الذكي للإدارة الجامعية')
-              : isStaff
-                ? t('Faculty & Advising AI Copilot', 'المساعد الذكي لهيئة التدريس والإرشاد')
-                : t('General & Filtered Study Assistant', 'مساعد الدراسة العام والمصفّى')}
-          </h1>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1A1715] mt-1">{t('AI Assistant', 'AI Assistant')}</h1>
           <p className="text-sm text-[#6E645D] mt-1">
             {t(
               'Switch between General university answers or Specific Course, Materials, Assignments, Exams, and Campus Directory filters — every reply cites its source.',
@@ -1083,42 +1075,15 @@ export function AssistantPage() {
         {isStaff ? <TeachingPreparationWorkspace /> : null}
 
         {!isStaff ? (
-          <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong className="text-xs font-extrabold text-[#302521]">{t('AI Study Tools', 'أدوات الدراسة بالذكاء الاصطناعي')}</strong>
-              <label className="flex items-center gap-2 text-[11px] font-semibold text-[#6E645D]">{t('Quiz length', 'عدد الأسئلة')}
-                <select value={quizLength} onChange={(e) => setQuizLength(Number(e.target.value))} className="rounded-lg border border-[#E5DCCF] bg-white px-2 py-1">
-                  {[5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </label>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy} onClick={() => submitPrompt(`Create a structured study summary for ${selectedCourse || 'my current courses'}. Use only published course materials available to me, organize by key concepts, definitions, examples and likely misconceptions, and cite sources.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Smart summary', 'ملخص ذكي')}</button>
-              <button type="button" disabled={busy} onClick={() => submitPrompt(`Create 12 active-recall flashcards for ${selectedCourse || 'my current course'} from my published course materials. Format each as Question then Answer and cite sources.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Flashcards', 'بطاقات تعليمية')}</button>
-              <button type="button" disabled={busy} onClick={() => submitPrompt(`Create a ${quizLength}-question practice quiz for ${selectedCourse || 'my current course'}, with a mix of question types. Put the answer key and brief explanations after all questions. This is practice, not an official exam. Ground it in my published course materials and cite sources.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Practice quiz', 'اختبار تدريبي')}</button>
-              <button type="button" disabled={busy} onClick={() => submitPrompt(`Analyze my available released assessment results for ${selectedCourse || 'my courses'}. Identify evidence-backed strengths and focus areas; do not infer missing marks or use unreleased grades.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('Focus areas', 'نقاط تحتاج تركيزًا')}</button>
-              <button type="button" disabled={busy} onClick={() => submitPrompt(`Build a realistic 7-day study plan for ${selectedCourse || 'my current courses'} using my available timetable, upcoming deadlines and published materials. Label assumptions and do not invent dates.`, true)} className="rounded-full border border-[#E5DCCF] bg-white px-3 py-1.5 text-xs font-semibold">{t('7-day study plan', 'خطة دراسة ٧ أيام')}</button>
+          <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-3">
+            <strong className="text-xs font-extrabold text-[#302521]">{t('AI Skills', 'AI Skills')}</strong>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <button type="button" disabled={busy || studentAiLocked} onClick={() => submitPrompt(`Use my available published course materials for ${courseObj?.name || selectedCourse || 'my current courses'} to create concise, structured study notes. Do not ask me to paste content. Organize key concepts, definitions and examples, and cite the source materials.`, true)} className="rounded-xl border border-[#E5DCCF] bg-white p-3 text-start text-xs font-semibold hover:border-[#B81104]/50 disabled:opacity-50">{t('Study Notes', 'Study Notes')}<span className="mt-1 block text-[11px] font-normal text-[#6E645D]">{t('Build notes from your course materials', 'Build notes from your course materials')}</span></button>
+              <button type="button" disabled={busy || studentAiLocked} onClick={() => submitPrompt(`Use my available published course materials for ${courseObj?.name || selectedCourse || 'my current courses'} to create useful active-recall flashcards with questions and answers. Do not ask me to paste content. Cite the source materials.`, true)} className="rounded-xl border border-[#E5DCCF] bg-white p-3 text-start text-xs font-semibold hover:border-[#B81104]/50 disabled:opacity-50">{t('Flashcards', 'Flashcards')}<span className="mt-1 block text-[11px] font-normal text-[#6E645D]">{t('Generate recall cards from your courses', 'Generate recall cards from your courses')}</span></button>
+              <button type="button" disabled={busy || studentAiLocked} onClick={() => submitPrompt(`Use my available published course materials for ${courseObj?.name || selectedCourse || 'my current courses'} to create a practice quiz with varied questions, then provide the answer key and explanations after the questions. Do not ask me to paste content. This is practice, not an official exam. Cite the source materials.`, true)} className="rounded-xl border border-[#E5DCCF] bg-white p-3 text-start text-xs font-semibold hover:border-[#B81104]/50 disabled:opacity-50">{t('Practice Quiz', 'Practice Quiz')}<span className="mt-1 block text-[11px] font-normal text-[#6E645D]">{t('Practice using your published course content', 'Practice using your published course content')}</span></button>
             </div>
           </div>
         ) : null}
-
-        {role === 'Student' && !studentAiLocked ? <StudyCompanion /> : null}
-
-        {/* Quick prompts */}
-        <div className="flex flex-wrap gap-2 pt-2 border-t border-[#EFE7DA]">
-          {quickPrompts.map((promptText) => (
-            <button
-              key={promptText}
-              type="button"
-              onClick={() => submitPrompt(promptText)}
-              disabled={busy || studentAiLocked}
-              className="px-3 py-1.5 rounded-full bg-[#FFFACD]/70 hover:bg-[#FFFACD] border border-[#B81104]/20 text-xs font-semibold text-[#1A1715] transition-colors text-start disabled:opacity-45"
-            >
-              {promptText}
-            </button>
-          ))}
-        </div>
-
         {attachments.length > 0 ? <div className="flex flex-wrap gap-2" aria-label={t('Attached files', 'الملفات المرفقة')}>
           {attachments.map((file) => <span key={file.id} className="inline-flex items-center gap-2 rounded-lg border border-[#E5DCCF] bg-white px-2.5 py-1.5 text-xs"><Paperclip className="h-3 w-3" aria-hidden="true" />{file.name}<button type="button" onClick={() => setAttachments((items) => items.filter((item) => item.id !== file.id))} aria-label={t('Remove attachment', 'إزالة المرفق')} className="font-bold text-[#B81104]">×</button></span>)}
         </div> : null}
