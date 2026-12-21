@@ -973,7 +973,7 @@ export function AssistantPage() {
           <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <strong className="text-xs font-extrabold text-[#302521]">{t('Built-in skills', 'Built-in skills')}</strong>
+                <strong className="text-xs font-extrabold text-[#302521]">{t('Skills', 'Skills')}</strong>
                 <p className="mt-1 text-[11px] text-[#6E645D]">{t('Choose a capability, then chat naturally. You can also leave this unselected and ask normally.', 'Choose a capability, then chat naturally.')}</p>
               </div>
               {activeSkill ? <button type="button" onClick={() => setSelectedSkill(null)} className="text-[11px] font-semibold text-[#960D03]">{t('Clear skill', 'Clear skill')}</button> : null}
@@ -995,16 +995,6 @@ export function AssistantPage() {
 
         {isStaff ? <TeachingPreparationWorkspace /> : null}
 
-        {!isStaff ? (
-          <div className="rounded-xl border border-[#E9DBA9] bg-[#FFFDF4] p-3 space-y-3">
-            <strong className="text-xs font-extrabold text-[#302521]">{t('AI Skills', 'AI Skills')}</strong>
-            <div className="grid gap-2 sm:grid-cols-3">
-              <button type="button" disabled={busy || studentAiLocked} onClick={() => submitPrompt(`Use my available published course materials for ${courseObj?.name || selectedCourse || 'my current courses'} to create concise, structured study notes. Do not ask me to paste content. Organize key concepts, definitions and examples, and cite the source materials.`, true)} className="rounded-xl border border-[#E5DCCF] bg-white p-3 text-start text-xs font-semibold hover:border-[#B81104]/50 disabled:opacity-50">{t('Study Notes', 'Study Notes')}<span className="mt-1 block text-[11px] font-normal text-[#6E645D]">{t('Build notes from your course materials', 'Build notes from your course materials')}</span></button>
-              <button type="button" disabled={busy || studentAiLocked} onClick={() => submitPrompt(`Use my available published course materials for ${courseObj?.name || selectedCourse || 'my current courses'} to create useful active-recall flashcards with questions and answers. Do not ask me to paste content. Cite the source materials.`, true)} className="rounded-xl border border-[#E5DCCF] bg-white p-3 text-start text-xs font-semibold hover:border-[#B81104]/50 disabled:opacity-50">{t('Flashcards', 'Flashcards')}<span className="mt-1 block text-[11px] font-normal text-[#6E645D]">{t('Generate recall cards from your courses', 'Generate recall cards from your courses')}</span></button>
-              <button type="button" disabled={busy || studentAiLocked} onClick={() => submitPrompt(`Use my available published course materials for ${courseObj?.name || selectedCourse || 'my current courses'} to create a practice quiz with varied questions, then provide the answer key and explanations after the questions. Do not ask me to paste content. This is practice, not an official exam. Cite the source materials.`, true)} className="rounded-xl border border-[#E5DCCF] bg-white p-3 text-start text-xs font-semibold hover:border-[#B81104]/50 disabled:opacity-50">{t('Practice Quiz', 'Practice Quiz')}<span className="mt-1 block text-[11px] font-normal text-[#6E645D]">{t('Practice using your published course content', 'Practice using your published course content')}</span></button>
-            </div>
-          </div>
-        ) : null}
         {attachments.length > 0 ? <div className="flex flex-wrap gap-2" aria-label={t('Attached files', 'Ø§Ù„Ù…Ù„ÙØ§Øª Ø§Ù„Ù…Ø±ÙÙ‚Ø©')}>
           {attachments.map((file) => <span key={file.id} className="inline-flex items-center gap-2 rounded-lg border border-[#E5DCCF] bg-white px-2.5 py-1.5 text-xs"><Paperclip className="h-3 w-3" aria-hidden="true" />{file.name}<button type="button" onClick={() => setAttachments((items) => items.filter((item) => item.id !== file.id))} aria-label={t('Remove attachment', 'Ø¥Ø²Ø§Ù„Ø© Ø§Ù„Ù…Ø±ÙÙ‚')} className="font-bold text-[#B81104]">Ã—</button></span>)}
         </div> : null}
