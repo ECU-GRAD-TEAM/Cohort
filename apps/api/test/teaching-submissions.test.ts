@@ -50,3 +50,21 @@ it("validates AI grading decision identifiers and status", async () => {
   });
   expect(response.statusCode).toBe(400);
 });
+
+it("requires authentication to publish a draft grade", async () => {
+  const response = await t.app.inject({
+    method: "PATCH",
+    url: "/teaching/grade-entries/00000000-0000-4000-8000-000000000001/publish",
+  });
+  expect(response.statusCode).toBe(401);
+});
+
+it("validates the grade entry identifier before publication", async () => {
+  const token = await t.tokenFor("00000000-0000-4000-8000-000000000002");
+  const response = await t.app.inject({
+    method: "PATCH",
+    url: "/teaching/grade-entries/not-a-uuid/publish",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect(response.statusCode).toBe(400);
+});
