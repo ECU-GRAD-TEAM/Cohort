@@ -13,6 +13,37 @@ import {
 const BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const GENERIC = 'Something went wrong. Please try again.';
 
+
+async function readEventStream(response, onEvent) {
+  if (!response.body) throw new ApiError(response.status, 'internal', 'The assistant returned an empty stream.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  const dispatch = (event) => {
+    const data = event
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).replace(/^ /, ''))
+      .join('\n');
+    if (!data) return;
+    try { onEvent(JSON.parse(data)); } catch { /* Ignore malformed SSE payloads. */ }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const events = pending.split(/\r?\n\r?\n/);
+      pending = events.pop() ?? '';
+      for (const event of events) dispatch(event);
+      if (done) break;
+    }
+    if (pending.trim()) dispatch(pending);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** A failed API call, with the API's own code and message when it sent them. */
 export class ApiError extends Error {
   constructor(status, code, message) {
@@ -209,21 +240,7 @@ export function createApi(getToken, onUnauthorized) {
     async teachingStaffChatStream(input, onEvent) {
       const response = await send('POST', '/teaching-staff-ai/chat/stream', input);
       if (!response.ok) throw await failure(response);
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let pending = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        pending += decoder.decode(value, { stream: true });
-        const events = pending.split('\\n\\n');
-        pending = events.pop() ?? '';
-        for (const event of events) {
-          const line = event.split('\\n').find((item) => item.startsWith('data:'));
-          if (!line) continue;
-          try { onEvent(JSON.parse(line.slice(5).trim())); } catch { /* Ignore malformed event payloads. */ }
-        }
-      }
+      await readEventStream(response, onEvent);
     },
 
     /**
@@ -234,27 +251,7 @@ export function createApi(getToken, onUnauthorized) {
     async chatStream(input, onEvent) {
       const response = await send('POST', '/student-ai/chat/stream', input);
       if (!response.ok) throw await failure(response);
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let pending = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        pending += decoder.decode(value, { stream: true });
-        const events = pending.split('\n\n');
-        pending = events.pop() ?? '';
-        for (const event of events) {
-          const line = event.split('\n').find((item) => item.startsWith('data:'));
-          if (!line) continue;
-          let payload;
-          try {
-            payload = JSON.parse(line.slice(5).trim());
-          } catch {
-            continue; // Skip an event that isn't JSON.
-          }
-          onEvent(payload);
-        }
-      }
+      await readEventStream(response, onEvent);
     },
   };
 }
