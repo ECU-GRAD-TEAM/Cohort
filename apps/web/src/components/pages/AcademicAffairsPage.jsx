@@ -134,8 +134,8 @@ export function AcademicAffairsPage() {
   const analyticsNotice = analyticsLoading ? t('Loading live university data...', '???? ????? ?????? ???????...') : analyticsError;
 
   if (role === 'Administrator') {
-    const departments = analytics?.departments || [];
-    const courses = analytics?.courses || [];
+    const departments = Array.isArray(analytics?.departments) ? analytics.departments : [];
+    const courses = Array.isArray(analytics?.courses) ? analytics.courses : [];
     const totals = analytics?.totals || {};
     const totalEnrolled = totals.enrolled || 0;
     const totalCap = totals.capacity || 0;
@@ -187,7 +187,7 @@ export function AcademicAffairsPage() {
         </div>
 
         <ProfileHubNav />
-        {analyticsNotice ? <p role={analyticsError ? 'alert' : 'status'} className="text-xs text-[#6E645D]">{analyticsNotice}</p> : null}
+        {analyticsNotice ? <div role={analyticsError ? 'alert' : 'status'} className="flex flex-wrap items-center gap-3 text-xs text-[#6E645D]"><span>{analyticsNotice}</span>{analyticsError ? <button type="button" onClick={loadAnalytics} className="font-bold underline">{t('Retry', 'Retry')}</button> : null}</div> : null}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="cohort-card p-5">
@@ -295,7 +295,7 @@ export function AcademicAffairsPage() {
   }
 
   if (role === 'Academic Staff') {
-    const sections = analytics?.sections || [];
+    const sections = Array.isArray(analytics?.sections) ? analytics.sections : [];
     const enrolledStudents = sections.reduce((sum, section) => sum + section.enrolled, 0);
     const gradedSections = sections.filter((section) => section.average_grade != null);
     const cohortAverage = gradedSections.length ? (gradedSections.reduce((sum, section) => sum + Number(section.average_grade), 0) / gradedSections.length).toFixed(1) : '?';
@@ -337,6 +337,7 @@ export function AcademicAffairsPage() {
         </div>
 
         <ProfileHubNav />
+        {analyticsLoading ? <p role="status" className="text-xs text-[#6E645D]">{t('Loading live analytics...', 'Loading live analytics...')}</p> : analyticsError ? <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"><span>{analyticsError}</span><button type="button" onClick={loadAnalytics} className="font-bold underline">{t('Retry', 'Retry')}</button></div> : null}
 
         {/* Faculty KPIs */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -555,7 +556,9 @@ export function AcademicAffairsPage() {
   }
 
   // STUDENT VIEW — Personal Academic Affairs & Analytics (#11)
-  const latestGpa = analytics?.gpa?.[analytics.gpa.length - 1];
+  const gpaHistory = Array.isArray(analytics?.gpa) ? analytics.gpa : [];
+  const studentCourses = Array.isArray(data?.courses) ? data.courses : [];
+  const latestGpa = gpaHistory[gpaHistory.length - 1];
   const degree = analytics?.degree;
   const completedCredits = degree?.completed ?? latestGpa?.credits ?? 0;
   const totalCredits = degree?.required ?? 0;
@@ -590,6 +593,7 @@ export function AcademicAffairsPage() {
       </div>
 
       <ProfileHubNav />
+      {analyticsLoading ? <p role="status" className="text-xs text-[#6E645D]">{t('Loading live analytics...', 'Loading live analytics...')}</p> : analyticsError ? <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"><span>{analyticsError}</span><button type="button" onClick={loadAnalytics} className="font-bold underline">{t('Retry', 'Retry')}</button></div> : null}
 
       {/* Student 4 KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -655,7 +659,7 @@ export function AcademicAffairsPage() {
           </div>
 
           <div className="mt-6 flex items-end justify-between gap-3 h-44 pt-4">
-            {(analytics?.gpa || []).map((item, idx, history) => {
+            {gpaHistory.map((item, idx, history) => {
               const gpaValue = Number(item.term_gpa || 0);
               const heightPct = Math.round((gpaValue / 4.0) * 100);
               const isLatest = idx === history.length - 1;
@@ -705,7 +709,7 @@ export function AcademicAffairsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E3D9]">
-                {data.courses.map((c) => {
+                {studentCourses.map((c) => {
                   const attOk = c.attendance == null || c.attendance >= 90;
                   return (
                     <tr key={c.id} className="hover:bg-[#FCFBF6]">

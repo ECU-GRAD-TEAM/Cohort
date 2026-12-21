@@ -56,6 +56,25 @@ function AdminCoursesPage() {
   return <AdminDirectoryPage initialTab="courses" />;
 }
 
+class PageErrorBoundary extends React.Component {
+  state = { error: null };
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error, info) { console.error('Page render failed:', error, info); }
+  render() {
+    if (this.state.error) {
+      return (
+        <section className="cohort-card page-enter mx-auto max-w-2xl space-y-3 p-6" role="alert">
+          <h1 className="text-xl font-bold text-[#302521]">This page could not be displayed</h1>
+          <p className="text-sm text-[#6E645D]">A display error occurred while loading this page. Your data has not been changed.</p>
+          <details className="text-xs text-[#6E645D]"><summary className="cursor-pointer font-semibold">Technical details</summary><pre className="mt-2 whitespace-pre-wrap break-words">{String(this.state.error?.message || this.state.error)}</pre></details>
+          <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-[#B81104] px-4 py-2 text-sm font-bold text-white">Reload page</button>
+        </section>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function CohortShell() {
   const { page, role, toastMessage, prefs } = useCohort();
   const ActivePage = role === 'Administrator' && page === 'courses'
@@ -76,7 +95,7 @@ function CohortShell() {
         className="mx-auto max-w-7xl px-4 sm:px-6 pt-5 pb-28 sm:pb-32 focus:outline-none"
       >
         <PageNotice />
-        <ActivePage />
+        <PageErrorBoundary key={page}><ActivePage /></PageErrorBoundary>
       </main>
 
       <FloatingDock />
