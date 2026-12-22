@@ -1080,7 +1080,7 @@ function CourseWorkspace() {
               </div>
             ) : null}
 
-            {!isStaff ? <StudentLearningFeedback grades={publishedForCourse} t={t} api={api} courseId={course.id} language={lang}
+            {!isStaff ? <StudentLearningFeedback grades={publishedForCourse} t={t} api={api} courseId={course.courseUuid} language={lang}
               onOpenMaterial={(material) => { setCourseTab('Materials'); setMatQuery(material.title); }}
               onOpenStudyCompanion={() => navigate('assistant')} /> : null}
 

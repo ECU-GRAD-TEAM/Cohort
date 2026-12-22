@@ -97,7 +97,7 @@ check('a student sees current courses with teachers, sections and average grade'
     termId: 't1',
     status,
     waitlistPosition: status === 'waitlisted' ? 2 : null,
-    course: { code, title: `${code} title`, creditHours: 3 },
+    course: { id: `${code}-uuid`, code, title: `${code} title`, creditHours: 3 },
     sections,
   });
   const courses = toStudentCourses(
@@ -109,6 +109,8 @@ check('a student sees current courses with teachers, sections and average grade'
     [meeting(), meeting({ id: 'm2', type: 'lab', instructors: ['Lina TA'] })],
   );
   assert.deepEqual(courses.map((c) => c.id), ['CS101', 'CS201']);
+  // The database id travels separately: the card's `id` is the course code.
+  assert.deepEqual(courses.map((c) => c.courseUuid), ['CS101-uuid', 'CS201-uuid']);
   assert.equal(courses[0].grade, 83);
   assert.equal(courses[0].teacher, 'Tariq Teacher');
   assert.equal(courses[0].ta, 'Lina TA');

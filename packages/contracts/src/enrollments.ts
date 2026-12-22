@@ -21,6 +21,7 @@ export const Enrollment = z.object({
   status: EnrollmentStatus,
   waitlistPosition: z.int().nullable(),
   course: z.object({
+    id: z.uuid(),
     code: z.string(),
     title: z.string(),
     creditHours: z.number(),
