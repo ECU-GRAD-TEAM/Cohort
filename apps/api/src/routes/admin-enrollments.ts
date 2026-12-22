@@ -83,7 +83,8 @@ export const adminEnrollmentRoutes: FastifyPluginAsync = async (app) => {
         and (t.registration_opens_at is null or t.registration_opens_at<=now())
         and (t.registration_closes_at is null or t.registration_closes_at>=now())
         and private.has_permission_for_offering('enrollment.manage',o.id)
-        and exists (select 1 from public.sections s where s.offering_id=o.id and s.tenant_id=o.tenant_id)
+        and exists (select 1 from public.sections s where s.offering_id=o.id and s.tenant_id=o.tenant_id
+          and exists (select 1 from public.section_meetings m where m.section_id=s.id and m.tenant_id=s.tenant_id))
       order by t.starts_on desc nulls last,c.code limit 500`;
     const offeringIds = offerings.map((offering) => offering.id);
     let sections: Array<{ id: string; offering_id: string; code: string; kind: string; capacity: number | null;
@@ -100,6 +101,7 @@ export const adminEnrollmentRoutes: FastifyPluginAsync = async (app) => {
         left join public.student_meetings sm on sm.meeting_id=m.id and sm.tenant_id=m.tenant_id
         left join public.enrollments e on e.id=sm.enrollment_id and e.tenant_id=sm.tenant_id
         where s.tenant_id=(select private.tenant_id()) and s.offering_id=any(${offeringIds}::uuid[])
+          and exists (select 1 from public.section_meetings scheduled where scheduled.section_id=s.id and scheduled.tenant_id=s.tenant_id)
         group by s.id,s.offering_id,s.code,s.kind,s.capacity order by s.offering_id,s.kind,s.code`;
     }
     return {
@@ -165,13 +167,18 @@ export const adminEnrollmentRoutes: FastifyPluginAsync = async (app) => {
         and status in ('enrolled','waitlisted') limit 1`;
     if (duplicate[0]) throw new ApiError(409, "conflict", "The student is already enrolled or waitlisted in this offering.");
 
+    // A student's section is recorded through its meeting times, so only scheduled sections count.
     const allKinds = await tx.$queryRaw<{ kind: string }[]>`
-      select distinct kind::text as kind from public.sections where offering_id=${request.body.offeringId}::uuid
-        and tenant_id=(select private.tenant_id()) order by kind`;
+      select distinct s.kind::text as kind from public.sections s where s.offering_id=${request.body.offeringId}::uuid
+        and s.tenant_id=(select private.tenant_id())
+        and exists (select 1 from public.section_meetings m where m.section_id=s.id and m.tenant_id=s.tenant_id)
+      order by kind`;
     const lockedSections = await tx.$queryRaw<Array<{ id: string; code: string; kind: string; capacity: number | null }>>`
-      select id::text as id,code,kind::text as kind,capacity from public.sections
-      where id=any(${request.body.sectionIds}::uuid[]) and offering_id=${request.body.offeringId}::uuid
-        and tenant_id=(select private.tenant_id()) order by id for update`;
+      select s.id::text as id,s.code,s.kind::text as kind,s.capacity from public.sections s
+      where s.id=any(${request.body.sectionIds}::uuid[]) and s.offering_id=${request.body.offeringId}::uuid
+        and s.tenant_id=(select private.tenant_id())
+        and exists (select 1 from public.section_meetings m where m.section_id=s.id and m.tenant_id=s.tenant_id)
+      order by s.id for update of s`;
     const selectedKinds = lockedSections.map((section) => section.kind).sort();
     const expectedKinds = allKinds.map((section) => section.kind).sort();
     if (lockedSections.length !== request.body.sectionIds.length || selectedKinds.length !== expectedKinds.length

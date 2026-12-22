@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, Settings2, Users } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, Clock, Plus, Settings2, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { useCohort } from '../../context/CohortContext';
 
 // What has to be true before students can be enrolled in a term: the term is in its registration
 // window, its offerings are published (after university leadership approves their grading setup),
-// and their sections have capacities. Academic managers change these; leadership approves grading.
+// and they have sections with weekly meeting times, instructors and capacities. Academic managers
+// change these; leadership approves grading. A student's section is recorded through its meeting
+// times, so a section without one cannot take students.
 
 const TERM_STATUSES = [
   { id: 'planned', en: 'Planned', ar: 'مخطط له' },
@@ -28,6 +30,39 @@ const TONES = {
 };
 
 const inputClass = 'mt-1 block w-full rounded-xl border border-[#E5DCCF] bg-[#FDFBF7] px-3 py-2 text-sm text-[#302521]';
+
+const SECTION_KINDS = [
+  { id: 'lecture', en: 'Lecture', ar: 'محاضرة', prefix: 'L', meeting: 'lecture' },
+  { id: 'lab', en: 'Lab', ar: 'معمل', prefix: 'LAB', meeting: 'lab' },
+  { id: 'tutorial', en: 'Tutorial', ar: 'تمارين', prefix: 'T', meeting: 'tutorial' },
+];
+
+const MEETING_TYPES = [
+  { id: 'lecture', en: 'Lecture', ar: 'محاضرة' },
+  { id: 'lab', en: 'Lab', ar: 'معمل' },
+  { id: 'tutorial', en: 'Tutorial', ar: 'تمارين' },
+  { id: 'tutorial_lab', en: 'Tutorial / lab', ar: 'تمارين / معمل' },
+  { id: 'graduation_project', en: 'Graduation project', ar: 'مشروع التخرج' },
+];
+
+// The ECU week runs Sunday to Thursday, so those days come first.
+const DAYS = [
+  { id: 0, en: 'Sunday', ar: 'الأحد', short: 'Sun' }, { id: 1, en: 'Monday', ar: 'الاثنين', short: 'Mon' },
+  { id: 2, en: 'Tuesday', ar: 'الثلاثاء', short: 'Tue' }, { id: 3, en: 'Wednesday', ar: 'الأربعاء', short: 'Wed' },
+  { id: 4, en: 'Thursday', ar: 'الخميس', short: 'Thu' }, { id: 5, en: 'Friday', ar: 'الجمعة', short: 'Fri' },
+  { id: 6, en: 'Saturday', ar: 'السبت', short: 'Sat' },
+];
+
+const isScheduled = (section) => section.meetings.length > 0;
+
+/** The next free code for a kind of section, such as L2 when L1 exists; the registrar can change it. */
+function suggestCode(kind, sections) {
+  const prefix = (SECTION_KINDS.find((item) => item.id === kind) || SECTION_KINDS[0]).prefix;
+  const taken = new Set(sections.map((section) => section.code.toUpperCase()));
+  let n = 1;
+  while (taken.has(`${prefix}${n}`)) n += 1;
+  return `${prefix}${n}`;
+}
 
 function Pill({ tone, children }) {
   return <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${TONES[tone]}`}>{children}</span>;
@@ -72,6 +107,7 @@ export function RegistrationSetupPanel({ open, onToggle, onChanged }) {
   const [filter, setFilter] = useState('all');
   const [expanded, setExpanded] = useState(null);
   const [busy, setBusy] = useState('');
+  const [options, setOptions] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -85,6 +121,16 @@ export function RegistrationSetupPanel({ open, onToggle, onChanged }) {
     } finally { setLoading(false); }
   }, [api, t]);
   useEffect(() => { load(); }, [load]);
+
+  const canManageSections = Boolean(setup?.permissions?.canManageSections);
+  useEffect(() => {
+    if (!canManageSections || !open || options) return;
+    let cancelled = false;
+    api.sectionSetupOptions()
+      .then((result) => { if (!cancelled) setOptions(result); })
+      .catch(() => { if (!cancelled) setOptions({ rooms: [], staff: [], failed: true }); });
+    return () => { cancelled = true; };
+  }, [api, canManageSections, open, options]);
 
   /** Runs one change, then reloads the setup and tells the enrolment form its options changed. */
   const run = useCallback(async (key, action, success) => {
@@ -104,7 +150,7 @@ export function RegistrationSetupPanel({ open, onToggle, onChanged }) {
 
   const term = setup?.terms.find((item) => item.id === termId) || null;
   const offerings = useMemo(() => (setup?.offerings || []).filter((offering) => offering.termId === termId), [setup, termId]);
-  const readyToPublish = offerings.filter((o) => o.status === 'draft' && o.sections.length > 0
+  const readyToPublish = offerings.filter((o) => o.status === 'draft' && o.sections.some(isScheduled)
     && (!o.gradingApprovalRequired || o.gradingStatus === 'approved'));
   const counts = {
     all: offerings.length,
@@ -148,7 +194,7 @@ export function RegistrationSetupPanel({ open, onToggle, onChanged }) {
   // Hidden until the first answer, so people without access never see it flash.
   if (forbidden || (!setup && loading)) return null;
 
-  const permissions = setup?.permissions || { canManage: false, canApproveGrading: false };
+  const permissions = setup?.permissions || { canManage: false, canManageSections: false, canApproveGrading: false };
   const windowState = term ? enrolmentWindow(term) : null;
 
   return (
@@ -158,7 +204,7 @@ export function RegistrationSetupPanel({ open, onToggle, onChanged }) {
           <span className="mt-0.5 rounded-xl bg-[#FFFACD] p-2 text-[#B81104]"><Settings2 size={18} aria-hidden="true" /></span>
           <span>
             <span className="block text-base font-bold text-[#302521]">{t('Registration setup', 'إعداد التسجيل')}</span>
-            <span className="block text-xs leading-5 text-[#6E645D]">{t('Students can be enrolled only in published offerings of a term whose registration window is open. Set the window, approve grading, publish offerings and set section capacities here.', 'لا يمكن تسجيل الطلاب إلا في المقررات المنشورة لفصل نافذة تسجيله مفتوحة. اضبط النافذة واعتمد التقييم وانشر المقررات وحدد سعة الشُعب من هنا.')}</span>
+            <span className="block text-xs leading-5 text-[#6E645D]">{t('Students can be enrolled only in published offerings of a term whose registration window is open. Set the window, set up sections with meeting times and instructors, approve grading and publish offerings here.', 'لا يمكن تسجيل الطلاب إلا في المقررات المنشورة لفصل نافذة تسجيله مفتوحة. اضبط النافذة، وأنشئ الشُعب بمواعيدها ومدرسيها، واعتمد التقييم، وانشر المقررات من هنا.')}</span>
           </span>
         </span>
         {open ? <ChevronUp size={18} className="mt-1 shrink-0 text-[#6E645D]" aria-hidden="true" /> : <ChevronDown size={18} className="mt-1 shrink-0 text-[#6E645D]" aria-hidden="true" />}
@@ -205,7 +251,7 @@ export function RegistrationSetupPanel({ open, onToggle, onChanged }) {
               {offerings.length === 0 ? <p className="py-4 text-center text-sm text-[#6E645D]">{t('This term has no course offerings.', 'لا توجد مقررات مطروحة في هذا الفصل.')}</p> : null}
               {offerings.length > 0 && visible.length === 0 ? <p className="py-4 text-center text-sm text-[#6E645D]">{t('No offerings match this filter.', 'لا توجد مقررات مطابقة لهذه التصفية.')}</p> : null}
               <div className="divide-y divide-[#E8E3D9] rounded-xl border border-[#E8E3D9] bg-white">
-                {visible.map((offering) => <OfferingRow key={offering.id} offering={offering} permissions={permissions} busy={busy}
+                {visible.map((offering) => <OfferingRow key={offering.id} offering={offering} permissions={permissions} options={options} busy={busy}
                   expanded={expanded === offering.id} onToggle={() => setExpanded((current) => (current === offering.id ? null : offering.id))} run={run} />)}
               </div>
             </div>
@@ -281,14 +327,16 @@ function TermEditor({ term, windowState, canManage, busy, onSave }) {
   );
 }
 
-function OfferingRow({ offering, permissions, busy, expanded, onToggle, run }) {
+function OfferingRow({ offering, permissions, options, busy, expanded, onToggle, run }) {
   const { api, t } = useCohort();
   const grading = GRADING[offering.gradingStatus] || GRADING.draft;
   const needsApproval = offering.gradingApprovalRequired && offering.gradingStatus !== 'approved';
   const noSections = offering.sections.length === 0;
+  const unscheduled = !offering.sections.some(isScheduled);
   const isPublished = offering.status === 'published';
   const publishBlocker = noSections
     ? t('Add a section before publishing.', 'أضف شعبة قبل النشر.')
+    : unscheduled ? t('Give a section a meeting time before publishing.', 'حدد موعدًا لإحدى الشُعب قبل النشر.')
     : needsApproval ? t('Grading must be approved before publishing.', 'يجب اعتماد التقييم قبل النشر.') : '';
 
   return (
@@ -324,20 +372,59 @@ function OfferingRow({ offering, permissions, busy, expanded, onToggle, run }) {
         </div> : null}
       </div>
 
-      {expanded ? <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      {expanded ? <div className="mt-4 space-y-5">
         <div className="space-y-2">
-          <p className="flex items-center gap-1.5 text-xs font-bold text-[#302521]"><Users size={14} aria-hidden="true" />{t('Sections and capacity', 'الشُعب والسعة')}</p>
-          {noSections ? <p className="text-xs text-[#6E645D]">{t('No sections yet. Sections are created with the timetable.', 'لا توجد شُعب بعد. تُنشأ الشُعب مع الجدول الدراسي.')}</p> : null}
-          {offering.sections.map((section) => <SectionEditor key={`${section.id}:${section.capacity}:${section.waitlistCapacity}`} section={section}
-            canManage={permissions.canManage} busy={busy} run={run} />)}
+          <p className="flex items-center gap-1.5 text-xs font-bold text-[#302521]"><Users size={14} aria-hidden="true" />{t('Sections', 'الشُعب')}</p>
+          {noSections ? <p className="text-xs text-[#6E645D]">{permissions.canManageSections
+            ? t('No sections yet. Add one below, then give it a meeting time and an instructor.', 'لا توجد شُعب بعد. أضف شعبة بالأسفل ثم حدد موعدها ومدرسها.')
+            : t('No sections yet. An academic manager with staff directory access adds them.', 'لا توجد شُعب بعد. يضيفها مسؤول أكاديمي لديه صلاحية دليل الموظفين.')}</p> : null}
+          {offering.sections.map((section) => <SectionCard key={section.id} section={section} offering={offering}
+            permissions={permissions} options={options} busy={busy} run={run} />)}
+          {permissions.canManageSections && offering.status !== 'archived'
+            ? <AddSectionForm key={offering.sections.length} offering={offering} busy={busy} run={run} /> : null}
         </div>
-        <GradingReview offering={offering} permissions={permissions} busy={busy} run={run} />
+        <div className="max-w-xl"><GradingReview offering={offering} permissions={permissions} busy={busy} run={run} /></div>
       </div> : null}
     </article>
   );
 }
 
-function SectionEditor({ section, canManage, busy, run }) {
+function SectionCard({ section, offering, permissions, options, busy, run }) {
+  const { api, t } = useCohort();
+  const kind = SECTION_KINDS.find((item) => item.id === section.kind);
+  const hasStudents = section.enrolled > 0;
+  const canEdit = permissions.canManageSections;
+  const remove = () => {
+    if (!window.confirm(t(`Delete section ${section.code} of ${offering.courseCode}?`, `حذف الشعبة ${section.code} من ${offering.courseCode}؟`))) return;
+    run(`delete:${section.id}`, () => api.deleteSection(section.id), t(`Section ${section.code} deleted.`, `تم حذف الشعبة ${section.code}.`));
+  };
+  return (
+    <div className="space-y-3 rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#302521]">
+            {section.code}<span className="text-xs font-normal text-[#6E645D]">{kind ? t(kind.en, kind.ar) : section.kind}</span>
+            {section.groupCode ? <Pill tone="muted">{t(`Group ${section.groupCode}`, `المجموعة ${section.groupCode}`)}</Pill> : null}
+            {!isScheduled(section) ? <Pill tone="amber">{t('No meeting time', 'بلا موعد')}</Pill> : null}
+          </p>
+          <p className="text-[11px] text-[#6E645D]">{t(`${section.enrolled} enrolled`, `${section.enrolled} مسجل`)}</p>
+        </div>
+        {canEdit && !hasStudents ? <button type="button" onClick={remove} disabled={Boolean(busy)}
+          className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-[11px] font-bold text-red-700 disabled:opacity-50">
+          <Trash2 size={12} aria-hidden="true" />{t('Delete section', 'حذف الشعبة')}</button> : null}
+      </div>
+
+      <CapacityEditor key={`${section.capacity}:${section.waitlistCapacity}`} section={section} canManage={permissions.canManage} busy={busy} run={run} />
+
+      <div className="grid gap-3 md:grid-cols-2">
+        <MeetingTimes section={section} canEdit={canEdit} options={options} busy={busy} run={run} />
+        <Instructors section={section} canEdit={canEdit} options={options} busy={busy} run={run} />
+      </div>
+    </div>
+  );
+}
+
+function CapacityEditor({ section, canManage, busy, run }) {
   const { api, t } = useCohort();
   const [capacity, setCapacity] = useState(section.capacity === null ? '' : String(section.capacity));
   const [waitlist, setWaitlist] = useState(String(section.waitlistCapacity));
@@ -345,7 +432,6 @@ function SectionEditor({ section, canManage, busy, run }) {
   const nextWaitlist = waitlist.trim() === '' ? 0 : Number(waitlist);
   const valid = (nextCapacity === null || (Number.isInteger(nextCapacity) && nextCapacity >= 0)) && Number.isInteger(nextWaitlist) && nextWaitlist >= 0;
   const dirty = nextCapacity !== section.capacity || nextWaitlist !== section.waitlistCapacity;
-  const kind = { lecture: t('Lecture', 'محاضرة'), lab: t('Lab', 'معمل'), tutorial: t('Tutorial', 'تمارين') }[section.kind] || section.kind;
   const save = (event) => {
     event.preventDefault();
     if (!valid || !dirty) return;
@@ -353,20 +439,220 @@ function SectionEditor({ section, canManage, busy, run }) {
       t(`Section ${section.code} capacity saved.`, `تم حفظ سعة الشعبة ${section.code}.`));
   };
   return (
-    <form onSubmit={save} className="flex flex-wrap items-end gap-2 rounded-lg border border-[#E8E3D9] bg-[#FCFBF6] p-2.5">
-      <div className="min-w-[7rem] flex-1">
-        <p className="text-xs font-bold text-[#302521]">{section.code} · {kind}</p>
-        <p className="text-[11px] text-[#6E645D]">{t(`${section.enrolled} enrolled`, `${section.enrolled} مسجل`)}</p>
-      </div>
-      <label className="w-24 text-[11px] font-bold text-[#514740]">{t('Capacity', 'السعة')}
+    <form onSubmit={save} className="flex flex-wrap items-end gap-2">
+      <label className="w-28 text-[11px] font-bold text-[#514740]">{t('Capacity', 'السعة')}
         <input type="number" min={section.enrolled} step="1" inputMode="numeric" value={capacity} onChange={(event) => setCapacity(event.target.value)}
           placeholder={t('No limit', 'بلا حد')} disabled={!canManage} className={inputClass} />
       </label>
-      <label className="w-24 text-[11px] font-bold text-[#514740]">{t('Waitlist', 'الانتظار')}
+      <label className="w-28 text-[11px] font-bold text-[#514740]">{t('Waitlist', 'الانتظار')}
         <input type="number" min="0" step="1" inputMode="numeric" value={waitlist} onChange={(event) => setWaitlist(event.target.value)} disabled={!canManage} className={inputClass} />
       </label>
       {canManage ? <button type="submit" disabled={!valid || !dirty || Boolean(busy)} className="rounded-lg border border-[#B81104] px-3 py-2 text-xs font-bold text-[#B81104] disabled:opacity-40">
-        {busy === `section:${section.id}` ? t('Saving...', 'جارٍ الحفظ...') : t('Save', 'حفظ')}</button> : null}
+        {busy === `section:${section.id}` ? t('Saving...', 'جارٍ الحفظ...') : t('Save capacity', 'حفظ السعة')}</button> : null}
+    </form>
+  );
+}
+
+function MeetingTimes({ section, canEdit, options, busy, run }) {
+  const { api, t } = useCohort();
+  const defaultType = (SECTION_KINDS.find((item) => item.id === section.kind) || SECTION_KINDS[0]).meeting;
+  const [adding, setAdding] = useState(false);
+  const [day, setDay] = useState('0');
+  const [startsAt, setStartsAt] = useState('08:30');
+  const [endsAt, setEndsAt] = useState('10:30');
+  const [roomId, setRoomId] = useState('');
+  const [meetingType, setMeetingType] = useState(defaultType);
+  const [formError, setFormError] = useState('');
+  const locked = section.enrolled > 0;
+  const dayLabel = (id) => { const d = DAYS.find((item) => item.id === id); return d ? t(d.en, d.ar) : id; };
+  const typeLabel = (id) => { const m = MEETING_TYPES.find((item) => item.id === id); return m ? t(m.en, m.ar) : id; };
+
+  const add = async (event) => {
+    event.preventDefault();
+    setFormError('');
+    if (!startsAt || !endsAt || endsAt <= startsAt) {
+      setFormError(t('A meeting must end after it starts.', 'يجب أن ينتهي الموعد بعد بدايته.'));
+      return;
+    }
+    const saved = await run(`meeting:${section.id}`, () => api.addSectionMeeting(section.id, {
+      dayOfWeek: Number(day), startsAt, endsAt, meetingType, ...(roomId ? { roomId } : {}),
+    }), t(`Meeting time added to ${section.code}.`, `أُضيف موعد إلى ${section.code}.`));
+    if (saved) setAdding(false);
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-[#E8E3D9] bg-white p-2.5">
+      <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#514740]"><Clock size={12} aria-hidden="true" />{t('Weekly meeting times', 'المواعيد الأسبوعية')}</p>
+      {section.meetings.length === 0 ? <p className="text-[11px] text-[#8A8178]">{t('None yet. Students can be placed in this section once it has one.', 'لا يوجد بعد. يمكن تسجيل الطلاب في الشعبة بعد تحديد موعد لها.')}</p> : null}
+      <ul className="space-y-1">
+        {section.meetings.map((meeting) => <li key={meeting.id} className="flex items-center justify-between gap-2 rounded-md bg-[#FCFBF6] px-2 py-1 text-xs text-[#302521]">
+          <span><strong>{dayLabel(meeting.dayOfWeek)}</strong> <span dir="ltr">{meeting.startsAt}–{meeting.endsAt}</span>
+            <span className="text-[#6E645D]"> · {meeting.room || t('No room', 'بلا قاعة')} · {typeLabel(meeting.meetingType)}</span></span>
+          {canEdit && !locked ? <button type="button" disabled={Boolean(busy)} aria-label={t(`Remove ${dayLabel(meeting.dayOfWeek)} ${meeting.startsAt}`, `إزالة موعد ${dayLabel(meeting.dayOfWeek)} ${meeting.startsAt}`)}
+            onClick={() => run(`meeting-remove:${meeting.id}`, () => api.deleteSectionMeeting(meeting.id), t('Meeting time removed.', 'تمت إزالة الموعد.'))}
+            className="rounded p-1 text-[#8A8178] hover:bg-red-50 hover:text-red-700 disabled:opacity-50"><X size={13} aria-hidden="true" /></button> : null}
+        </li>)}
+      </ul>
+      {canEdit && locked ? <p className="text-[10px] leading-4 text-[#8A8178]">{t('Students are enrolled, so these times are fixed. Add a new section to offer a different time.', 'يوجد طلاب مسجلون، لذا هذه المواعيد ثابتة. أضف شعبة جديدة لطرح موعد مختلف.')}</p> : null}
+      {canEdit && !locked && !adding ? <button type="button" onClick={() => setAdding(true)} disabled={Boolean(busy)}
+        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B81104] disabled:opacity-50"><Plus size={12} aria-hidden="true" />{t('Add meeting time', 'إضافة موعد')}</button> : null}
+      {canEdit && !locked && adding ? <form onSubmit={add} className="space-y-2">
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-[11px] font-bold text-[#514740]">{t('Day', 'اليوم')}
+            <select value={day} onChange={(event) => setDay(event.target.value)} className={inputClass}>
+              {DAYS.map((item) => <option key={item.id} value={item.id}>{t(item.en, item.ar)}</option>)}
+            </select>
+          </label>
+          <label className="text-[11px] font-bold text-[#514740]">{t('Type', 'النوع')}
+            <select value={meetingType} onChange={(event) => setMeetingType(event.target.value)} className={inputClass}>
+              {MEETING_TYPES.map((item) => <option key={item.id} value={item.id}>{t(item.en, item.ar)}</option>)}
+            </select>
+          </label>
+          <label className="text-[11px] font-bold text-[#514740]">{t('Starts', 'يبدأ')}
+            <input type="time" step="300" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} required className={inputClass} />
+          </label>
+          <label className="text-[11px] font-bold text-[#514740]">{t('Ends', 'ينتهي')}
+            <input type="time" step="300" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} required className={inputClass} />
+          </label>
+        </div>
+        <label className="block text-[11px] font-bold text-[#514740]">{t('Room', 'القاعة')}
+          <select value={roomId} onChange={(event) => setRoomId(event.target.value)} className={inputClass}>
+            <option value="">{t('No room', 'بلا قاعة')}</option>
+            {(options?.rooms || []).map((room) => <option key={room.id} value={room.id}>
+              {room.building} {room.code}{room.name ? ` · ${room.name}` : ''}{room.capacity ? ` (${room.capacity})` : ''}</option>)}
+          </select>
+        </label>
+        <p className="text-[10px] leading-4 text-[#8A8178]">{t('Room and instructor clashes in the same term are refused.', 'يُرفض تعارض القاعة أو المدرس في الفصل نفسه.')}</p>
+        {formError ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-[11px] text-red-800">{formError}</p> : null}
+        <div className="flex gap-2">
+          <button type="submit" disabled={Boolean(busy)} className="rounded-lg bg-[#B81104] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+            {busy === `meeting:${section.id}` ? t('Adding...', 'جارٍ الإضافة...') : t('Add', 'إضافة')}</button>
+          <button type="button" onClick={() => { setAdding(false); setFormError(''); }} className="rounded-lg border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold text-[#6E645D]">{t('Cancel', 'إلغاء')}</button>
+        </div>
+      </form> : null}
+    </div>
+  );
+}
+
+function Instructors({ section, canEdit, options, busy, run }) {
+  const { api, t } = useCohort();
+  const [userId, setUserId] = useState('');
+  const [role, setRole] = useState('instructor');
+  const assigned = new Set(section.instructors.map((person) => person.userId));
+  const candidates = (options?.staff || []).filter((person) => !assigned.has(person.id));
+  const teaching = candidates.filter((person) => person.teachingRoles.length > 0);
+  const others = candidates.filter((person) => person.teachingRoles.length === 0);
+  const option = (person) => <option key={person.id} value={person.id}>
+    {person.name}{person.status === 'invited' ? ` (${t('invited', 'مدعو')})` : ''}</option>;
+
+  const assign = async (event) => {
+    event.preventDefault();
+    if (!userId) return;
+    const saved = await run(`instructor:${section.id}`, () => api.assignSectionInstructor(section.id, { userId, role }),
+      t(`Instructor assigned to ${section.code}.`, `تم تعيين مدرس للشعبة ${section.code}.`));
+    if (saved) setUserId('');
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-[#E8E3D9] bg-white p-2.5">
+      <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#514740]"><UserPlus size={12} aria-hidden="true" />{t('Instructors', 'المدرسون')}</p>
+      {section.instructors.length === 0 ? <p className="text-[11px] text-[#8A8178]">{t('No one assigned yet.', 'لم يُعيَّن أحد بعد.')}</p> : null}
+      <ul className="flex flex-wrap gap-1.5">
+        {section.instructors.map((person) => <li key={person.userId} className="inline-flex items-center gap-1 rounded-full border border-[#E8E3D9] bg-[#FCFBF6] py-0.5 ps-2.5 pe-1 text-xs text-[#302521]">
+          {person.name}
+          {person.role === 'teaching_assistant' ? <span className="text-[10px] text-[#6E645D]">{t('TA', 'معيد')}</span> : null}
+          {person.status === 'invited' ? <span className="text-[10px] text-[#80540D]">{t('invited', 'مدعو')}</span> : null}
+          {canEdit ? <button type="button" disabled={Boolean(busy)} aria-label={t(`Remove ${person.name}`, `إزالة ${person.name}`)}
+            onClick={() => run(`instructor-remove:${section.id}:${person.userId}`, () => api.removeSectionInstructor(section.id, person.userId),
+              t(`${person.name} removed from ${section.code}.`, `أُزيل ${person.name} من ${section.code}.`))}
+            className="rounded-full p-0.5 text-[#8A8178] hover:bg-red-50 hover:text-red-700 disabled:opacity-50"><X size={12} aria-hidden="true" /></button> : <span className="pe-1.5" />}
+        </li>)}
+      </ul>
+      {canEdit ? <form onSubmit={assign} className="space-y-2">
+        <label className="block text-[11px] font-bold text-[#514740]">{t('Staff member', 'عضو هيئة التدريس')}
+          <select value={userId} onChange={(event) => setUserId(event.target.value)} disabled={!options} className={inputClass}>
+            <option value="">{options ? t('Choose a person', 'اختر شخصًا') : t('Loading staff...', 'جارٍ تحميل الموظفين...')}</option>
+            {teaching.length ? <optgroup label={t('Teaching staff', 'هيئة التدريس')}>{teaching.map(option)}</optgroup> : null}
+            {others.length ? <optgroup label={t('Other staff', 'موظفون آخرون')}>{others.map(option)}</optgroup> : null}
+          </select>
+        </label>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex-1 text-[11px] font-bold text-[#514740]">{t('Role', 'الدور')}
+            <select value={role} onChange={(event) => setRole(event.target.value)} className={inputClass}>
+              <option value="instructor">{t('Instructor', 'مدرس')}</option>
+              <option value="teaching_assistant">{t('Teaching assistant', 'معيد')}</option>
+            </select>
+          </label>
+          <button type="submit" disabled={!userId || Boolean(busy)} className="rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+            {busy === `instructor:${section.id}` ? t('Assigning...', 'جارٍ التعيين...') : t('Assign', 'تعيين')}</button>
+        </div>
+        {options?.failed ? <p className="text-[10px] text-red-700">{t('The staff list could not be loaded.', 'تعذر تحميل قائمة الموظفين.')}</p> : null}
+      </form> : null}
+    </div>
+  );
+}
+
+function AddSectionForm({ offering, busy, run }) {
+  const { api, t } = useCohort();
+  const [open, setOpen] = useState(offering.sections.length === 0);
+  const [kind, setKind] = useState('lecture');
+  const [code, setCode] = useState(() => suggestCode('lecture', offering.sections));
+  const [codeEdited, setCodeEdited] = useState(false);
+  const [groupCode, setGroupCode] = useState('');
+  const [capacity, setCapacity] = useState('');
+  const [waitlist, setWaitlist] = useState('0');
+  const capacityValue = capacity.trim() === '' ? null : Number(capacity);
+  const waitlistValue = waitlist.trim() === '' ? 0 : Number(waitlist);
+  const codeValid = /^[A-Za-z0-9][A-Za-z0-9 +_.-]*$/.test(code.trim());
+  const valid = codeValid && (capacityValue === null || (Number.isInteger(capacityValue) && capacityValue >= 0))
+    && Number.isInteger(waitlistValue) && waitlistValue >= 0;
+
+  const changeKind = (next) => {
+    setKind(next);
+    if (!codeEdited) setCode(suggestCode(next, offering.sections));
+  };
+  const submit = (event) => {
+    event.preventDefault();
+    if (!valid) return;
+    run(`create:${offering.id}`, () => api.createSection(offering.id, {
+      code: code.trim(), kind, capacity: capacityValue, waitlistCapacity: waitlistValue, ...(groupCode.trim() ? { groupCode: groupCode.trim() } : {}),
+    }), t(`Section ${code.trim()} added to ${offering.courseCode}. Now give it a meeting time.`, `أُضيفت الشعبة ${code.trim()} إلى ${offering.courseCode}. حدد لها موعدًا الآن.`));
+  };
+
+  if (!open) {
+    return <button type="button" onClick={() => setOpen(true)} disabled={Boolean(busy)}
+      className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#B81104]/50 px-3 py-2 text-xs font-bold text-[#B81104] disabled:opacity-50">
+      <Plus size={13} aria-hidden="true" />{t('Add section', 'إضافة شعبة')}</button>;
+  }
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-xl border border-dashed border-[#B81104]/40 bg-white p-3">
+      <p className="text-xs font-bold text-[#302521]">{t('New section', 'شعبة جديدة')}</p>
+      <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        <label className="text-[11px] font-bold text-[#514740]">{t('Kind', 'النوع')}
+          <select value={kind} onChange={(event) => changeKind(event.target.value)} className={inputClass}>
+            {SECTION_KINDS.map((item) => <option key={item.id} value={item.id}>{t(item.en, item.ar)}</option>)}
+          </select>
+        </label>
+        <label className="text-[11px] font-bold text-[#514740]">{t('Code', 'الرمز')}
+          <input value={code} onChange={(event) => { setCode(event.target.value); setCodeEdited(true); }} maxLength={64} required dir="ltr" className={inputClass} />
+        </label>
+        <label className="text-[11px] font-bold text-[#514740]">{t('Group (optional)', 'المجموعة (اختياري)')}
+          <input value={groupCode} onChange={(event) => setGroupCode(event.target.value)} maxLength={32} placeholder="G1" dir="ltr" className={inputClass} />
+        </label>
+        <label className="text-[11px] font-bold text-[#514740]">{t('Capacity', 'السعة')}
+          <input type="number" min="0" step="1" inputMode="numeric" value={capacity} onChange={(event) => setCapacity(event.target.value)} placeholder={t('No limit', 'بلا حد')} className={inputClass} />
+        </label>
+        <label className="text-[11px] font-bold text-[#514740]">{t('Waitlist', 'الانتظار')}
+          <input type="number" min="0" step="1" inputMode="numeric" value={waitlist} onChange={(event) => setWaitlist(event.target.value)} className={inputClass} />
+        </label>
+      </div>
+      {code.trim() && !codeValid ? <p role="alert" className="text-[11px] text-red-700">{t('Use English letters, digits, spaces and + _ . - in the code, starting with a letter or digit.', 'استخدم في الرمز حروفًا إنجليزية وأرقامًا ومسافات و + _ . - على أن يبدأ بحرف أو رقم.')}</p> : null}
+      <p className="text-[10px] leading-4 text-[#8A8178]">{t('Students choose one section of each kind, so a course with labs needs a lecture and a lab section.', 'يختار الطالب شعبة واحدة من كل نوع، لذا يحتاج المقرر الذي له معمل إلى شعبة محاضرة وشعبة معمل.')}</p>
+      <div className="flex gap-2">
+        <button type="submit" disabled={!valid || Boolean(busy)} className="rounded-lg bg-[#B81104] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+          {busy === `create:${offering.id}` ? t('Adding...', 'جارٍ الإضافة...') : t('Add section', 'إضافة شعبة')}</button>
+        {offering.sections.length ? <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold text-[#6E645D]">{t('Cancel', 'إلغاء')}</button> : null}
+      </div>
     </form>
   );
 }

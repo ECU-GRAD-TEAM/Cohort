@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createTestApp } from "./support/app.ts";
-import { closeOwnerPool, enrol, ownerQuery, seedUniversity, type University } from "./support/db.ts";
+import { closeOwnerPool, enrol, ownerQuery, type University } from "./support/db.ts";
+import { addMeeting, addStaff, seedWithRegistrar } from "./support/registrar.ts";
 
 let t: Awaited<ReturnType<typeof createTestApp>>;
 beforeAll(async () => { t = await createTestApp(); });
@@ -9,40 +9,6 @@ afterAll(async () => { await t.close(); await closeOwnerPool(); });
 
 async function as(sub: string) {
   return { authorization: `Bearer ${await t.tokenFor(sub)}` };
-}
-
-/** A staff account holding one university-scope role, e.g. `it_officer` (registrar) or `president`. */
-async function addStaff(v: University, role: string, name: string): Promise<string> {
-  const id = randomUUID();
-  await ownerQuery(
-    `insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data, email_confirmed_at)
-     values ($1, $2, $3::jsonb, $4::jsonb, now())`,
-    [id, `${role}-${id.slice(0, 8)}@cohort.test`, JSON.stringify({ tenant_id: v.tenantId, user_type: "staff" }),
-      JSON.stringify({ full_name: name })],
-  );
-  await ownerQuery(
-    `insert into public.user_roles (user_id, role_id, tenant_id, assignment_status, starts_at)
-     select $1, r.id, r.tenant_id, 'active', now() from public.roles r where r.tenant_id = $2 and r.key = $3`,
-    [id, v.tenantId, role],
-  );
-  return id;
-}
-
-/**
- * A university with a registrar: an `it_officer`. New universities start with no permission
- * mappings, so the role is given the academic, enrolment and directory permissions that ECU's
- * `it_officer` holds in production.
- */
-async function seedWithRegistrar(options?: Parameters<typeof seedUniversity>[0]) {
-  const v = await seedUniversity(options);
-  await ownerQuery(
-    `insert into public.role_permissions (role_id, tenant_id, permission_key)
-     select r.id, r.tenant_id, p.key from public.roles r
-     cross join (values ('academic.manage'), ('enrollment.manage'), ('users.manage')) as p(key)
-     where r.tenant_id = $1 and r.key = 'it_officer'`,
-    [v.tenantId],
-  );
-  return { v, registrar: await addStaff(v, "it_officer", "Rana Registrar") };
 }
 
 /** Puts MA101 (a draft) under an active grading policy that its 30/70 midterm and final satisfy. */
@@ -62,6 +28,7 @@ async function adoptPolicy(v: University) {
     `insert into public.section_instructors (section_id, user_id, tenant_id) values ($1, $2, $3)`,
     [v.sections.ma101, v.users.teacher, v.tenantId],
   );
+  await addMeeting(v, "ma101", 2, "11:00", "12:30");
 }
 
 it("requires authentication for every registration setup route", async () => {
@@ -110,12 +77,16 @@ it("lets an academic manager open a term's registration window so its offerings 
   const setup = await t.app.inject({ method: "GET", url: "/admin/registration-setup", headers: admin });
   expect(setup.statusCode).toBe(200);
   const body = setup.json();
-  expect(body.permissions).toEqual({ canManage: true, canApproveGrading: false });
+  expect(body.permissions).toEqual({ canManage: true, canManageSections: true, canApproveGrading: false });
   const term = body.terms.find((row: { id: string }) => row.id === v.termId);
   expect(term.status).toBe("planned");
   const cs101 = body.offerings.find((row: { id: string }) => row.id === v.offerings.cs101);
   expect(cs101).toMatchObject({ courseCode: "CS101", status: "published", gradingStatus: "draft", gradingApprovalRequired: false, instructors: ["Tariq Teacher"] });
-  expect(cs101.sections).toEqual([{ id: v.sections.cs101, code: "L1", kind: "lecture", capacity: 30, waitlistCapacity: 0, enrolled: 0 }]);
+  expect(cs101.sections).toEqual([{
+    id: v.sections.cs101, code: "L1", kind: "lecture", groupCode: null, capacity: 30, waitlistCapacity: 0, enrolled: 0,
+    meetings: [{ id: expect.any(String), dayOfWeek: 0, startsAt: "09:05", endsAt: "10:30", meetingType: "lecture", roomId: expect.any(String), room: "B1 101" }],
+    instructors: [{ userId: v.users.teacher, name: "Tariq Teacher", role: "instructor", status: "active" }],
+  }]);
 
   const opens = new Date(Date.now() - 3600_000).toISOString();
   const closes = new Date(Date.now() + 7 * 86400_000).toISOString();
@@ -125,8 +96,12 @@ it("lets an academic manager open a term's registration window so its offerings 
   });
   expect(open.statusCode).toBe(200);
 
+  // CS201's only section has no meeting time yet, so it is not offered until it gets one.
   const after = await t.app.inject({ method: "GET", url: "/admin/enrollment-options", headers: admin });
-  expect(after.json().offerings.map((row: { courseCode: string }) => row.courseCode).sort()).toEqual(["CS101", "CS201"]);
+  expect(after.json().offerings.map((row: { courseCode: string }) => row.courseCode)).toEqual(["CS101"]);
+  await addMeeting(v, "cs201", 1, "09:00", "10:30");
+  const scheduled = await t.app.inject({ method: "GET", url: "/admin/enrollment-options", headers: admin });
+  expect(scheduled.json().offerings.map((row: { courseCode: string }) => row.courseCode).sort()).toEqual(["CS101", "CS201"]);
 });
 
 it("rejects a registration window that closes before it opens", async () => {
@@ -143,6 +118,11 @@ it("publishes and unpublishes offerings and guards ones with students", async ()
   const { v, registrar } = await seedWithRegistrar();
   const admin = await as(registrar);
 
+  const unscheduled = await t.app.inject({ method: "PATCH", url: `/admin/offerings/${v.offerings.ma101}/status`, headers: admin, payload: { status: "published" } });
+  expect(unscheduled.statusCode).toBe(409);
+  expect(unscheduled.json().error.message).toMatch(/at least one meeting time/);
+
+  await addMeeting(v, "ma101", 2, "11:00", "12:30");
   const publish = await t.app.inject({ method: "PATCH", url: `/admin/offerings/${v.offerings.ma101}/status`, headers: admin, payload: { status: "published" } });
   expect(publish.statusCode).toBe(200);
   expect(publish.json()).toEqual({ id: v.offerings.ma101, status: "published" });
@@ -231,7 +211,7 @@ it("runs the grading approval workflow before an offering under a policy can be 
 
   const queue = await t.app.inject({ method: "GET", url: "/admin/registration-setup", headers: leader });
   expect(queue.statusCode).toBe(200);
-  expect(queue.json().permissions).toEqual({ canManage: false, canApproveGrading: true });
+  expect(queue.json().permissions).toEqual({ canManage: false, canManageSections: false, canApproveGrading: true });
   const pending = queue.json().offerings.find((row: { id: string }) => row.id === v.offerings.ma101);
   expect(pending).toMatchObject({ gradingStatus: "submitted", gradingApprovalRequired: true, latestReview: { version: 1, status: "submitted", submittedBy: "Tariq Teacher" } });
   expect(pending.latestReview.components).toHaveLength(2);
