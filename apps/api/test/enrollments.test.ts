@@ -40,7 +40,7 @@ it("lists the student's courses with the sections of their assigned meetings", a
       termId: u.termId,
       status: "enrolled",
       waitlistPosition: null,
-      course: { code: "CS101", title: "Programming I", creditHours: 3.5 },
+      course: { id: u.courses.cs101, code: "CS101", title: "Programming I", creditHours: 3.5 },
       sections: [{ id: u.sections.cs101, code: "L1" }],
     },
     // Enrolled, but no meetings assigned yet.
@@ -81,7 +81,7 @@ it("includes a historical transcript record, which has a course and a term but n
     expect.objectContaining({
       termId: u.termId,
       status: "completed",
-      course: { code: "MA101", title: "Calculus I", creditHours: 3 },
+      course: { id: u.courses.ma101, code: "MA101", title: "Calculus I", creditHours: 3 },
       sections: [],
     }),
   ]);

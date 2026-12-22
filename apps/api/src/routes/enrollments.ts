@@ -13,7 +13,7 @@ export const enrollmentRoutes: FastifyPluginAsync = async (app) => {
     "/me/enrollments",
     { schema: { response: { 200: EnrollmentsResponse } } },
     async (request) => {
-      const course = { select: { code: true, title: true, credit_hours: true } } as const;
+      const course = { select: { id: true, code: true, title: true, credit_hours: true } } as const;
       // The caller's own rows. This is not an access rule: row-level security may let some callers
       // read other students' enrolments, and this list is only ever the caller's. One query at a
       // time: a transaction has a single connection (see `withDb`), so the assigned meetings are a
@@ -56,7 +56,7 @@ export const enrollmentRoutes: FastifyPluginAsync = async (app) => {
             termId,
             status: row.status,
             waitlistPosition: row.waitlist_position,
-            course: { code: found.code, title: found.title, creditHours: toNumber(found.credit_hours) },
+            course: { id: found.id, code: found.code, title: found.title, creditHours: toNumber(found.credit_hours) },
             sections: [...sections]
               .map(([id, code]) => ({ id, code }))
               .sort((a, b) => a.code.localeCompare(b.code)),

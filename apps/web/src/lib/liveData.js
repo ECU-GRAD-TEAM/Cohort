@@ -107,6 +107,8 @@ export function toStudentCourses(enrollments, grades, meetings) {
     .filter((e) => e.status === 'enrolled' || e.status === 'waitlisted')
     .map((e, i) => ({
       ...courseCard(i, e.course.code, e.course.title, e.course.creditHours),
+      // The course's database id, for API calls that take one (the card's `id` is its code).
+      courseUuid: e.course.id,
       teacher: teachersOf(meetings, e.course.code, ['lecture']) || '—',
       ta: teachersOf(meetings, e.course.code, ['lab', 'tutorial']) || '—',
       grade: averages.get(e.course.code) ?? null,
