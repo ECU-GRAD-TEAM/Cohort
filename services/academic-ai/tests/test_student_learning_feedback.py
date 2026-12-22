@@ -30,6 +30,29 @@ class StudentLearningFeedbackTests(unittest.TestCase):
         with mock.patch.object(main, "_call_gemini", fake_call):
             return TestClient(main.app).post("/v1/student/learning-feedback", json=payload or PAYLOAD, headers=headers if headers is not None else HEADERS)
 
+    def post_replies(self, outputs):
+        replies = iter(outputs)
+        self.calls = []
+        async def fake_call(model, messages, plan=None):
+            self.calls.append(messages)
+            return json.dumps(next(replies))
+        with mock.patch.object(main, "_call_gemini", fake_call):
+            return TestClient(main.app).post("/v1/student/learning-feedback", json=PAYLOAD, headers=HEADERS)
+
+    def test_prompt_names_every_key_of_the_reply(self):
+        self.post(RESULT)
+        system = self.messages[0]["content"]
+        self.assertIn('"next_steps": [{"action": string, "reason": string, "evidence_ids": [string], "material_ids": [string]}]', system)
+        self.assertIn('"recurring_weaknesses": [{"topic": string, "evidence_ids": [string]', system)
+
+    def test_reply_with_wrong_keys_is_sent_back_and_corrected(self):
+        wrong = {**RESULT, "next_steps": [{"concept_or_skill": "Normal forms", "action": "Review the normal forms."}]}
+        response = self.post_replies([wrong, RESULT])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(self.calls), 2)
+        self.assertIn("That reply was rejected", self.calls[1][-1]["content"])
+        self.assertEqual(response.json()["next_steps"][0]["reason"], RESULT["next_steps"][0]["reason"])
+
     def test_requires_authenticated_student_context(self):
         response = self.post(RESULT, headers={})
         self.assertEqual(response.status_code, 401)
