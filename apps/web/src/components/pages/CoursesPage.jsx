@@ -25,6 +25,7 @@ import { NoCourses } from '../common/NoCourses';
 import { PreviewTag } from '../common/PreviewTag';
 import { barWidth, pct, seats } from '../../lib/format';
 import { supabase } from '../../lib/supabase';
+import { GradingSetupCard } from './GradingSetupCard';
 
 const COURSE_TABS = [
   { id: 'Overview', en: 'Overview', ar: 'نظرة عامة', Icon: BookOpen },
@@ -1029,6 +1030,8 @@ function CourseWorkspace() {
                 </button>
               ) : null}
             </div>
+
+            {isStaff ? <GradingSetupCard courseCode={course.id} /> : null}
 
             {!isStaff ? (
               <div className="rounded-2xl border border-[#E8E3D9] bg-white p-4 space-y-2.5">
