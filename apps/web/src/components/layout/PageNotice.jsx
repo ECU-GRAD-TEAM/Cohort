@@ -12,8 +12,8 @@ const PAGE_NOTES = {
   },
   courses: {
     kind: 'mixed',
-    en: 'Your courses, sections, teachers and published grades are live. Materials, assignments, quizzes, attendance and discussions are sample data for now.',
-    ar: 'مقرراتك وشعبك ومحاضروك ودرجاتك المنشورة بيانات حقيقية. المواد والتكليفات والاختبارات والحضور والنقاشات بيانات تجريبية حاليًا.',
+    en: 'Your courses, sections, teachers, materials and published grades are live. Assignments, quizzes, attendance and discussions on this page are sample data for now.',
+    ar: 'مقرراتك وشعبك ومحاضروك وموادك الدراسية ودرجاتك المنشورة بيانات حقيقية. التكليفات والاختبارات والحضور والنقاشات في هذه الصفحة بيانات تجريبية حاليًا.',
   },
   schedule: {
     kind: 'mixed',
