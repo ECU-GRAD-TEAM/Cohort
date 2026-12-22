@@ -15,6 +15,7 @@ import { validateCourseRegistration } from '../../utils/validation';
 import { ProfileHubNav } from '../profile/ProfileHubNav';
 import { StatusBadge } from '../common/StatusBadge';
 import { StudentRegistration } from './StudentRegistration';
+import { RegistrationSetupPanel } from './RegistrationSetupPanel';
 
 const COMPLETED_PREREQS = ['CS101', 'CS201', 'CS320'];
 
@@ -41,6 +42,7 @@ function RegistrarEnrollmentQueue() {
   const [sectionIds, setSectionIds] = useState({});
   const [creating, setCreating] = useState(false);
   const [canCreate, setCanCreate] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true); setError('');
@@ -68,6 +70,15 @@ function RegistrarEnrollmentQueue() {
     } catch (cause) { setOptionsError(cause?.message || t('Enrollment options could not be loaded.', '\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u062e\u064a\u0627\u0631\u0627\u062a \u0627\u0644\u062a\u0633\u062c\u064a\u0644.')); }
     finally { setOptionsLoading(false); }
   }, [api, t]);
+
+  const handleSetupChanged = useCallback(() => {
+    if (showCreate) loadOptions();
+  }, [showCreate, loadOptions]);
+
+  const openSetup = () => {
+    setSetupOpen(true);
+    requestAnimationFrame(() => document.getElementById('registration-setup')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
 
   const selectedOffering = options?.offerings?.find((item) => item.id === offeringId) || null;
   const sectionKinds = [...new Set((selectedOffering?.sections || []).map((section) => section.kind))];
@@ -136,6 +147,7 @@ function RegistrarEnrollmentQueue() {
         </div>
       </div>
       <ProfileHubNav />
+      <RegistrationSetupPanel open={setupOpen} onToggle={() => setSetupOpen((value) => !value)} onChanged={handleSetupChanged} />
       {showCreate ? <form onSubmit={createEnrollment} className="cohort-card space-y-4 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-base font-bold text-[#302521]">{t('Create registrar enrolment', '\u0625\u0646\u0634\u0627\u0621 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0645\u0633\u062c\u0644')}</h2><p className="text-xs text-[#6E645D]">{t('Choose an active student, an open published offering, and one section of each required type.', '\u0627\u062e\u062a\u0631 \u0637\u0627\u0644\u0628\u064b\u0627 \u0646\u0634\u0637\u064b\u0627 \u0648\u0645\u0642\u0631\u0631\u064b\u0627 \u0645\u0646\u0634\u0648\u0631\u064b\u0627 \u0648\u0645\u0641\u062a\u0648\u062d\u064b\u0627 \u0648\u0634\u0639\u0628\u0629\u064b \u0645\u0646 \u0643\u0644 \u0646\u0648\u0639 \u0645\u0637\u0644\u0648\u0628.')}</p></div><button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-[#E8E3D9] px-3 py-1.5 text-xs font-bold">{t('Close', '\u0625\u063a\u0644\u0627\u0642')}</button></div>
         {optionsLoading && <p role="status" className="text-xs text-[#6E645D]">{t('Loading students and open offerings...', '\u062c\u0627\u0631\u064d \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0637\u0644\u0627\u0628 \u0648\u0627\u0644\u0645\u0642\u0631\u0631\u0627\u062a \u0627\u0644\u0645\u062a\u0627\u062d\u0629...')}</p>}
@@ -157,7 +169,7 @@ function RegistrarEnrollmentQueue() {
             </label>)}
             <p className="text-[10px] leading-5 text-[#8A8178]">{t('The server validates active student status, programme eligibility, prerequisites, term credit limits, section capacity and timetable clashes. Full sections cannot be added to the waitlist from this workflow.', '\u064a\u062a\u062d\u0642\u0642 \u0627\u0644\u062e\u0627\u062f\u0645 \u0645\u0646 \u0646\u0634\u0627\u0637 \u0627\u0644\u0637\u0627\u0644\u0628 \u0648\u0623\u0647\u0644\u064a\u0629 \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062c \u0648\u0627\u0644\u0645\u062a\u0637\u0644\u0628\u0627\u062a \u0627\u0644\u0633\u0627\u0628\u0642\u0629 \u0648\u062d\u062f \u0627\u0644\u0633\u0627\u0639\u0627\u062a \u0648\u0633\u0639\u0629 \u0627\u0644\u0634\u0639\u0628\u0629 \u0648\u062a\u0639\u0627\u0631\u0636 \u0627\u0644\u0645\u0648\u0627\u0639\u064a\u062f. \u0644\u0627 \u064a\u0645\u0643\u0646 \u0625\u0636\u0627\u0641\u0629 \u0627\u0644\u0634\u0639\u0628 \u0627\u0644\u0645\u0643\u062a\u0645\u0644\u0629 \u0625\u0644\u0649 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0627\u0646\u062a\u0638\u0627\u0631 \u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0645\u0633\u0627\u0631.')}</p>
           </div> : null}
-          {options.offerings.length === 0 && <p className="text-xs text-[#6E645D]">{t('There are no published offerings with an open registration window.', '\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0642\u0631\u0631\u0627\u062a \u0645\u0646\u0634\u0648\u0631\u0629 \u0628\u0646\u0627\u0641\u0630\u0629 \u062a\u0633\u062c\u064a\u0644 \u0645\u0641\u062a\u0648\u062d\u0629.')}</p>}
+          {options.offerings.length === 0 && <p className="text-xs text-[#6E645D]">{t('There are no published offerings with an open registration window.', '\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0642\u0631\u0631\u0627\u062a \u0645\u0646\u0634\u0648\u0631\u0629 \u0628\u0646\u0627\u0641\u0630\u0629 \u062a\u0633\u062c\u064a\u0644 \u0645\u0641\u062a\u0648\u062d\u0629.')} <button type="button" onClick={openSetup} className="font-bold text-[#B81104] underline underline-offset-2">{t('Open registration setup', 'فتح إعداد التسجيل')}</button></p>}
           <button type="submit" disabled={creating || optionsLoading || !studentId || !selectedOffering || sectionKinds.length !== selectedSectionIds.length} className="rounded-xl bg-[#B81104] px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50">{creating ? t('Creating enrolment...', '\u062c\u0627\u0631\u064d \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u062a\u0633\u062c\u064a\u0644...') : t('Create enrolment', '\u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u062a\u0633\u062c\u064a\u0644')}</button>
         </>}
       </form> : null}
