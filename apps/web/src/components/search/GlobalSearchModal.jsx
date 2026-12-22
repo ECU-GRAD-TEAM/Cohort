@@ -58,12 +58,12 @@ export function GlobalSearchModal() {
   const [searchError, setSearchError] = useState('');
 
   const categories = [
-    { id: 'All', label: t('All', '????') },
-    { id: 'Student', label: t('Students', '??????') },
-    { id: 'Academic Staff', label: t('Lecturers & TAs', '????????? ?????????') },
-    { id: 'Administrator', label: t('Administrators', '?????????') },
-    { id: 'Courses', label: t('Courses', '????????') },
-    { id: 'Locations', label: t('Labs & Rooms', '??????? ????????') },
+    { id: 'All', label: t('All', 'الكل') },
+    { id: 'Student', label: t('Students', 'الطلاب') },
+    { id: 'Academic Staff', label: t('Lecturers & TAs', 'المحاضرون والمعيدون') },
+    { id: 'Administrator', label: t('Administrators', 'المسؤولون') },
+    { id: 'Courses', label: t('Courses', 'المقررات') },
+    { id: 'Locations', label: t('Labs & Rooms', 'المعامل والقاعات') },
   ];
 
   useEffect(() => {
@@ -80,7 +80,7 @@ export function GlobalSearchModal() {
           ...(response.locations || []).map((item) => ({ kind: 'location', item: { ...item, zone: item.building, hours: '', rooms: [], category: item.category || 'Room' } })),
         ]);
       } catch (error) {
-        if (active) { setResults([]); setSearchError(error?.message || t('Search is temporarily unavailable.', '???? ????? ??????.')); }
+        if (active) { setResults([]); setSearchError(error?.message || t('Search is temporarily unavailable.', 'البحث غير متاح مؤقتًا.')); }
       } finally { if (active) setLoading(false); }
     }, 220);
     return () => { active = false; window.clearTimeout(timer); };
@@ -153,7 +153,7 @@ export function GlobalSearchModal() {
         {/* Results */}
         <div className="max-h-[60vh] divide-y divide-[#E8E3D9] overflow-y-auto p-2">
           {loading ? (
-            <div className="py-12 text-center text-sm text-[#6E645D]">{t('Searching university records...', '???? ????? ?? ????? ???????...')}</div>
+            <div className="py-12 text-center text-sm text-[#6E645D]">{t('Searching university records...', 'جارٍ البحث في سجلات الجامعة...')}</div>
           ) : searchError ? (
             <div role="alert" className="py-12 text-center text-sm text-red-700">{searchError}</div>
           ) : results.length === 0 ? (

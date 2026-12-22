@@ -815,7 +815,7 @@ export function MessagesPage() {
                     {groupEligiblePeople.map((person) => <option key={person.id} value={person.id}>{person.display_name}</option>)}
                   </select>
                   <p className="text-[10px] text-[#6E645D]">{t('Select multiple names with Ctrl (Windows) or Command (Mac). You will be the group owner.', 'Select multiple names with Ctrl (Windows) or Command (Mac). You will be the group owner.')}</p>
-                  <button type="submit" disabled={creatingGroup || groupName.trim().length < 2} className="w-full rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{creatingGroup ? t('Creating?', 'Creating?') : t('Create group', 'Create group')}</button>
+                  <button type="submit" disabled={creatingGroup || groupName.trim().length < 2} className="w-full rounded-lg bg-[#B81104] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{creatingGroup ? t('Creating…', 'جارٍ الإنشاء…') : t('Create group', 'Create group')}</button>
                 </form>
               ) : null}
             </div>
@@ -1134,7 +1134,7 @@ export function MessagesPage() {
                               <option value="Other">{t('Other', 'Other')}</option>
                             </select>
                             <div className="flex gap-2">
-                              <button type="submit" disabled={reportSubmitting} className="rounded-lg bg-[#B81104] px-2.5 py-1 text-[10px] font-bold text-white disabled:opacity-50">{reportSubmitting ? t('Submitting?', 'Submitting?') : t('Submit report', 'Submit report')}</button>
+                              <button type="submit" disabled={reportSubmitting} className="rounded-lg bg-[#B81104] px-2.5 py-1 text-[10px] font-bold text-white disabled:opacity-50">{reportSubmitting ? t('Submitting…', 'جارٍ الإرسال…') : t('Submit report', 'Submit report')}</button>
                               <button type="button" onClick={() => setReportingMessage(null)} className="rounded-lg border border-[#E5DCCF] px-2.5 py-1 text-[10px] font-bold">{t('Cancel', 'Cancel')}</button>
                             </div>
                           </form>

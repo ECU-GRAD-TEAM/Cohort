@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Bell,
@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   CheckSquare,
   ExternalLink,
-  FilePlus2,
   FileText,
   HelpCircle,
   MapPin,
@@ -25,6 +24,7 @@ import { AssessmentBuilder, AssessmentPlayer } from '../common/AssessmentTemplat
 import { NoCourses } from '../common/NoCourses';
 import { PreviewTag } from '../common/PreviewTag';
 import { barWidth, pct, seats } from '../../lib/format';
+import { supabase } from '../../lib/supabase';
 
 const COURSE_TABS = [
   { id: 'Overview', en: 'Overview', ar: 'نظرة عامة', Icon: BookOpen },
@@ -193,9 +193,9 @@ function CourseWorkspace() {
   // Materials state
   const [matFolder, setMatFolder] = useState('All');
   const [matQuery, setMatQuery] = useState('');
-  const [newMatTitle, setNewMatTitle] = useState('');
-  const [newMatFolder, setNewMatFolder] = useState('Lectures');
-  const [newMatNotes, setNewMatNotes] = useState('');
+  const [liveMaterials, setLiveMaterials] = useState({ code: '', status: 'idle', items: [] });
+  const materialsLoadedFor = useRef('');
+  const [openingMaterialId, setOpeningMaterialId] = useState('');
 
   // Assignments state
   const [submissionInputs, setSubmissionInputs] = useState({});
@@ -220,18 +220,51 @@ function CourseWorkspace() {
   // Discussion message composer state
   const [chatDraft, setChatDraft] = useState('');
 
-  const courseMaterials = useMemo(
-    () =>
-      data.materials.filter((m) => {
-        if (m.course !== course.id) return false;
-        const folderMatch = matFolder === 'All' || m.folder === matFolder;
-        const q = matQuery.trim().toLowerCase();
-        const queryMatch =
-          !q || m.title.toLowerCase().includes(q) || m.notes.toLowerCase().includes(q);
-        return folderMatch && queryMatch;
-      }),
-    [course.id, data.materials, matFolder, matQuery]
+  // The course's real materials, loaded when the Materials tab is first opened for this course.
+  useEffect(() => {
+    if (courseTab !== 'Materials' || !course?.id || materialsLoadedFor.current === course.id) return undefined;
+    const code = course.id;
+    materialsLoadedFor.current = code;
+    let cancelled = false;
+    let settled = false;
+    setLiveMaterials({ code, status: 'loading', items: [] });
+    setMatFolder('All');
+    api.courseMaterials(code)
+      .then((result) => { settled = true; if (!cancelled) setLiveMaterials({ code, status: 'ready', items: result?.materials || [] }); })
+      .catch(() => { settled = true; materialsLoadedFor.current = ''; if (!cancelled) setLiveMaterials({ code, status: 'error', items: [] }); });
+    // Leaving before the answer arrives means the next visit loads again.
+    return () => { cancelled = true; if (!settled) materialsLoadedFor.current = ''; };
+  }, [api, course?.id, courseTab]);
+
+  const materialFolders = useMemo(
+    () => ['All', ...new Set(liveMaterials.items.map((m) => m.folder))],
+    [liveMaterials.items]
   );
+
+  const courseMaterials = useMemo(() => {
+    const q = matQuery.trim().toLowerCase();
+    return liveMaterials.items.filter((m) => {
+      const folderMatch = matFolder === 'All' || m.folder === matFolder;
+      const queryMatch = !q || m.title.toLowerCase().includes(q) || (m.description || '').toLowerCase().includes(q);
+      return folderMatch && queryMatch;
+    });
+  }, [liveMaterials.items, matFolder, matQuery]);
+
+  const openMaterial = async (material) => {
+    if (material.storagePath) {
+      if (!supabase) return;
+      setOpeningMaterialId(material.id);
+      const { data: signed, error } = await supabase.storage.from('course-materials').createSignedUrl(material.storagePath, 120);
+      setOpeningMaterialId('');
+      if (error || !signed?.signedUrl) {
+        showToast(t('This file could not be opened. Try again shortly.', 'تعذر فتح هذا الملف. حاول مرة أخرى بعد قليل.'));
+        return;
+      }
+      window.open(signed.signedUrl, '_blank', 'noopener,noreferrer');
+    } else if (material.url) {
+      window.open(material.url, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   const courseAssignments = useMemo(
     () => data.assignments.filter((a) => a.course === course.id),
@@ -309,41 +342,6 @@ function CourseWorkspace() {
     () => DIRECTORY_PEOPLE.find((p) => p.name === course.ta),
     [course.ta]
   );
-
-  const handlePublishMaterial = (e) => {
-    e.preventDefault();
-    const cleanTitle = newMatTitle.trim();
-    if (!cleanTitle || !newMatNotes.trim()) {
-      showToast(t('Enter material title and study notes.', 'أدخل عنوان المادة والملاحظات.'));
-      return;
-    }
-    const existingSameTitle = data.materials.filter(
-      (m) => m.course === course.id && m.title.toLowerCase() === cleanTitle.toLowerCase()
-    );
-    const nextVersion =
-      existingSameTitle.length > 0
-        ? Math.max(...existingSameTitle.map((m) => m.version || 1)) + 1
-        : 1;
-
-    const newItem = {
-      id: `mat-${Date.now()}`,
-      course: course.id,
-      title: cleanTitle,
-      folder: newMatFolder,
-      version: nextVersion,
-      date: new Date().toISOString().slice(0, 10),
-      notes: newMatNotes.trim(),
-    };
-    setData((prev) => ({
-      ...prev,
-      materials: [newItem, ...prev.materials],
-    }));
-    setNewMatTitle('');
-    setNewMatNotes('');
-    showToast(
-      t(`Published "${cleanTitle}" (v${nextVersion}).`, `تم نشر "${cleanTitle}" (الإصدار ${nextVersion}).`)
-    );
-  };
 
   const handleSubmitAssignment = (asgId) => {
     const note = (submissionInputs[asgId] || '').trim() || 'Submitted online via Cohort LMS';
@@ -687,7 +685,7 @@ function CourseWorkspace() {
                     className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] ps-8 pe-3 py-1.5 text-xs text-[#302521]"
                   />
                 </div>
-                {['All', 'Lectures', 'Labs', 'References'].map((folder) => (
+                {materialFolders.map((folder) => (
                   <button
                     key={folder}
                     type="button"
@@ -698,58 +696,11 @@ function CourseWorkspace() {
                         : 'border-[#E8E3D9] bg-white text-[#6E645D]'
                     }`}
                   >
-                    {folder}
+                    {folder === 'All' ? t('All', 'الكل') : folder}
                   </button>
                 ))}
               </div>
             </div>
-
-            {isStaff ? (
-              <form
-                onSubmit={handlePublishMaterial}
-                className="rounded-xl border border-[#E9DBA9] bg-[#FFFACD]/35 p-4 space-y-3"
-              >
-                <div className="flex items-center gap-2">
-                  <FilePlus2 className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#B81104]">
-                    {t('Publish or Update Course Material', 'نشر أو تحديث مادة دراسية')}
-                  </h3>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <input
-                    type="text"
-                    value={newMatTitle}
-                    onChange={(e) => setNewMatTitle(e.target.value)}
-                    placeholder={t('Title (reusing title bumps version)...', 'العنوان (إعادة الاسم ترفع رقم الإصدار)...')}
-                    className="sm:col-span-2 rounded-xl border border-[#D6CFC1] bg-white px-3 py-2 text-xs text-[#302521]"
-                  />
-                  <select
-                    aria-label={t('Material folder', 'المجلد')}
-                    value={newMatFolder}
-                    onChange={(e) => setNewMatFolder(e.target.value)}
-                    className="rounded-xl border border-[#D6CFC1] bg-white px-3 py-2 text-xs font-bold text-[#302521]"
-                  >
-                    <option value="Lectures">Lectures</option>
-                    <option value="Labs">Labs</option>
-                    <option value="References">References</option>
-                  </select>
-                </div>
-                <textarea
-                  rows={2}
-                  value={newMatNotes}
-                  onChange={(e) => setNewMatNotes(e.target.value)}
-                  placeholder={t('Key concepts or summary notes...', 'ملخص المفاهيم أو الملاحظات...')}
-                  className="w-full rounded-xl border border-[#D6CFC1] bg-white px-3 py-2 text-xs text-[#302521]"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#B81104] px-4 py-2 text-xs font-bold text-[#FFFACD] hover:bg-[#940E03]"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t('Publish Material', 'نشر المادة')}</span>
-                </button>
-              </form>
-            ) : null}
 
             {courseMaterials.length ? (
               <div className="space-y-3">
@@ -758,27 +709,53 @@ function CourseWorkspace() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-bold text-[#302521]">{m.title}</h3>
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-[#6E645D] tabular-nums">{m.date}</span>
+                        <span className="text-[11px] text-[#6E645D] tabular-nums">{m.updatedAt.slice(0, 10)}</span>
+                        {isStaff && !m.published ? (
+                          <span className="rounded bg-[#F3EFE6] px-2.5 py-0.5 text-[11px] font-bold text-[#6E645D]">{t('Draft', 'مسودة')}</span>
+                        ) : null}
                         <span className="rounded bg-[#FFFACD] px-2.5 py-0.5 text-[11px] font-bold text-[#B81104]">
-                          {m.folder} · v{m.version}
+                          {m.folder}{m.version ? ` · v${m.version}` : ''}
                         </span>
                       </div>
                     </div>
-                    <p className="text-xs text-[#6E645D] leading-relaxed">{m.notes}</p>
-                    <button
-                      type="button"
-                      onClick={() => navigate('assistant')}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[#B81104] hover:underline"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{t('Explain with AI Assistant', 'اشرح بالمساعد الذكي')}</span>
-                    </button>
+                    {m.description ? <p className="text-xs text-[#6E645D] leading-relaxed">{m.description}</p> : null}
+                    <div className="flex flex-wrap items-center gap-4">
+                      {m.storagePath || m.url ? (
+                        <button
+                          type="button"
+                          onClick={() => openMaterial(m)}
+                          disabled={openingMaterialId === m.id}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#B81104] hover:underline disabled:opacity-50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {openingMaterialId === m.id
+                              ? t('Opening…', 'جارٍ الفتح…')
+                              : m.kind === 'video' ? t('Watch video', 'مشاهدة الفيديو') : t('Open', 'فتح')}
+                          </span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => navigate('assistant')}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#B81104] hover:underline"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('Explain with AI Assistant', 'اشرح بالمساعد الذكي')}</span>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             ) : (
               <p className="rounded-xl border border-dashed border-[#E8E3D9] p-6 text-center text-sm text-[#6E645D]">
-                {t('No materials posted in this filter for ', 'لا توجد مواد منشورة ضمن هذا الفلتر لمقرر ') + course.id}
+                {liveMaterials.status === 'loading' || liveMaterials.status === 'idle'
+                  ? t('Loading course materials…', 'جارٍ تحميل المواد الدراسية…')
+                  : liveMaterials.status === 'error'
+                    ? t('Course materials could not be loaded. Try again shortly.', 'تعذر تحميل المواد الدراسية. حاول مرة أخرى بعد قليل.')
+                    : liveMaterials.items.length
+                      ? t('No materials match this filter for ', 'لا توجد مواد تطابق هذا الفلتر لمقرر ') + course.id
+                      : t('No materials have been published for ', 'لم تُنشر مواد بعد لمقرر ') + course.id}
               </p>
             )}
           </div>

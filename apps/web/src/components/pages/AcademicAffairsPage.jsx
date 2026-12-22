@@ -51,7 +51,7 @@ export function AcademicAffairsPage() {
   const loadAnalytics = useCallback(async () => {
     setAnalyticsLoading(true); setAnalyticsError('');
     try { setAnalytics(await api.analytics()); }
-    catch (error) { setAnalyticsError(error?.message || t('Analytics could not be loaded.', '???? ????? ?????????.')); }
+    catch (error) { setAnalyticsError(error?.message || t('Analytics could not be loaded.', 'تعذر تحميل التحليلات.')); }
     finally { setAnalyticsLoading(false); }
   }, [api, t]);
   useEffect(() => { loadAnalytics(); }, [loadAnalytics]);
@@ -132,7 +132,7 @@ export function AcademicAffairsPage() {
   };
 
   const advisees = analytics?.sections || [];
-  const analyticsNotice = analyticsLoading ? t('Loading live university data...', '???? ????? ?????? ???????...') : analyticsError;
+  const analyticsNotice = analyticsLoading ? t('Loading live university data...', 'جارٍ تحميل بيانات الجامعة...') : analyticsError;
 
   if (role === 'Administrator') {
     const departments = Array.isArray(analytics?.departments) ? analytics.departments : [];
@@ -140,9 +140,10 @@ export function AcademicAffairsPage() {
     const totals = analytics?.totals || {};
     const totalEnrolled = totals.enrolled || 0;
     const totalCap = totals.capacity || 0;
-    const seatFillPct = totalCap ? Math.round((totalEnrolled / totalCap) * 100) : 0;
-    const avgAttendance = totals.attendance == null ? '—' : Number(totals.attendance).toFixed(1);
-    const avgGrade = totals.average_grade == null ? '—' : Number(totals.average_grade).toFixed(1);
+    const seatFill = totalCap ? `${Math.round((totalEnrolled / totalCap) * 100)}%` : '—';
+    const avgAttendance = totals.attendance == null ? '—' : `${Number(totals.attendance).toFixed(1)}%`;
+    const avgGrade = totals.average_grade == null ? '—' : `${Number(totals.average_grade).toFixed(1)}%`;
+    const maxDepartmentCourses = Math.max(1, ...departments.map((d) => d.courses || 0));
 
     return (
       <section className="page-enter space-y-6">
@@ -195,25 +196,29 @@ export function AcademicAffairsPage() {
             <span className="text-xs font-semibold text-[#6E645D]">
               {t('Institutional Seat Utilization', 'نسبة إشغال المقاعد الجامعية')}
             </span>
-            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{seatFillPct}%</p>
+            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{seatFill}</p>
             <p className="mt-1 text-xs font-semibold text-[#16845B] tabular-nums">
-              {totalEnrolled} / {totalCap} {t('seats occupied', 'مقعد مشغول')}
+              {totalCap
+                ? `${totalEnrolled} / ${totalCap} ${t('seats occupied', 'مقعد مشغول')}`
+                : t(`${totalEnrolled} enrolled · no section capacities set`, `${totalEnrolled} مسجل · لم تُحدد سعة الشعب`)}
             </p>
           </div>
           <div className="cohort-card p-5">
             <span className="text-xs font-semibold text-[#6E645D]">
               {t('Campus Attendance Average', 'متوسط الحضور بالجامعة')}
             </span>
-            <p className="mt-2 text-3xl font-extrabold text-[#16845B] tabular-nums">{avgAttendance}%</p>
+            <p className="mt-2 text-3xl font-extrabold text-[#16845B] tabular-nums">{avgAttendance}</p>
             <p className="mt-1 text-xs text-[#6E645D]">
-              {t('Minimum institutional rule: 85%', 'الحد الأدنى المؤسسي: ٨٥٪')}
+              {totals.attendance == null
+                ? t('Attendance records are visible to teaching staff only', 'سجلات الحضور متاحة لهيئة التدريس فقط')
+                : t('Minimum institutional rule: 85%', 'الحد الأدنى المؤسسي: ٨٥٪')}
             </p>
           </div>
           <div className="cohort-card p-5">
             <span className="text-xs font-semibold text-[#6E645D]">
               {t('Mean Course Performance', 'متوسط الأداء بالمقررات')}
             </span>
-            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{avgGrade}%</p>
+            <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{avgGrade}</p>
             <p className="mt-1 text-xs text-[#6E645D]">
               {t(`Across ${courses.length} active courses`, `عبر ${courses.length} مقررات نشطة`)}
             </p>
@@ -241,7 +246,7 @@ export function AcademicAffairsPage() {
                 <thead>
                   <tr className="h-[44px] border-b border-[#E8E3D9] bg-[#FCFBF6] text-[11px] font-bold text-[#6E645D]">
                     <th className="px-3 text-start">{t('Department', 'القسم')}</th>
-                    <th className="px-3 text-start">{t('Head', 'رئيس القسم')}</th>
+                    <th className="px-3 text-start">{t('Faculty', 'الكلية')}</th>
                     <th className="px-3 text-end">{t('Students', 'الطلاب')}</th>
                     <th className="px-3 text-end">{t('Status', 'الحالة')}</th>
                   </tr>
@@ -266,22 +271,24 @@ export function AcademicAffairsPage() {
 
           <div className="cohort-card p-6 space-y-4 lg:col-span-5">
             <h2 className="text-base font-bold text-[#302521]">
-              {t('Topic Mastery Across Faculties', 'مؤشر إتقان الموضوعات بالكليات')}
+              {t('Courses & Students by Department', 'المقررات والطلاب حسب القسم')}
             </h2>
             <div className="space-y-3">
               {departments.map((tm) => (
                 <div key={tm.id} className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3 space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-bold text-[#302521]">
                     <span>
-                      {tm.course} · {lang === 'ar' ? tm.topicAr : tm.topic}
+                      {tm.code} · {lang === 'ar' ? tm.nameAr || tm.name : tm.name}
                     </span>
-                    <span className="tabular-nums text-[#B81104]">{tm.courses} courses · {tm.students} students</span>
+                    <span className="shrink-0 tabular-nums text-[#B81104]">
+                      {t(`${tm.courses} courses · ${tm.students} students`, `${tm.courses} مقررات · ${tm.students} طالب`)}
+                    </span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-[#E8E3D9] overflow-hidden">
                     <div
                       className="h-full rounded-full"
                       style={{
-                        width: `${departments.length ? Math.min(100, tm.courses / Math.max(1, ...departments.map((d) => d.courses)) * 100) : 0}%`,
+                        width: `${Math.min(100, ((tm.courses || 0) / maxDepartmentCourses) * 100)}%`,
                         backgroundColor: '#16845B',
                       }}
                     />
@@ -301,6 +308,7 @@ export function AcademicAffairsPage() {
     const gradedSections = sections.filter((section) => section.average_grade != null);
     const cohortAverage = gradedSections.length ? (gradedSections.reduce((sum, section) => sum + Number(section.average_grade), 0) / gradedSections.length).toFixed(1) : '—';
     const gradeDataSections = gradedSections.length;
+    const weakestSection = gradedSections.reduce((low, section) => (!low || Number(section.average_grade) < Number(low.average_grade) ? section : low), null);
 
     return (
       <section className="page-enter space-y-6">
@@ -358,7 +366,10 @@ export function AcademicAffairsPage() {
             </span>
             <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">{cohortAverage === '—' ? '—' : `${cohortAverage}%`}</p>
             <p className="mt-1 text-xs text-[#B76E00] font-semibold">
-              {t('Recursion flagged at 58%', 'الاستدعاء الذاتي يحتاج دعمًا (٥٨٪)')}
+              {weakestSection
+                ? t(`Lowest: ${weakestSection.course_code} ${weakestSection.section} at ${Number(weakestSection.average_grade).toFixed(1)}%`,
+                    `الأدنى: ${weakestSection.course_code} ${weakestSection.section} بنسبة ${Number(weakestSection.average_grade).toFixed(1)}٪`)
+                : t('No graded sections yet', 'لا توجد شعب مُقيّمة بعد')}
             </p>
           </div>
 
@@ -391,10 +402,10 @@ export function AcademicAffairsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-[#302521]">
-                  {t('Topic Mastery Heatmap by Section', 'خريطة إتقان الموضوعات حسب الشعبة')}
+                  {t('Section Performance Overview', 'نظرة عامة على أداء الشعب')}
                 </h2>
                 <p className="text-xs text-[#6E645D]">
-                  {t('Share of correct assessment items tagged per topic', 'نسبة الإجابات الصحيحة حسب كل موضوع')}
+                  {t('Average grade, attendance and seat use for each section you teach', 'متوسط الدرجات والحضور وإشغال المقاعد لكل شعبة تدرّسها')}
                 </p>
               </div>
               <button
@@ -410,10 +421,10 @@ export function AcademicAffairsPage() {
               <table className="w-full text-start text-xs">
                 <thead>
                   <tr className="border-b border-[#E8E3D9] text-[#6E645D]">
-                    <th className="py-2.5 pe-3 font-semibold text-start">{t('Topic', 'الموضوع')}</th>
-                    <th className="px-2 py-2.5 font-semibold text-center">{t('Sec A', 'شعبة أ')}</th>
-                    <th className="px-2 py-2.5 font-semibold text-center">{t('Sec B', 'شعبة ب')}</th>
-                    <th className="px-2 py-2.5 font-semibold text-center">{t('Sec C', 'شعبة ج')}</th>
+                    <th className="py-2.5 pe-3 font-semibold text-start">{t('Section', 'الشعبة')}</th>
+                    <th className="px-2 py-2.5 font-semibold text-center">{t('Avg grade', 'متوسط الدرجات')}</th>
+                    <th className="px-2 py-2.5 font-semibold text-center">{t('Attendance', 'الحضور')}</th>
+                    <th className="px-2 py-2.5 font-semibold text-center">{t('Seat use', 'إشغال المقاعد')}</th>
                     <th className="ps-2 py-2.5 font-semibold text-end">{t('Status', 'الحالة')}</th>
                   </tr>
                 </thead>
@@ -428,7 +439,7 @@ export function AcademicAffairsPage() {
                             {row.course_code} · {row.course_title}
                           </span>
                           <span className="text-[11px] text-[#6E645D]">
-                            {row.course} · n={row.n}
+                            {t(`Section ${row.section} · ${row.enrolled} enrolled`, `الشعبة ${row.section} · ${row.enrolled} مسجل`)}
                           </span>
                         </td>
                         {[row.average_grade, row.attendance, row.capacity ? (row.enrolled / row.capacity) * 100 : null].map((val, i) => (
@@ -461,7 +472,7 @@ export function AcademicAffairsPage() {
           <div className="cohort-card p-6 lg:col-span-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-[#302521]">
-                {t('Advisees & Attendance Threshold (85%)', 'الطلاب المرشدون وحد الحضور (٨٥٪)')}
+                {t('Section Attendance Watch (85%)', 'متابعة حضور الشعب (٨٥٪)')}
               </h2>
               <Users className="h-4 w-4 text-[#B81104]" aria-hidden="true" />
             </div>
@@ -488,7 +499,7 @@ export function AcademicAffairsPage() {
                         ) : null}
                       </div>
                       <p className="mt-0.5 text-xs text-[#6E645D] tabular-nums">
-                        GPA {st.gpa} · {t('Attendance', 'الحضور')}: {st.attendance}%
+                        {t('Avg grade', 'متوسط الدرجات')}: {st.average_grade == null ? '—' : `${Number(st.average_grade).toFixed(1)}%`} · {t('Attendance', 'الحضور')}: {st.attendance == null ? '—' : `${Number(st.attendance).toFixed(1)}%`}
                       </p>
                     </div>
                     <button

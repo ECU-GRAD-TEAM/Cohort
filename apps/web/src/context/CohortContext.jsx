@@ -182,7 +182,7 @@ export function CohortProvider({ children }) {
         detail: row.body || '',
         time: new Date(row.created_at).toLocaleString(),
         read: Boolean(row.read_at),
-        page: row.data?.channelId ? 'messages' : row.category === 'events' ? 'events' : row.category === 'surveys' ? 'surveys' : 'dashboard',
+        page: row.data?.channelId ? 'messages' : row.category === 'events' ? 'events' : row.category === 'surveys' ? 'surveys' : row.category === 'attendance' ? 'attendance' : 'dashboard',
         chatThread: row.data?.channelId || undefined,
         data: row.data,
         forRole: 'All',

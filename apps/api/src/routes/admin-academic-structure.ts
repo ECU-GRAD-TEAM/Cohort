@@ -37,11 +37,13 @@ export const adminAcademicStructureRoutes: FastifyPluginAsync = async (app) => {
             from public.sections where tenant_id=(select private.tenant_id()) and capacity is not null
             group by offering_id,kind
           ) section_capacity on section_capacity.offering_id=o.id
-          where o.course_id=c.id and o.tenant_id=c.tenant_id and o.status='published' group by o.id
+          join public.terms t on t.id=o.term_id and t.tenant_id=o.tenant_id and t.status in ('registration','in_progress')
+          where o.course_id=c.id and o.tenant_id=c.tenant_id and o.status<>'archived' group by o.id
         ) per_offering),0) as capacity,
         coalesce((select count(*)::int from public.enrollments e
           join public.course_offerings o on o.id=e.offering_id and o.tenant_id=e.tenant_id
-          where o.course_id=c.id and o.status='published' and e.tenant_id=c.tenant_id and e.status='enrolled'),0) as enrolled
+          join public.terms t on t.id=o.term_id and t.tenant_id=o.tenant_id and t.status in ('registration','in_progress')
+          where o.course_id=c.id and o.status<>'archived' and e.tenant_id=c.tenant_id and e.status='enrolled'),0) as enrolled
       from public.courses c
       left join public.departments d on d.id=c.department_id and d.tenant_id=c.tenant_id
       left join public.faculties f on f.id=c.faculty_id and f.tenant_id=c.tenant_id
