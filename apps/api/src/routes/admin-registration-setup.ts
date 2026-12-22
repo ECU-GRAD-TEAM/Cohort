@@ -37,13 +37,14 @@ const ReviewBody = z.object({
 
 const CourseQuery = z.object({ code: z.string().trim().min(1).max(32) }).strict();
 
-type Permissions = { can_manage: boolean; can_approve: boolean };
+type Permissions = { can_manage: boolean; can_manage_sections: boolean; can_approve: boolean };
 
 async function permissions(tx: Tx): Promise<Permissions> {
   const rows = await tx.$queryRaw<Permissions[]>`
     select private.has_permission('academic.manage') as can_manage,
+      private.has_permission('academic.manage') and private.has_permission('users.manage') as can_manage_sections,
       private.can_manage_grading_policies() as can_approve`;
-  return rows[0] ?? { can_manage: false, can_approve: false };
+  return rows[0] ?? { can_manage: false, can_manage_sections: false, can_approve: false };
 }
 
 async function requireManager(tx: Tx) {
@@ -111,7 +112,7 @@ export const adminRegistrationSetupRoutes: FastifyPluginAsync = async (app) => {
 
     const offerings = await tx.$queryRaw<Array<{
       id: string; term_id: string; course_code: string; course_title: string; status: string;
-      grading_config_status: string; approval_required: boolean; active_enrollments: number; instructors: string[];
+      grading_config_status: string; approval_required: boolean; active_enrollments: number;
     }>>`
       select o.id::text as id,o.term_id::text as term_id,c.code as course_code,c.title as course_title,
         o.status::text as status,o.grading_config_status,
@@ -120,11 +121,7 @@ export const adminRegistrationSetupRoutes: FastifyPluginAsync = async (app) => {
           where gp.tenant_id=o.tenant_id and gp.status='active' and gp.effective_from<=current_date
             and (gp.effective_until is null or gp.effective_until>=current_date))) as approval_required,
         (select count(*)::int from public.enrollments e where e.offering_id=o.id and e.tenant_id=o.tenant_id
-          and e.status in ('enrolled','waitlisted')) as active_enrollments,
-        coalesce((select array_agg(coalesce(d.display_name,'Instructor') order by d.display_name)
-          from public.directory_names(array(select distinct si.user_id from public.sections s
-            join public.section_instructors si on si.section_id=s.id and si.tenant_id=s.tenant_id
-            where s.offering_id=o.id and s.tenant_id=o.tenant_id)) d),'{}'::text[]) as instructors
+          and e.status in ('enrolled','waitlisted')) as active_enrollments
       from public.course_offerings o
       join public.courses c on c.id=o.course_id and c.tenant_id=o.tenant_id
       where o.tenant_id=(select private.tenant_id()) and o.status<>'archived'
@@ -132,39 +129,63 @@ export const adminRegistrationSetupRoutes: FastifyPluginAsync = async (app) => {
 
     const offeringIds = offerings.map((offering) => offering.id);
     const sections = offeringIds.length ? await tx.$queryRaw<Array<{
-      id: string; offering_id: string; code: string; kind: string; capacity: number | null;
+      id: string; offering_id: string; code: string; kind: string; group_code: string | null; capacity: number | null;
       waitlist_capacity: number; enrolled: number;
+      meetings: Array<{ id: string; dayOfWeek: number; startsAt: string; endsAt: string; meetingType: string; roomId: string | null; room: string | null }>;
+      instructors: Array<{ userId: string; name: string; role: string; status: string | null }>;
     }>>`
-      select s.id::text as id,s.offering_id::text as offering_id,s.code,s.kind::text as kind,s.capacity,
+      select s.id::text as id,s.offering_id::text as offering_id,s.code,s.kind::text as kind,s.group_code,s.capacity,
         s.waitlist_capacity,
         (select count(distinct e.id)::int from public.section_meetings m
           join public.student_meetings sm on sm.meeting_id=m.id and sm.tenant_id=m.tenant_id
           join public.enrollments e on e.id=sm.enrollment_id and e.tenant_id=sm.tenant_id
-          where m.section_id=s.id and m.tenant_id=s.tenant_id and e.status='enrolled') as enrolled
+          where m.section_id=s.id and m.tenant_id=s.tenant_id and e.status='enrolled') as enrolled,
+        coalesce((select jsonb_agg(jsonb_build_object('id',m.id::text,'dayOfWeek',m.day_of_week,
+            'startsAt',to_char(m.starts_at,'HH24:MI'),'endsAt',to_char(m.ends_at,'HH24:MI'),
+            'meetingType',m.meeting_type,'roomId',m.room_id::text,'room',nullif(concat_ws(' ',b.code,r.code),''))
+            order by m.day_of_week,m.starts_at)
+          from public.section_meetings m
+          left join public.rooms r on r.id=m.room_id and r.tenant_id=m.tenant_id
+          left join public.buildings b on b.id=r.building_id and b.tenant_id=r.tenant_id
+          where m.section_id=s.id and m.tenant_id=s.tenant_id),'[]'::jsonb) as meetings,
+        -- Invited staff have no directory entry yet, so their own profile is the fallback.
+        coalesce((select jsonb_agg(jsonb_build_object('userId',si.user_id::text,'role',si.role::text,
+            'name',coalesce(d.display_name,nullif(p.display_name,''),'Invited instructor'),'status',u.status::text)
+            order by si.role,coalesce(d.display_name,p.display_name))
+          from public.section_instructors si
+          left join public.users u on u.id=si.user_id and u.tenant_id=si.tenant_id
+          left join public.user_profiles p on p.user_id=si.user_id and p.tenant_id=si.tenant_id
+          left join lateral (select display_name from public.directory_names(array[si.user_id]) limit 1) d on true
+          where si.section_id=s.id and si.tenant_id=s.tenant_id),'[]'::jsonb) as instructors
       from public.sections s
       where s.tenant_id=(select private.tenant_id()) and s.offering_id=any(${offeringIds}::uuid[])
       order by s.kind,s.code` : [];
     const reviews = await latestReviews(tx, offeringIds);
 
     return {
-      permissions: { canManage: access.can_manage, canApproveGrading: access.can_approve },
+      permissions: { canManage: access.can_manage, canManageSections: access.can_manage_sections, canApproveGrading: access.can_approve },
       terms: terms.map((term) => ({
         id: term.id, code: term.code, name: term.name, status: term.status,
         startsOn: isoDate(term.starts_on), endsOn: isoDate(term.ends_on),
         registrationOpensAt: iso(term.registration_opens_at), registrationClosesAt: iso(term.registration_closes_at),
         addDropEndsAt: iso(term.add_drop_ends_at),
       })),
-      offerings: offerings.map((offering) => ({
-        id: offering.id, termId: offering.term_id, courseCode: offering.course_code, courseTitle: offering.course_title,
-        status: offering.status, gradingStatus: offering.grading_config_status,
-        gradingApprovalRequired: offering.approval_required,
-        activeEnrollments: offering.active_enrollments, instructors: offering.instructors,
-        latestReview: reviewJson(reviews.get(offering.id)),
-        sections: sections.filter((section) => section.offering_id === offering.id).map((section) => ({
-          id: section.id, code: section.code, kind: section.kind, capacity: section.capacity,
-          waitlistCapacity: section.waitlist_capacity, enrolled: section.enrolled,
-        })),
-      })),
+      offerings: offerings.map((offering) => {
+        const own = sections.filter((section) => section.offering_id === offering.id);
+        return {
+          id: offering.id, termId: offering.term_id, courseCode: offering.course_code, courseTitle: offering.course_title,
+          status: offering.status, gradingStatus: offering.grading_config_status,
+          gradingApprovalRequired: offering.approval_required,
+          activeEnrollments: offering.active_enrollments,
+          instructors: [...new Set(own.flatMap((section) => section.instructors.map((person) => person.name)))].sort(),
+          latestReview: reviewJson(reviews.get(offering.id)),
+          sections: own.map((section) => ({
+            id: section.id, code: section.code, kind: section.kind, groupCode: section.group_code, capacity: section.capacity,
+            waitlistCapacity: section.waitlist_capacity, enrolled: section.enrolled,
+            meetings: section.meetings, instructors: section.instructors,
+          })),
+        };
+      }),
     };
   }));
 
@@ -204,7 +225,9 @@ export const adminRegistrationSetupRoutes: FastifyPluginAsync = async (app) => {
     await requireManager(tx);
     const found = await tx.$queryRaw<Array<{ status: string; sections: number; active_enrollments: number }>>`
       select o.status::text as status,
-        (select count(*)::int from public.sections s where s.offering_id=o.id and s.tenant_id=o.tenant_id) as sections,
+        -- A section is offered for enrolment only once it has a meeting time.
+        (select count(*)::int from public.sections s where s.offering_id=o.id and s.tenant_id=o.tenant_id
+          and exists (select 1 from public.section_meetings m where m.section_id=s.id and m.tenant_id=s.tenant_id)) as sections,
         (select count(*)::int from public.enrollments e where e.offering_id=o.id and e.tenant_id=o.tenant_id
           and e.status in ('enrolled','waitlisted')) as active_enrollments
       from public.course_offerings o
@@ -213,7 +236,7 @@ export const adminRegistrationSetupRoutes: FastifyPluginAsync = async (app) => {
     if (!offering) throw new ApiError(404, "not_found", "Course offering not found in your university.");
     if (offering.status === "archived") throw new ApiError(409, "conflict", "An archived offering cannot be changed here.");
     if (request.body.status === "published" && offering.sections === 0) {
-      throw new ApiError(409, "conflict", "Add at least one section before publishing, so students can be enrolled.");
+      throw new ApiError(409, "conflict", "Add a section with at least one meeting time before publishing, so students can be enrolled.");
     }
     if (request.body.status === "draft" && offering.active_enrollments > 0) {
       throw new ApiError(409, "conflict", "Students are enrolled or waitlisted in this offering. Withdraw them before unpublishing it.");
