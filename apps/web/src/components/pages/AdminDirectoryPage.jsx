@@ -938,7 +938,7 @@ export function AdminDirectoryPage({ initialTab = 'users' } = {}) {
                     <option value="">{t('Select a role to assign', 'Select a role to assign')}</option>
                     {availableRoles.filter((role) => !(inspectedUser.roleAssignments || []).some((item) => item.roleId === role.id)).map((role) => <option key={role.id} value={role.id}>{role.name} ({role.key})</option>)}
                   </select>
-                  <button type="button" disabled={!selectedRoleId || roleActionBusy} onClick={() => assignRole(inspectedUser.id)} className="min-h-[40px] rounded-xl bg-[#B81104] px-4 text-xs font-bold text-white disabled:opacity-40">{roleActionBusy ? t('Saving?', 'Saving?') : t('Assign role', 'Assign role')}</button>
+                  <button type="button" disabled={!selectedRoleId || roleActionBusy} onClick={() => assignRole(inspectedUser.id)} className="min-h-[40px] rounded-xl bg-[#B81104] px-4 text-xs font-bold text-white disabled:opacity-40">{roleActionBusy ? t('Saving…', 'جارٍ الحفظ…') : t('Assign role', 'Assign role')}</button>
                 </div>
                 {roleActionError ? <p role="alert" className="text-xs font-semibold text-[#9E1C0E]">{roleActionError}</p> : null}
               </div>

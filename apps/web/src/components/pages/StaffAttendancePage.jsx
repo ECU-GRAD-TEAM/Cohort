@@ -79,9 +79,9 @@ export function StaffAttendancePage() {
       setError(t('Choose a section and valid session/check-in times.', 'يرجى اختيار الشعبة وتحديد أوقات صحيحة للمحاضرة وتسجيل الحضور.')); setBusy(false); return;
     }
     const { data: authData, error: authError } = await supabase.auth.getUser();
-    if (authError || !authData.user) { setError(authError?.message || t('Please sign in again.', '???? ????? ?????? ??? ????.')); setBusy(false); return; }
+    if (authError || !authData.user) { setError(authError?.message || t('Please sign in again.', 'يرجى تسجيل الدخول مرة أخرى.')); setBusy(false); return; }
     const { data: userRow, error: userError } = await supabase.from('users').select('tenant_id').eq('id', authData.user.id).single();
-    if (userError || !userRow?.tenant_id) { setError(userError?.message || t('Your university account could not be verified.', '???? ?????? ?? ????? ???????.')); setBusy(false); return; }
+    if (userError || !userRow?.tenant_id) { setError(userError?.message || t('Your university account could not be verified.', 'تعذر التحقق من حسابك الجامعي.')); setBusy(false); return; }
     const { data, error: createError } = await supabase.from('attendance_sessions').insert({
       tenant_id: userRow.tenant_id, section_id: sectionId, starts_at: dateValue(startsAt), ends_at: dateValue(endsAt),
       checkin_opens_at: dateValue(openAt), checkin_closes_at: dateValue(closeAt),

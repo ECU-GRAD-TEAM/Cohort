@@ -53,7 +53,7 @@ export function SupportPage() {
   async function createTicket(event) {
     event.preventDefault();
     if (subject.trim().length < 5 || description.trim().length < 10) {
-      setError(t('Use a subject of at least 5 characters and details of at least 10.', '???? ??????? ?? 5 ???? ??? ????? ??????? ?? 10 ???? ??? ?????.'));
+      setError(t('Use a subject of at least 5 characters and details of at least 10.', 'استخدم موضوعًا من 5 أحرف على الأقل وتفاصيل من 10 أحرف على الأقل.'));
       return;
     }
     setSaving(true); setError('');
@@ -63,7 +63,7 @@ export function SupportPage() {
         subject: subject.trim(), description: description.trim(),
       });
       setSubject(''); setDescription(''); setSelected(result.id);
-      showToast(t('Your request has been submitted.', '?? ????? ????.'));
+      showToast(t('Your request has been submitted.', 'تم إرسال طلبك.'));
       await load();
     } catch (cause) { setError(cause?.message || t('Your request could not be submitted.', '\u062a\u0639\u0630\u0631 \u0625\u0631\u0633\u0627\u0644 \u0637\u0644\u0628\u0643.')); }
     finally { setSaving(false); }
@@ -76,7 +76,7 @@ export function SupportPage() {
     setSaving(true); setError('');
     try {
       await api.replySupportTicket(selected, body);
-      setReply(''); await loadComments(); showToast(t('Reply sent.', '?? ????? ????.'));
+      setReply(''); await loadComments(); showToast(t('Reply sent.', 'تم إرسال الرد.'));
     } catch (cause) { setError(cause?.message || t('Your reply could not be sent.', '\u062a\u0639\u0630\u0631 \u0625\u0631\u0633\u0627\u0644 \u0631\u062f\u0643.')); }
     finally { setSaving(false); }
   }

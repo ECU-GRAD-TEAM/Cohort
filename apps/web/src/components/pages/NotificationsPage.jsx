@@ -45,7 +45,7 @@ export function NotificationsPage() {
     if (typeof Notification === 'undefined') { setDesktopPermission('unsupported'); return; }
     const permission = await Notification.requestPermission();
     setDesktopPermission(permission);
-    if (permission === 'granted') showToast(t('Desktop emergency alerts enabled while Cohort is open.', '?? ????? ??????? ??? ?????? ????? ??? ??????.'));
+    if (permission === 'granted') showToast(t('Desktop emergency alerts enabled while Cohort is open.', 'تم تفعيل تنبيهات الطوارئ على سطح المكتب أثناء فتح Cohort.'));
   }
 
   async function acknowledgeEmergency(id) {
@@ -160,7 +160,7 @@ export function NotificationsPage() {
             <Settings className="w-3.5 h-3.5 text-[#B81104]" aria-hidden="true" />
             <span>{t('Preferences', 'التفضيلات')}</span>
           </button>
-          {desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DCCF] bg-white px-3.5 py-2 text-xs font-bold text-[#1A1715]">{t('Enable desktop alerts','????? ??????? ??? ??????')}</button> : null}
+          {desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DCCF] bg-white px-3.5 py-2 text-xs font-bold text-[#1A1715]">{t('Enable desktop alerts','تفعيل تنبيهات سطح المكتب')}</button> : null}
           <button
             type="button"
             onClick={markAllNotificationsRead}
@@ -234,13 +234,13 @@ export function NotificationsPage() {
 
       {emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).length > 0 ? (
         <section aria-labelledby="emergency-alerts-heading" className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-red-700"/><h2 id="emergency-alerts-heading" className="font-extrabold text-red-900">{t('Active emergency alerts', '??????? ??????? ??????')}</h2></div>{desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-bold text-red-800">{t('Enable desktop alerts','????? ??????? ??? ??????')}</button> : desktopPermission === 'granted' ? <span className="text-xs font-semibold text-emerald-700">{t('Desktop alerts enabled','??????? ??? ?????? ?????')}</span> : null}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-red-700"/><h2 id="emergency-alerts-heading" className="font-extrabold text-red-900">{t('Active emergency alerts', 'تنبيهات الطوارئ النشطة')}</h2></div>{desktopPermission === 'default' ? <button type="button" onClick={enableDesktopAlerts} className="rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-bold text-red-800">{t('Enable desktop alerts','تفعيل تنبيهات سطح المكتب')}</button> : desktopPermission === 'granted' ? <span className="text-xs font-semibold text-emerald-700">{t('Desktop alerts enabled','تم تفعيل تنبيهات سطح المكتب')}</span> : null}</div>
           <div className="mt-3 space-y-3">{emergencyAlerts.filter((alert) => !alert.cancelled_at && (!alert.expires_at || new Date(alert.expires_at).getTime() > Date.now())).map((alert) => (
             <article key={alert.id} className="rounded-xl border border-red-200 bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-bold text-red-900">{alert.title}</p><span className="rounded-full bg-red-100 px-2 py-1 text-[11px] font-bold uppercase text-red-800">{alert.severity}</span></div>
               <p className="mt-2 whitespace-pre-wrap text-sm text-[#302521]">{alert.body}</p>
-              <p className="mt-2 text-xs text-[#6E645D]">{t('Issued', '??? ??')}: {new Date(alert.issued_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en')}</p>
-              <div className="mt-3">{alert.acknowledged_at ? <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700"><CheckCheck className="h-4 w-4"/>{t('Acknowledged', '?? ???????')}</span> : <button type="button" onClick={() => acknowledgeEmergency(alert.id)} disabled={acknowledging === alert.id} className="min-h-10 rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{acknowledging === alert.id ? t('Saving?', '???? ??????') : t('Acknowledge receipt', '????? ?????? ???????')}</button>}</div>
+              <p className="mt-2 text-xs text-[#6E645D]">{t('Issued', 'صدر في')}: {new Date(alert.issued_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en')}</p>
+              <div className="mt-3">{alert.acknowledged_at ? <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700"><CheckCheck className="h-4 w-4"/>{t('Acknowledged', 'تم التأكيد')}</span> : <button type="button" onClick={() => acknowledgeEmergency(alert.id)} disabled={acknowledging === alert.id} className="min-h-10 rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{acknowledging === alert.id ? t('Saving…', 'جارٍ الحفظ…') : t('Acknowledge receipt', 'تأكيد الاستلام')}</button>}</div>
             </article>
           ))}</div>
         </section>

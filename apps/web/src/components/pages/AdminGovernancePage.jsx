@@ -16,16 +16,10 @@ import { useCohort } from '../../context/CohortContext';
 import { StatusBadge } from '../common/StatusBadge';
 import { AdminSlideOver } from '../admin/AdminSlideOver';
 import { downloadSafeCsv } from '../../utils/exportCsv';
+import { DEFAULT_AI_GOVERNANCE } from '../../lib/governanceDefaults';
 
 const DEFAULT_GOVERNANCE = {
-  aiGovernance: {
-    studentAssistantEnabled: true,
-    examWindowLock: true,
-    staffGradingHitl: true,
-    adminExecutiveAiEnabled: false,
-    monthlyBudgetUsd: 1200,
-    disclosureText: '',
-  },
+  aiGovernance: DEFAULT_AI_GOVERNANCE,
   regulations: [],
 };
 
@@ -288,8 +282,11 @@ export function AdminGovernancePage() {
     const nextStatus = pendingAction.status;
     try {
       if (activeCase.kind === 'petition') {
-        const petitionStatus = { Approved: 'approved', 'Under Review': 'under_review', Rejected: 'rejected' }[nextStatus];
-        await api.updateAcademicPetition(activeCase.id, { status: petitionStatus, resolutionNote: `Academic Affairs decision: ${nextStatus}` });
+        const petitionStatus = { Approved: 'approved', 'Needs Information': 'needs_information', Rejected: 'rejected' }[nextStatus];
+        const resolutionNote = petitionStatus === 'needs_information'
+          ? 'Academic Affairs requested more information from the student.'
+          : `Academic Affairs decision: ${nextStatus}`;
+        await api.updateAcademicPetition(activeCase.id, { status: petitionStatus, resolutionNote });
         await loadAdminPetitions();
         showToast(t('Academic petition status updated.', '\u062a\u0645 \u062a\u062d\u062f\u064a\u062b \u062d\u0627\u0644\u0629 \u0627\u0644\u0627\u0644\u062a\u0645\u0627\u0633.'));
       } else {
@@ -1001,7 +998,7 @@ export function AdminGovernancePage() {
                 {(activeCase.kind === 'petition'
                   ? [
                       { status: 'Approved', label: t('Approve', '\u0627\u0639\u062a\u0645\u0627\u062f'), tone: 'bg-[#16845B] text-white' },
-                      { status: 'Under Review', label: t('Request Info', '\u0637\u0644\u0628 \u0627\u0633\u062a\u064a\u0636\u0627\u062d'), tone: 'bg-[#FFFACD] text-[#960D03]' },
+                      { status: 'Needs Information', label: t('Request Info', '\u0637\u0644\u0628 \u0627\u0633\u062a\u064a\u0636\u0627\u062d'), tone: 'bg-[#FFFACD] text-[#960D03]' },
                       { status: 'Rejected', label: t('Reject', '\u0631\u0641\u0636'), tone: 'bg-[#FFE9E5] text-[#9E1C0E]' },
                     ]
                   : [

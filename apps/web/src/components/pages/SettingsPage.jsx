@@ -181,8 +181,11 @@ export function SettingsPage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             {[
-              { key: 'events', title: t('Campus events', '??????? ???????'), desc: t('New event publications and registration updates.', '????????? ??????? ???????? ???????.') },
-              { key: 'surveys', title: t('University surveys', '????????? ???????'), desc: t('New surveys and feedback forms.', '??????????? ?????? ????? ???????.') },
+              { key: 'events', title: t('Campus events', 'فعاليات الحرم الجامعي'), desc: t('New event publications and registration updates.', 'نشر الفعاليات الجديدة وتحديثات التسجيل.') },
+              { key: 'surveys', title: t('University surveys', 'استبيانات الجامعة'), desc: t('New surveys and feedback forms.', 'الاستبيانات ونماذج الملاحظات الجديدة.') },
+              ...(role === 'Student'
+                ? [{ key: 'attendance', title: t('Attendance updates', 'تحديثات الحضور'), desc: t('When you are marked absent, late or excused, or a record is corrected.', 'عند تسجيلك غائبًا أو متأخرًا أو بعذر، أو عند تصحيح سجل حضورك.') }]
+                : []),
             ].map((item) => <label key={item.key} className="flex items-start justify-between gap-3 rounded-xl border border-[#E8E3D9] bg-white p-3"><span><span className="block text-sm font-semibold">{item.title}</span><span className="mt-1 block text-xs text-[#6E645D]">{item.desc}</span></span><input type="checkbox" checked={prefs[item.key] !== false} onChange={e=>updatePrefs({[item.key]:e.target.checked})} className="mt-1 h-5 w-5 accent-[#B81104]"/></label>)}
           </div>
 

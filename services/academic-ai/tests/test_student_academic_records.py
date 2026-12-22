@@ -84,11 +84,12 @@ def test_gpa_retrieval_uses_formatted_complete_records():
     ]
 
     async def retrieve():
-        retriever = StudentRecordRetriever()
+        # The retriever reads its settings when it is created, so the environment comes first.
         with mock.patch.dict(os.environ, {
             "SUPABASE_URL": "https://example.supabase.co",
             "SUPABASE_PUBLISHABLE_KEY": "test-key",
         }):
+            retriever = StudentRecordRetriever()
             with mock.patch.object(retriever, "_get", mock.AsyncMock(return_value=rows)):
                 return await retriever.retrieve("gpa", "student-token", "student-id")
 

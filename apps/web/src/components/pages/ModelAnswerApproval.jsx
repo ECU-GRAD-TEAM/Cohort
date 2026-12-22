@@ -100,7 +100,9 @@ export function ModelAnswerApproval() {
     {loading ? <p className="text-sm">{t('Loading model answers…', 'جارٍ تحميل الإجابات النموذجية…')}</p> : items.length === 0 ? <p className="text-sm text-[#6E645D]">{t('No model answers are available for your teaching sections yet.', 'لا توجد إجابات نموذجية لمقرراتك حتى الآن.')}</p> : items.map((item) => {
       const assessment = item.assessments || {};
       const approved = !!item.approved_at;
-      const released = assessment.model_answers_release_at && new Date(assessment.model_answers_release_at).getTime() <= Date.now();
+      const releaseDue = !!assessment.model_answers_release_at && new Date(assessment.model_answers_release_at).getTime() <= Date.now();
+      // Students only ever see approved answers, so an unapproved draft is never "released".
+      const released = approved && releaseDue;
       return <article key={item.id} className="space-y-2 rounded-xl border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong className="text-sm">{assessment.title || t('Assessment', 'التقييم')}</strong>
@@ -110,7 +112,7 @@ export function ModelAnswerApproval() {
         {!approved && item.body && <textarea value={drafts[item.id] ?? item.body} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: event.target.value }))} rows={5} className="w-full rounded-lg border border-[#E5DCCF] bg-white p-3 text-sm leading-6" aria-label={t('Edit model answer', 'تعديل الإجابة النموذجية')} />}
         {approved && item.body && <p className="whitespace-pre-wrap text-sm leading-6">{item.body}</p>}
         {item.storage_path && <p className="text-xs text-[#6E645D]">{t('Attached answer file', 'ملف الإجابة المرفق')}: {item.storage_path}</p>}
-        <p className="text-xs text-[#6E645D]">{released ? t('Released to students', 'تم إتاحتها للطلاب') : assessment.model_answers_release_at ? t('Release scheduled', 'موعد الإتاحة مجدول') : t('Not released', 'لم تُتح للطلاب')}</p>
+        <p className="text-xs text-[#6E645D]">{released ? t('Released to students', 'تم إتاحتها للطلاب') : !approved ? t('Hidden from students until approved', 'مخفية عن الطلاب حتى الاعتماد') : assessment.model_answers_release_at ? t('Release scheduled', 'موعد الإتاحة مجدول') : t('Not released', 'لم تُتح للطلاب')}</p>
         <div className="flex flex-wrap gap-2">
           {!approved && <button type="button" disabled={!!busy} onClick={() => save(item)} className="rounded-lg border border-[#B81104] px-3 py-2 text-xs font-bold text-[#960D03] disabled:opacity-50">{busy === item.id ? t('Saving…', 'جارٍ الحفظ…') : t('Save edits', 'حفظ التعديلات')}</button>}
           {isAiDraft(item) && !approved && <button type="button" disabled={!!busy} onClick={() => approve(item)} className="rounded-lg bg-[#176B45] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy === item.id ? t('Saving…', 'جارٍ الحفظ…') : t('Approve answer', 'اعتماد الإجابة')}</button>}

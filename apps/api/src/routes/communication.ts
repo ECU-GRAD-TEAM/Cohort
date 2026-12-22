@@ -12,7 +12,7 @@ const NotificationParams = z.object({ id: z.string().uuid() });
 const NotificationPreferencesBody = z.object({
   preferences: z.record(z.string(), z.union([z.boolean(), z.string()])),
 }).strict().superRefine(({ preferences }, ctx) => {
-  const allowed = new Set(['assignments','quizzes','exams','announcements','chats','appointments','petitions','registrations','supportTickets','auditAlerts','events','surveys','emailDigest','pushAlerts','quietStart','reduceMotion']);
+  const allowed = new Set(['assignments','quizzes','exams','announcements','chats','appointments','petitions','registrations','supportTickets','auditAlerts','events','surveys','attendance','emailDigest','pushAlerts','quietStart','reduceMotion']);
   for (const [key, value] of Object.entries(preferences)) {
     if (!allowed.has(key) || (key === 'quietStart' ? typeof value !== 'string' : typeof value !== 'boolean')) {
       ctx.addIssue({ code: 'custom', path: ['preferences', key], message: 'Unsupported notification preference.' });

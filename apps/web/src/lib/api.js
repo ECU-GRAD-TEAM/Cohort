@@ -114,6 +114,7 @@ export function createApi(getToken, onUnauthorized) {
     adminDirectory: () => request('GET', '/admin/directory'),
     search: (q, category = 'All') => request('GET', `/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`),
     analytics: () => request('GET', '/analytics'),
+    courseMaterials: (courseCode) => request('GET', `/me/course-materials?code=${encodeURIComponent(courseCode)}`),
     updateAdminUserStatuses: (userIds, status) => request('PATCH', '/admin/users/status', null, { userIds, status }),
     adminGovernance: () => request('GET', '/admin/governance'),
     updateAdminGovernance: (governance) => request('PATCH', '/admin/governance', null, governance),

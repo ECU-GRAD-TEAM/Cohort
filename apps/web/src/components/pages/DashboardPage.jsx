@@ -22,6 +22,7 @@ import { StatusBadge } from '../common/StatusBadge';
 import { NoCourses } from '../common/NoCourses';
 import { barWidth, pct, seats, utilisation } from '../../lib/format';
 import { latestCumulativeGpa, toOverviewEvents } from '../../lib/liveData';
+import { effectiveAiGovernance } from '../../lib/governanceDefaults';
 
 const SLOT_ISO_DATES = {
   'Tue Nov 17': '2026-11-17',
@@ -149,7 +150,8 @@ function AdminDashboardView() {
     return () => { active = false; };
   }, [api, setData]);
 
-  const aiBudget = data.aiGovernance || {};
+  const aiBudget = effectiveAiGovernance(data.aiGovernance);
+  const aiBudgetSaved = data.aiGovernance?.monthlyBudgetUsd != null;
   const publishedPolicyCount = (data.regulations || []).filter((item) => item.status === 'Published').length;
 
   const openEnrollmentManagement = () => navigate('admin-directory');
@@ -170,7 +172,7 @@ function AdminDashboardView() {
       }
       logAudit(isEmergency ? 'Emergency Alert Issued' : 'Campus Announcement', noticeAudience, noticeTitle.trim());
       setNoticeTitle(''); setNoticeBody(''); setIsEmergency(false); setBroadcastOpen(false);
-      showToast(isEmergency ? t('Emergency alert delivered to active university accounts.', '?? ????? ????? ??????? ??? ?????? ??????? ??????.') : t('Institutional notice published across Cohort.', 'Institutional notice published across Cohort.'));
+      showToast(isEmergency ? t('Emergency alert delivered to active university accounts.', 'تم إرسال تنبيه الطوارئ إلى الحسابات الجامعية النشطة.') : t('Institutional notice published across Cohort.', 'Institutional notice published across Cohort.'));
     } catch (error) {
       showToast(error?.message || t('Announcement could not be published.', 'Announcement could not be published.'));
     }
@@ -372,10 +374,12 @@ function AdminDashboardView() {
             {t('Term Seat Capacity Fill', 'نسبة إشغال المقاعد')}
           </span>
           <p className="mt-2 text-3xl font-extrabold text-[#302521] tabular-nums">
-            {seatSummary.pct}%
+            {seatSummary.capacity > 0 ? `${seatSummary.pct}%` : '—'}
           </p>
           <span className="mt-1 block text-xs font-semibold text-[#6E645D] tabular-nums">
-            {seatSummary.enrolled} / {seatSummary.capacity} {t('seats filled →', 'مقعد مشغول ←')}
+            {seatSummary.capacity > 0
+              ? `${seatSummary.enrolled} / ${seatSummary.capacity} ${t('seats filled →', 'مقعد مشغول ←')}`
+              : t(`${seatSummary.enrolled} enrolled · no section capacities set →`, `${seatSummary.enrolled} مسجل · لم تُحدد سعة الشعب ←`)}
           </span>
         </button>
 
@@ -407,10 +411,12 @@ function AdminDashboardView() {
             {t('Monthly AI Budget Cap', 'استهلاك ميزانية الذكاء الاصطناعي')}
           </span>
           <p className="mt-2 text-3xl font-extrabold text-[#16845B] tabular-nums">
-            {aiBudget.monthlyBudgetUsd ? `$${aiBudget.monthlyBudgetUsd}` : 'Not set'}
+            ${aiBudget.monthlyBudgetUsd}
           </p>
           <span className="mt-1 block text-xs font-semibold text-[#6E645D] tabular-nums">
-            {t('Configured cap - usage not metered', 'Configured cap - usage not metered')}
+            {aiBudgetSaved
+              ? t('Configured cap · usage not metered', 'حد مُعتمد · الاستهلاك غير مُقاس')
+              : t('Default cap · usage not metered', 'الحد الافتراضي · الاستهلاك غير مُقاس')}
           </span>
         </button>
       </div>
@@ -569,21 +575,22 @@ function AdminDashboardView() {
                 onClick={() => navigate('admin-directory')}
                 className="text-xs font-bold text-[#B81104] hover:underline"
               >
-                {t('Edit Caps →', 'تعديل السعة ←')}
+                {t('Manage courses →', 'إدارة المقررات ←')}
               </button>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {(data.courses || []).map((c) => {
-                const cap = Number(c.capacity) || 1;
-                const util = Math.min(100, Math.round(((Number(c.enrolled) || 0) / cap) * 100));
+                const cap = Number(c.capacity) || 0;
+                const enrolled = Number(c.enrolled) || 0;
+                const util = cap > 0 ? Math.min(100, Math.round((enrolled / cap) * 100)) : 0;
                 return (
                   <div key={c.id} className="rounded-xl border border-[#E8E3D9] bg-[#FCFBF6] p-3.5 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold text-[#302521]">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#302521]">
                       <span>
-                        {c.id} · {lang === 'ar' ? c.nameAr : c.name}
+                        {c.code} · {c.title}
                       </span>
-                      <span className="tabular-nums text-[#B81104]">
-                        {c.enrolled}/{c.capacity} ({util}%)
+                      <span className="shrink-0 tabular-nums text-[#B81104]">
+                        {cap > 0 ? `${enrolled}/${cap} (${util}%)` : t(`${enrolled} enrolled · no cap`, `${enrolled} مسجل · بلا سعة`)}
                       </span>
                     </div>
                     <div
@@ -591,7 +598,7 @@ function AdminDashboardView() {
                       aria-valuenow={util}
                       aria-valuemin={0}
                       aria-valuemax={100}
-                      aria-label={`${c.id} seat utilization`}
+                      aria-label={`${c.code} seat utilization`}
                       className="h-2 w-full overflow-hidden rounded-full bg-[#E8E3D9]"
                     >
                       <div
