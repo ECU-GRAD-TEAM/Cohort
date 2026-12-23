@@ -50,6 +50,32 @@ function List({ list }) {
   );
 }
 
+function Blocks({ blocks }) {
+  return blocks.map((block, index) => {
+    if (block.type === 'heading') {
+      return (
+        <p key={index} className="pt-1 font-bold text-[#1A1715]">
+          <Inline nodes={block.children} />
+        </p>
+      );
+    }
+    if (block.type === 'list') return <List key={index} list={block} />;
+    if (block.type === 'rule') return <hr key={index} className="border-[#E5DCCF]" />;
+    if (block.type === 'quote') {
+      return (
+        <blockquote key={index} className="space-y-2 border-s-2 border-[#B81104]/40 ps-3 text-[#514740]">
+          <Blocks blocks={block.children} />
+        </blockquote>
+      );
+    }
+    return (
+      <p key={index}>
+        <Inline nodes={block.children} />
+      </p>
+    );
+  });
+}
+
 /**
  * Assistant text with its Markdown shown as formatting. Built from React elements, never HTML.
  * The whole answer takes one direction from its opening words, so an Arabic answer that lists
@@ -59,22 +85,7 @@ export function MarkdownText({ text, className = '' }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <div className={`space-y-2 ${className}`} dir="auto">
-      {blocks.map((block, index) => {
-        if (block.type === 'heading') {
-          return (
-            <p key={index} className="pt-1 font-bold text-[#1A1715]">
-              <Inline nodes={block.children} />
-            </p>
-          );
-        }
-        if (block.type === 'list') return <List key={index} list={block} />;
-        if (block.type === 'rule') return <hr key={index} className="border-[#E5DCCF]" />;
-        return (
-          <p key={index}>
-            <Inline nodes={block.children} />
-          </p>
-        );
-      })}
+      <Blocks blocks={blocks} />
     </div>
   );
 }

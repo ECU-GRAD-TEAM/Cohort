@@ -1,6 +1,6 @@
 // Checks how assistant answers are read as formatted text. Run with: node tests/markdown.mjs
 import assert from 'node:assert/strict';
-import { parseMarkdown } from '../src/lib/markdown.js';
+import { parseInline, parseMarkdown } from '../src/lib/markdown.js';
 
 let passed = 0;
 const check = (name, fn) => {
@@ -160,6 +160,95 @@ check('switching between bullets and numbers at the top starts a new list', () =
       ['list', true, 1],
     ]
   );
+});
+
+check('bold inside italic leaves no stray asterisks', () => {
+  assert.deepEqual(parseInline('*"Imagine the core loops run **instantly**"*'), [
+    em(text('"Imagine the core loops run '), strong(text('instantly')), text('"')),
+  ]);
+  assert.deepEqual(parseInline('*run **instantly***'), [em(text('run '), strong(text('instantly')))]);
+  assert.deepEqual(parseInline('***Note:** read first*'), [em(strong(text('Note:')), text(' read first'))]);
+  assert.deepEqual(parseInline('_see **this** here_'), [em(text('see '), strong(text('this')), text(' here'))]);
+  assert.deepEqual(parseInline('*in**side**word*'), [em(text('in'), strong(text('side')), text('word'))]);
+});
+
+check('italic inside bold leaves no stray asterisks', () => {
+  assert.deepEqual(parseInline('**run *instantly* now**'), [strong(text('run '), em(text('instantly')), text(' now'))]);
+  assert.deepEqual(parseInline('**run *instantly***'), [strong(text('run '), em(text('instantly')))]);
+  assert.deepEqual(parseInline('***both***'), [em(strong(text('both')))]);
+  assert.deepEqual(parseInline('__see *this* here__'), [strong(text('see '), em(text('this')), text(' here'))]);
+});
+
+check('emphasis keeps working next to punctuation and code', () => {
+  assert.deepEqual(parseInline('**Note:**text'), [strong(text('Note:')), text('text')]);
+  assert.deepEqual(parseInline('*see `a*b` here*'), [em(text('see '), { type: 'code', text: 'a*b' }, text(' here'))]);
+  assert.deepEqual(parseInline('**a** *b* **c**'), [strong(text('a')), text(' '), em(text('b')), text(' '), strong(text('c'))]);
+  assert.deepEqual(parseInline('__init__ and snake_case_name'), [strong(text('init')), text(' and snake_case_name')]);
+});
+
+check('a block quote is read as a quote with its own formatting', () => {
+  assert.deepEqual(parseMarkdown('Intro.\n> *"Imagine the core loops run **instantly**"*\n> — Notes\n\nAfter.'), [
+    { type: 'paragraph', children: [text('Intro.')] },
+    {
+      type: 'quote',
+      children: [
+        {
+          type: 'paragraph',
+          children: [
+            em(text('"Imagine the core loops run '), strong(text('instantly')), text('"')),
+            br,
+            text('— Notes'),
+          ],
+        },
+      ],
+    },
+    { type: 'paragraph', children: [text('After.')] },
+  ]);
+});
+
+check('a block quote can hold headings, lists, blank lines and another quote', () => {
+  const answer = ['> ### Amdahl', '>', '> - S = 1 / ((1 − P) + P / N)', '> > N → ∞', '>no space'].join('\n');
+  assert.deepEqual(parseMarkdown(answer), [
+    {
+      type: 'quote',
+      children: [
+        { type: 'heading', level: 3, children: [text('Amdahl')] },
+        { type: 'list', ordered: false, start: 1, items: [{ children: [text('S = 1 / ((1 − P) + P / N)')], nested: [] }] },
+        { type: 'quote', children: [{ type: 'paragraph', children: [text('N → ∞')] }] },
+      ],
+    },
+    { type: 'paragraph', children: [text('>no space')] },
+  ]);
+});
+
+check('a quote marker inside a list item is dropped, and a quote after a list ends it', () => {
+  const blocks = parseMarkdown('1. **Speed-up**\n   > S = 1 / (1 − P)\n> Outside');
+  assert.deepEqual(
+    blocks.map((block) => block.type),
+    ['list', 'quote']
+  );
+  assert.deepEqual(blocks[0].items[0].children, [strong(text('Speed-up')), br, text('S = 1 / (1 − P)')]);
+  assert.deepEqual(blocks[1].children, [{ type: 'paragraph', children: [text('Outside')] }]);
+});
+
+check('">>" nests a quote, and very deep nesting stops instead of recursing forever', () => {
+  const paragraph = (value) => ({ type: 'paragraph', children: [text(value)] });
+  const quote = (...children) => ({ type: 'quote', children });
+  assert.deepEqual(parseMarkdown('>> deep'), [quote(quote(paragraph('deep')))]);
+  let depth = 0;
+  for (let [block] = parseMarkdown(`${'> '.repeat(5000)}end`); block.type === 'quote'; [block] = block.children) depth += 1;
+  assert.ok(depth > 1 && depth < 50, `nested ${depth} quotes deep`);
+});
+
+check('a quote marker at the start of a list item is dropped too', () => {
+  const [list] = parseMarkdown('- > quoted item');
+  assert.deepEqual(list.items[0].children, [text('quoted item')]);
+});
+
+check('greater-than signs that are not quote markers stay as written', () => {
+  assert.deepEqual(parseMarkdown('>= 2.0 is required\nGPA > 3.0'), [
+    { type: 'paragraph', children: [text('>= 2.0 is required'), br, text('GPA > 3.0')] },
+  ]);
 });
 
 check('Windows line endings and tabs are read like the rest', () => {
