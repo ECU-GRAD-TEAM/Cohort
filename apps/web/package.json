@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/validation.mjs && node tests/live-data.mjs && node tests/markdown.mjs && node tests/react-hooks-imported.mjs"
+    "test": "node tests/validation.mjs && node tests/live-data.mjs && node tests/markdown.mjs && node tests/markdown-text-render.mjs && node tests/react-hooks-imported.mjs"
   },
   "dependencies": {
     "@cohort/contracts": "*",
